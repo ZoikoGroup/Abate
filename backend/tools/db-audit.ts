@@ -5,11 +5,24 @@
 // When PostgreSQL is offline (and --require-live is not set), performs a static
 // migration audit for FORCE ROW LEVEL SECURITY and immutability triggers.
 
+import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { migratorPool } from "../src/platform/db/with-tenant";
 
 const requireLive = process.argv.includes("--require-live");
+const REPO_ROOT = path.resolve(__dirname, "../..");
+const REPORT_PATH = path.join(REPO_ROOT, "evidence", "db-audit-report.json");
+
+function getGitSha(): string {
+  try {
+    return execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] })
+      .toString("utf8")
+      .trim();
+  } catch {
+    return "unknown";
+  }
+}
 
 interface AuditQuery {
   name: string;
@@ -344,19 +357,29 @@ async function main() {
 
   const client = await migratorPool!.connect();
   let violations = 0;
+  const queryResults: Array<{ name: string; rowCount: number; passed: boolean; rows: unknown[] }> = [];
+  let rolesPresent: string[] = [];
+  let rolesMissing: string[] = [];
   try {
     for (const q of AUDIT_QUERIES) {
       const res = await client.query(q.sql);
-      if ((res.rowCount ?? 0) > 0) {
-        violations += res.rowCount ?? 0;
-        console.error(`  \x1b[31m✖\x1b[0m ${q.name}: returned ${res.rowCount} violation row(s):`);
+      const count = res.rowCount ?? 0;
+      queryResults.push({
+        name: q.name,
+        rowCount: count,
+        passed: count === 0,
+        rows: count > 0 ? res.rows.slice(0, 20) : []
+      });
+      if (count > 0) {
+        violations += count;
+        console.error(`  \x1b[31m✖\x1b[0m ${q.name}: returned ${count} violation row(s):`);
         console.error(JSON.stringify(res.rows, null, 2));
       } else {
         console.log(`  \x1b[32m✔\x1b[0m ${q.name}: 0 rows`);
       }
     }
 
-    // Verify all 7 Section 5.1 roles (+ abate_identity) exist
+    // Verify all Section 5.1 roles (+ abate_identity, abate_privacy, abate_platform_admin) exist
     const expectedRoles = [
       "abate_migrator",
       "abate_app",
@@ -366,23 +389,49 @@ async function main() {
       "abate_performance",
       "abate_ops",
       "abate_platform_admin",
-      "abate_identity"
+      "abate_identity",
+      "abate_privacy"
     ];
     const rolesRes = await client.query<{ rolname: string }>(
-      `SELECT rolname FROM pg_roles WHERE rolname = ANY($1)`,
+      `SELECT rolname FROM pg_roles WHERE rolname = ANY($1) ORDER BY rolname`,
       [expectedRoles]
     );
     const present = new Set(rolesRes.rows.map((r) => r.rolname));
-    const missing = expectedRoles.filter((r) => !present.has(r));
-    if (missing.length > 0) {
-      violations += missing.length;
-      console.error(`  \x1b[31m✖\x1b[0m Missing Section 5.1 roles: ${missing.join(", ")}`);
+    rolesPresent = Array.from(present).sort();
+    rolesMissing = expectedRoles.filter((r) => !present.has(r));
+    if (rolesMissing.length > 0) {
+      violations += rolesMissing.length;
+      console.error(`  \x1b[31m✖\x1b[0m Missing Section 5.1 roles: ${rolesMissing.join(", ")}`);
     } else {
       console.log(`  \x1b[32m✔\x1b[0m All Section 5.1 roles present (${expectedRoles.length}/${expectedRoles.length})`);
     }
   } finally {
     client.release();
   }
+
+  fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });
+  fs.writeFileSync(
+    REPORT_PATH,
+    JSON.stringify(
+      {
+        schema: "abate.db-audit-report.v1",
+        executedAt: new Date().toISOString(),
+        commitSha: getGitSha(),
+        mode: "LIVE_POSTGRES",
+        environment: process.env.ABATE_MEASURED_ENV || (process.env.CI === "true" ? "github-actions-ci" : "local-live-postgres"),
+        totalQueries: queryResults.length,
+        violations,
+        passed: violations === 0,
+        rolesPresent,
+        rolesMissing,
+        queries: queryResults
+      },
+      null,
+      2
+    ) + "\n",
+    "utf-8"
+  );
+  console.log(`  [REPORT] Saved live DB audit evidence -> ${REPORT_PATH}`);
 
   if (violations > 0) {
     console.error(`\n\x1b[31m[DB-AUDIT FAILED]\x1b[0m ${violations} violation(s) found.\n`);

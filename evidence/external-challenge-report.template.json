@@ -1,0 +1,34 @@
+{
+  "schema": "abate.external-challenge-report.v1",
+  "status": "TEMPLATE_NOT_EXECUTED",
+  "reviewer": {
+    "name": "PENDING_EXTERNAL_REVIEWER",
+    "organization": "PENDING",
+    "independentOfBuildTeam": true
+  },
+  "target": {
+    "commitSha": "PENDING",
+    "environmentLabel": "PENDING_STAGING_HOST",
+    "databaseMode": "LIVE_POSTGRES_NON_SUPERUSER",
+    "executedAt": "YYYY-MM-DDTHH:MM:SSZ"
+  },
+  "vectorsTested": [
+    { "id": "EXT-1", "domain": "TENANT_ISOLATION_HTTP_AND_SQL", "result": "PENDING", "notes": "" },
+    { "id": "EXT-2", "domain": "COHORT_RECONSTRUCTION_AND_PRIVACY", "result": "PENDING", "notes": "" },
+    { "id": "EXT-3", "domain": "PHYSICAL_MINIMIZATION_AND_DECOY_CANARY", "result": "PENDING", "notes": "" },
+    { "id": "EXT-4", "domain": "WORKFLOW_AND_SEPARATION_OF_DUTIES", "result": "PENDING", "notes": "" },
+    { "id": "EXT-5", "domain": "BOUNDED_AI_AND_ACTION_GRANTS", "result": "PENDING", "notes": "" },
+    { "id": "EXT-6", "domain": "TWO_PLANE_NON_CONTAMINATION", "result": "PENDING", "notes": "" },
+    { "id": "EXT-7", "domain": "EVIDENCE_INTEGRITY_AND_ANTI_RESURRECTION", "result": "PENDING", "notes": "" },
+    { "id": "EXT-8", "domain": "OIDC_LOCKDOWN_AND_ADMIN_STEP_UP", "result": "PENDING", "notes": "" },
+    { "id": "EXT-9", "domain": "ZERO_IMPERSONATION_SUPPORT_AND_4TIER_ADMIN", "result": "PENDING", "notes": "" }
+  ],
+  "findings": [],
+  "summary": {
+    "p0Open": null,
+    "p1Open": null,
+    "p2Open": null,
+    "p3Open": null,
+    "overallVerdict": "PENDING_EXTERNAL_REVIEW"
+  }
+}

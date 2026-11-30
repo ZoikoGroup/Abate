@@ -36,6 +36,8 @@ const SUITES: Array<{ name: string; script: string; toolPath: string; phase: str
   { name: "Phase 7 Two-Plane & AI Change Suite", script: "test-planes", toolPath: "tools/test-phase7-planes.ts", phase: "Phase 7 (B7)" },
   { name: "Worker Outbox Crash & Lease Suite", script: "test-worker", toolPath: "tools/test-worker-crash-lab.ts", phase: "Async Reliability" },
   { name: "Stage B Pilot Readiness Gate", script: "test-pilot", toolPath: "tools/test-pilot-readiness.ts", phase: "Stage B Item 6 (OIDC/Secrets/Monitoring)" },
+  { name: "Hardened Super Admin & Four-Eyes Suite", script: "test-super-admin", toolPath: "tools/test-super-admin.ts", phase: "Platform Admin Governance (0094 / ADR-007)" },
+  { name: "Four-Tier Admin & Tenant-Admin Matrix", script: "test-admin-matrix", toolPath: "tools/test-admin-matrix.ts", phase: "Authorization Matrix & Separation of Duties" },
   { name: "Postgres Parity & Fail-Closed Guard", script: "verify-pg", toolPath: "tools/verify-pg-clean.ts", phase: "Infrastructure & Least-Privilege DB" },
   { name: "Daily Endpoint & Contract Drift Check", script: "check:endpoints", toolPath: "tools/endpoint-check.ts", phase: "API Catalog Compliance" }
 ];
@@ -64,15 +66,20 @@ function countPassingChecks(output: string): { passed: number; total: number } {
     }
     return { passed, total };
   }
-  const summaryCountMatch = output.match(/(?:All\s+)?(\d+)\s+(?:fast|boundary|decoy|pilot|checks?|tests?)\b[^\n]*pass/i);
+  const summaryCountMatch =
+    output.match(/(?:All\s+)?(\d+)\s+(?:fast|boundary|decoy|pilot|checks?|tests?)\b[^\n]*pass/i) ||
+    output.match(/PASSED\s*\((\d+)\s+checks?\)/i);
   if (summaryCountMatch) {
     const count = Number(summaryCountMatch[1]);
     return { passed: count, total: count };
   }
-  // Count individual check lines only (exclude summary lines starting with ✔ Completed / ✔ Live / ✔ Built)
+  // Count individual check lines only (exclude summary lines starting with ✔ Completed / ✔ Live / ✔ Built or ending in PASSED (...))
   const lines = output.split(/\r?\n/);
   const checkLines = lines.filter(
-    (line) => /✔/.test(line) && !/✔\s*(?:Completed|Live|Built|All\s+\d)/i.test(line)
+    (line) =>
+      /✔/.test(line) &&
+      !/✔\s*(?:Completed|Live|Built|All\s+\d)/i.test(line) &&
+      !/PASSED\s*\(\d+/i.test(line)
   );
   return { passed: checkLines.length, total: checkLines.length };
 }
