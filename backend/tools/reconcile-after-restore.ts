@@ -7,7 +7,11 @@ import assert from "node:assert";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { Pool } from "pg";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
+import { packContentHash } from "../src/domains/lifecycle/jurisdiction";
+import { getObjectStore, readVerified, type ObjectStore } from "../src/platform/object-store";
+import { loadConfig } from "../src/platform/config";
 
 export interface TombstoneLogEntry {
   tenantId: string;
@@ -248,17 +252,326 @@ export async function runRecoveryRehearsal(): Promise<{
   return report;
 }
 
+export interface LiveTombstoneRow {
+  id: string;
+  tenant_id: string;
+  run_id?: string | null;
+  data_category: string;
+  record_ref: string;
+  record_digest: string;
+  record_key_digest: string;
+  deleted_at: string;
+  verified_at?: string | null;
+}
+
+export interface LiveRestoreReconcileOptions {
+  tenantIds?: string[];
+  tenantLookupPool?: Pool;
+  externalTombstones?: LiveTombstoneRow[];
+  providerReceipts?: Map<string, { status: "DELIVERED" | "BOUNCED" }>;
+  objectStore?: ObjectStore;
+  verifyObjectStore?: boolean;
+}
+
+export interface LiveRestoreReconcileSummary {
+  tenantsReconciled: number;
+  tombstonesApplied: number;
+  resurrectedPurged: number;
+  policyPacksVerified: number;
+  policyPackMismatches: string[];
+  outboxStaleLeasesReset: number;
+  outboxPendingCount: number;
+  outboxDeadLetterCount: number;
+  unknownOutcomeFound: number;
+  unknownOutcomeReconciled: number;
+  unknownOutcomePendingManualReview: number;
+  evidenceObjectsVerified: number;
+  evidenceObjectFailures: string[];
+  passed: boolean;
+}
+
+async function discoverTenantIds(primaryPool: Pool, lookupPool?: Pool): Promise<string[]> {
+  // 1. Explicit cross-tenant lookup pool (e.g., abate_platform_admin or backup admin)
+  if (lookupPool) {
+    const r = await lookupPool.query<{ id: string }>(`SELECT id FROM tenant ORDER BY id`).catch(() => null);
+    if (r && r.rows.length > 0) return r.rows.map((x) => x.id);
+    const v = await lookupPool.query<{ id: string }>(`SELECT id FROM ops_active_tenants ORDER BY id`).catch(() => null);
+    if (v && v.rows.length > 0) return v.rows.map((x) => x.id);
+  }
+  // 2. Primary pool direct query (works when connected as backup admin / platform_admin)
+  const direct = await primaryPool.query<{ id: string }>(`SELECT id FROM tenant ORDER BY id`).catch(() => null);
+  if (direct && direct.rows.length > 0) return direct.rows.map((x) => x.id);
+
+  // 3. Narrow operational view / platform_admin URL fallback (needed because 0091 removed abate_migrator SELECT policy on tenant)
+  for (const [envVar, sql] of [
+    ["DATABASE_URL_PLATFORM_ADMIN", "SELECT id FROM tenant ORDER BY id"],
+    ["DATABASE_URL_OPS", "SELECT id FROM ops_active_tenants ORDER BY id"]
+  ] as const) {
+    const url = process.env[envVar];
+    if (!url) continue;
+    const p = new Pool({ connectionString: url, connectionTimeoutMillis: 4000 });
+    try {
+      const res = await p.query<{ id: string }>(sql);
+      if (res.rows.length > 0) return res.rows.map((x) => x.id);
+    } catch {
+      // try next role
+    } finally {
+      await p.end().catch(() => {});
+    }
+  }
+  return [];
+}
+
+/**
+ * Live PostgreSQL + ObjectStore post-restore reconciliation (G-20 / G-22):
+ * Reconciles tombstones, policy pack integrity hashes, stale outbox leases,
+ * UNKNOWN_OUTCOME action attempts, and object-store evidence hashes on a real restored DB.
+ */
+export async function reconcileLiveRestoredPostgres(
+  pool: Pool,
+  opts: LiveRestoreReconcileOptions = {}
+): Promise<LiveRestoreReconcileSummary> {
+  let tenantIds = opts.tenantIds && opts.tenantIds.length > 0 ? [...opts.tenantIds] : [];
+  if (tenantIds.length === 0) {
+    tenantIds = await discoverTenantIds(pool, opts.tenantLookupPool);
+  }
+  // Include any tenant IDs present in supplied external tombstones
+  for (const t of opts.externalTombstones || []) {
+    if (t.tenant_id && !tenantIds.includes(t.tenant_id)) {
+      tenantIds.push(t.tenant_id);
+    }
+  }
+
+  const client = await pool.connect();
+  let tombstonesApplied = 0;
+  let resurrectedPurged = 0;
+  let policyPacksVerified = 0;
+  const policyPackMismatches: string[] = [];
+  let outboxStaleLeasesReset = 0;
+  let outboxPendingCount = 0;
+  let outboxDeadLetterCount = 0;
+  let unknownOutcomeFound = 0;
+  let unknownOutcomeReconciled = 0;
+  let unknownOutcomePendingManualReview = 0;
+  let evidenceObjectsVerified = 0;
+  const evidenceObjectFailures: string[] = [];
+
+  try {
+
+    // 1. Re-apply external tombstones per tenant and purge any resurrected work_fact_revision rows
+    const externalByTenant = new Map<string, LiveTombstoneRow[]>();
+    for (const t of opts.externalTombstones || []) {
+      const arr = externalByTenant.get(t.tenant_id) || [];
+      arr.push(t);
+      externalByTenant.set(t.tenant_id, arr);
+    }
+    for (const [tId, list] of externalByTenant.entries()) {
+      await client.query("BEGIN");
+      try {
+        await client.query("SELECT set_config('app.tenant_id', $1, true)", [tId]);
+        for (const t of list) {
+          await client.query(
+            `INSERT INTO deletion_tombstone (id, tenant_id, run_id, data_category, record_ref, record_digest, record_key_digest, deleted_at, verified_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`,
+            [
+              t.id,
+              t.tenant_id,
+              t.run_id ?? null,
+              t.data_category,
+              t.record_ref,
+              t.record_digest,
+              t.record_key_digest,
+              t.deleted_at,
+              t.verified_at ?? new Date().toISOString()
+            ]
+          );
+          tombstonesApplied++;
+          const delRes = await client.query(
+            `DELETE FROM work_fact_revision WHERE tenant_id = $1 AND id = $2`,
+            [t.tenant_id, t.record_ref]
+          );
+          resurrectedPurged += delRes.rowCount ?? 0;
+        }
+        await client.query("COMMIT");
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      }
+    }
+
+    // 2. Verify cryptographic content_hash integrity on every restored policy_pack
+    const packRes = await client.query<{ id: string; pack_key: string; version: number; content: any; content_hash: string }>(
+      `SELECT id, pack_key, version, content, content_hash FROM policy_pack ORDER BY pack_key, version`
+    );
+    for (const p of packRes.rows) {
+      const expected = packContentHash(p.content);
+      if (expected !== p.content_hash) {
+        policyPackMismatches.push(`${p.pack_key}@v${p.version} (stored=${p.content_hash.slice(0, 12)}, computed=${expected.slice(0, 12)})`);
+      } else {
+        policyPacksVerified++;
+      }
+    }
+
+    // 3. Per-tenant reconciliation of outbox leases, UNKNOWN_OUTCOME action attempts, and evidence object hashes
+    const cfg = loadConfig();
+    const store = opts.objectStore ?? getObjectStore(cfg);
+    const shouldVerifyObjects = opts.verifyObjectStore ?? store.mode === "s3";
+
+    for (const tId of tenantIds) {
+      await client.query("BEGIN");
+      try {
+        await client.query("SELECT set_config('app.tenant_id', $1, true)", [tId]);
+
+        // 3a. Reset stale PROCESSING outbox rows so worker resumes safely without stuck locks
+        const staleReset = await client.query(
+          `UPDATE outbox_event
+           SET state = 'PENDING', next_retry_at = now()
+           WHERE tenant_id = $1 AND state = 'PROCESSING'`,
+          [tId]
+        );
+        outboxStaleLeasesReset += staleReset.rowCount ?? 0;
+
+        const outboxCounts = await client.query<{ state: string; cnt: number }>(
+          `SELECT state, COUNT(*)::int AS cnt FROM outbox_event WHERE tenant_id = $1 GROUP BY state`,
+          [tId]
+        );
+        for (const r of outboxCounts.rows) {
+          if (r.state === "PENDING") outboxPendingCount += Number(r.cnt || 0);
+          if (r.state === "DEAD_LETTER") outboxDeadLetterCount += Number(r.cnt || 0);
+        }
+
+        // 3b. Reconcile UNKNOWN_OUTCOME action attempts against provider receipts (never blind re-dispatch)
+        const unknownRes = await client.query<{ id: string; effect_key: string }>(
+          `SELECT id, effect_key FROM action_attempt WHERE tenant_id = $1 AND state = 'UNKNOWN_OUTCOME'`,
+          [tId]
+        );
+        unknownOutcomeFound += unknownRes.rowCount ?? 0;
+        for (const row of unknownRes.rows) {
+          const receipt = opts.providerReceipts?.get(row.effect_key);
+          if (receipt) {
+            const nextState = receipt.status === "DELIVERED" ? "SUCCEEDED" : "FAILED";
+            await client.query(
+              `UPDATE action_attempt SET state = $1 WHERE tenant_id = $2 AND id = $3`,
+              [nextState, tId, row.id]
+            );
+            unknownOutcomeReconciled++;
+          } else {
+            unknownOutcomePendingManualReview++;
+          }
+        }
+
+        // 3c. Verify content-addressed object-store hashes for restored evidence manifests & items (G-20)
+        if (shouldVerifyObjects) {
+          const pkgRes = await client.query<{ id: string; manifest_hash: string }>(
+            `SELECT id, manifest_hash FROM evidence_package WHERE tenant_id = $1`,
+            [tId]
+          );
+          for (const pkg of pkgRes.rows) {
+            const manifestKey = `t/${tId}/evidence-manifests/${pkg.id}.json`;
+            try {
+              await readVerified(store, manifestKey, pkg.manifest_hash);
+              evidenceObjectsVerified++;
+            } catch (err: any) {
+              evidenceObjectFailures.push(`${manifestKey}: ${err?.message || "manifest integrity check failed"}`);
+            }
+          }
+
+          const itemsRes = await client.query<{ package_id: string; object_key: string; sha256: string }>(
+            `SELECT ei.package_id, ei.object_key, ei.sha256
+             FROM evidence_item ei
+             JOIN evidence_package ep ON ep.id = ei.package_id
+             WHERE ep.tenant_id = $1`,
+            [tId]
+          );
+          for (const item of itemsRes.rows) {
+            try {
+              await readVerified(store, item.object_key, item.sha256);
+              evidenceObjectsVerified++;
+            } catch (err: any) {
+              evidenceObjectFailures.push(`${item.object_key}: ${err?.message || "integrity check failed"}`);
+            }
+          }
+        }
+
+        await client.query("COMMIT");
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      }
+    }
+  } finally {
+    client.release();
+  }
+
+  const passed = policyPackMismatches.length === 0 && evidenceObjectFailures.length === 0;
+  return {
+    tenantsReconciled: tenantIds.length,
+    tombstonesApplied,
+    resurrectedPurged,
+    policyPacksVerified,
+    policyPackMismatches,
+    outboxStaleLeasesReset,
+    outboxPendingCount,
+    outboxDeadLetterCount,
+    unknownOutcomeFound,
+    unknownOutcomeReconciled,
+    unknownOutcomePendingManualReview,
+    evidenceObjectsVerified,
+    evidenceObjectFailures,
+    passed
+  };
+}
+
 // Direct CLI Execution
 if (process.argv[1] && process.argv[1].endsWith("reconcile-after-restore.ts")) {
-  console.log("\x1b[36m=== Abate Task Runner: reconcile-after-restore (B8 Recovery Rehearsal) ===\x1b[0m");
-  runRecoveryRehearsal()
-    .then((res) => {
-      res.checks.forEach(c => console.log(`  \x1b[32m✔\x1b[0m ${c}`));
-      console.log(`\x1b[32m[SUCCESS] Recovery rehearsal complete: 0 resurrected records, RTO ${res.rtoMs}ms, RPO ${res.rpoMinutes}m.\x1b[0m`);
-      process.exit(0);
-    })
-    .catch((err) => {
-      console.error(`\x1b[31m[FAILED] Recovery rehearsal failed: ${err.message}\x1b[0m`);
+  const liveMode = process.argv.includes("--live");
+  if (liveMode) {
+    console.log("\x1b[36m=== Abate Task Runner: reconcile-after-restore --live (Live PostgreSQL G-20/G-22) ===\x1b[0m");
+    const url = process.env.RESTORE_TARGET_DB_URL || process.env.DATABASE_URL_MIGRATOR;
+    if (!url) {
+      console.error("\x1b[31m[FAILED]\x1b[0m Set RESTORE_TARGET_DB_URL or DATABASE_URL_MIGRATOR for --live mode.");
       process.exit(1);
-    });
+    }
+    const pool = new Pool({ connectionString: url });
+    reconcileLiveRestoredPostgres(pool)
+      .then((sum) => {
+        console.log(`  ✔ Tenants reconciled under FORCE RLS: ${sum.tenantsReconciled}`);
+        console.log(`  ✔ Policy packs verified: ${sum.policyPacksVerified} (mismatches: ${sum.policyPackMismatches.length})`);
+        console.log(`  ✔ Outbox reconciled: stale leases reset=${sum.outboxStaleLeasesReset}, pending=${sum.outboxPendingCount}, dead_letter=${sum.outboxDeadLetterCount}`);
+        console.log(`  ✔ UNKNOWN_OUTCOME actions: found=${sum.unknownOutcomeFound}, reconciled=${sum.unknownOutcomeReconciled}, pendingManualReview=${sum.unknownOutcomePendingManualReview}`);
+        console.log(`  ✔ Object-store evidence hashes verified: ${sum.evidenceObjectsVerified} (failures: ${sum.evidenceObjectFailures.length})`);
+        if (sum.tenantsReconciled === 0 && !process.argv.includes("--allow-empty-tenants")) {
+          console.error("\x1b[31m[FAILED]\x1b[0m Discovered 0 tenants to reconcile. Set DATABASE_URL_PLATFORM_ADMIN or DATABASE_URL_OPS (or pass --allow-empty-tenants on an empty DB).");
+          process.exit(1);
+        }
+        if (!sum.passed) {
+          console.error("\x1b[31m[FAILED]\x1b[0m Live restore reconciliation detected integrity mismatches:", {
+            policyPackMismatches: sum.policyPackMismatches,
+            evidenceObjectFailures: sum.evidenceObjectFailures
+          });
+          process.exit(1);
+        }
+        console.log("\x1b[32m[SUCCESS] Live PostgreSQL restore reconciliation passed.\x1b[0m");
+        process.exit(0);
+      })
+      .catch((err) => {
+        console.error(`\x1b[31m[FAILED] Live restore reconciliation failed: ${err.message}\x1b[0m`);
+        process.exit(1);
+      })
+      .finally(() => {
+        pool.end().catch(() => {});
+      });
+  } else {
+    console.log("\x1b[36m=== Abate Task Runner: reconcile-after-restore (B8 Recovery Rehearsal) ===\x1b[0m");
+    runRecoveryRehearsal()
+      .then((res) => {
+        res.checks.forEach(c => console.log(`  \x1b[32m✔\x1b[0m ${c}`));
+        console.log(`\x1b[32m[SUCCESS] Recovery rehearsal complete: 0 resurrected records, RTO ${res.rtoMs}ms, RPO ${res.rpoMinutes}m.\x1b[0m`);
+        process.exit(0);
+      })
+      .catch((err) => {
+        console.error(`\x1b[31m[FAILED] Recovery rehearsal failed: ${err.message}\x1b[0m`);
+        process.exit(1);
+      });
+  }
 }

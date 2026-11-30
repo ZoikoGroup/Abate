@@ -16,6 +16,7 @@ import { requestErasure } from "../src/domains/lifecycle";
 import { loadConfig } from "../src/platform/config";
 import { resolveActor } from "../src/domains/tenant/auth";
 import { seedTwoTenants } from "../src/fixtures/seed";
+import { reconcileLiveRestoredPostgres } from "./reconcile-after-restore";
 
 function requireEnv(name: string): string {
   const val = process.env[name];
@@ -34,7 +35,7 @@ async function withTenantPool<T>(pool: Pool, tenantId: string, fn: (q: (sql: str
     await client.query("COMMIT");
     return out;
   } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
+    await client.query("ROLLBACK").catch(() => { });
     throw err;
   } finally {
     client.release();
@@ -111,25 +112,25 @@ async function main() {
     const migratorUser = decodeURIComponent(baseUrl.username || "abate_migrator");
     const adminUrl = process.env.POSTGRES_ADMIN_URL
       ? (() => {
-          const u = new URL(process.env.POSTGRES_ADMIN_URL);
-          u.pathname = "/postgres";
-          return u;
-        })()
+        const u = new URL(process.env.POSTGRES_ADMIN_URL);
+        u.pathname = "/postgres";
+        return u;
+      })()
       : (() => {
-          const u = new URL(migratorUrl);
-          u.pathname = "/postgres";
-          return u;
-        })();
+        const u = new URL(migratorUrl);
+        u.pathname = "/postgres";
+        return u;
+      })();
 
     // pg_dump sets row_security=off and therefore requires a backup/admin role with BYPASSRLS when tables enforce FORCE RLS.
     const dumpUrlString = process.env.POSTGRES_BACKUP_URL
       ? process.env.POSTGRES_BACKUP_URL
       : process.env.POSTGRES_ADMIN_URL
         ? (() => {
-            const u = new URL(process.env.POSTGRES_ADMIN_URL);
-            u.pathname = `/${sourceDbName}`;
-            return u.toString();
-          })()
+          const u = new URL(process.env.POSTGRES_ADMIN_URL);
+          u.pathname = `/${sourceDbName}`;
+          return u.toString();
+        })()
         : migratorUrl;
 
     const dumpStart = Date.now();
@@ -181,40 +182,46 @@ async function main() {
         } catch (createErr: any) {
           throw new Error(
             `Failed to create isolated restore database '${scratchDb}': ${createErr.message}. ` +
-              "Set POSTGRES_ADMIN_URL (with CREATEDB) or pre-create an empty scratch database via RESTORE_SCRATCH_DB_URL."
+            "Set POSTGRES_ADMIN_URL (with CREATEDB) or pre-create an empty scratch database via RESTORE_SCRATCH_DB_URL."
           );
         }
-        await adminPool!.query(`GRANT CONNECT ON DATABASE ${scratchDb} TO abate_app`).catch(() => {});
+        await adminPool!.query(`GRANT CONNECT ON DATABASE ${scratchDb} TO abate_app`).catch(() => { });
+        await adminPool!.query(`GRANT CONNECT ON DATABASE ${scratchDb} TO abate_platform_admin`).catch(() => { });
         const scratchUrl = new URL(migratorUrl);
         scratchUrl.pathname = `/${scratchDb}`;
         scratchUrlString = scratchUrl.toString();
         const restoreUrl = process.env.POSTGRES_ADMIN_URL
           ? (() => {
-              const u = new URL(process.env.POSTGRES_ADMIN_URL);
-              u.pathname = `/${scratchDb}`;
-              return u.toString();
-            })()
+            const u = new URL(process.env.POSTGRES_ADMIN_URL);
+            u.pathname = `/${scratchDb}`;
+            return u.toString();
+          })()
           : scratchUrlString;
         execFileSync("pg_restore", ["-d", restoreUrl, tempDump], { stdio: "pipe" });
       }
 
-      // Reconcile restored state against external tombstone ledger, then verify boundaries on restored DB
+      // Reconcile restored state against external tombstone ledger, policy packs, outbox leases,
+      // UNKNOWN_OUTCOME actions, and object-store evidence hashes (G-20 / G-22), then verify boundaries
       const scratchPool = new Pool({ connectionString: scratchUrlString });
+      const scratchLookupUrl = process.env.DATABASE_URL_PLATFORM_ADMIN
+        ? (() => {
+            const u = new URL(process.env.DATABASE_URL_PLATFORM_ADMIN);
+            u.pathname = `/${scratchDb}`;
+            return u.toString();
+          })()
+        : null;
+      const scratchLookupPool = scratchLookupUrl ? new Pool({ connectionString: scratchLookupUrl }) : undefined;
       let restoredBoundariesVerified = false;
       try {
-        await withTenantPool(scratchPool, tenantA, async (q) => {
-          for (const t of tombSnap.rows) {
-            await q(
-              `INSERT INTO deletion_tombstone (id, tenant_id, run_id, data_category, record_ref, record_digest, record_key_digest, deleted_at, verified_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`,
-              [t.id, t.tenant_id, t.run_id, t.data_category, t.record_ref, t.record_digest, t.record_key_digest, t.deleted_at, t.verified_at]
-            );
-            await q(
-              `DELETE FROM work_fact_revision WHERE tenant_id = $1 AND id = $2`,
-              [t.tenant_id, t.record_ref]
-            );
-          }
+        const reconcileSummary = await reconcileLiveRestoredPostgres(scratchPool, {
+          tenantLookupPool: scratchLookupPool,
+          externalTombstones: tombSnap.rows
         });
+        assert.strictEqual(
+          reconcileSummary.passed,
+          true,
+          `Live restore reconciliation failed: packs=${JSON.stringify(reconcileSummary.policyPackMismatches)}, objects=${JSON.stringify(reconcileSummary.evidenceObjectFailures)}`
+        );
 
         // Boundary check 1: Erased record cannot resurrect after restore
         const resurrectedCount = await withTenantPool(scratchPool, tenantA, async (q) => {
@@ -275,6 +282,7 @@ async function main() {
             tombstonesReconciled: tombSnap.rowCount ?? 0,
             dumpSizeBytes: fs.statSync(tempDump).size
           },
+          reconciliation: reconcileSummary,
           timestamps: {
             lastRecoverableChangeAt,
             restoreStartedAt,
@@ -292,13 +300,16 @@ async function main() {
         fs.mkdirSync(path.dirname(outPath), { recursive: true });
         fs.writeFileSync(outPath, JSON.stringify(report, null, 2) + "\n", "utf8");
 
-        console.log(`  ✔ Dump completed in ${dumpMs}ms; Restore + Boundary Smoke RTO = ${rtoMs}ms, RPO = ${rpoMs}ms (0 resurrected)`);
+        console.log(
+          `  ✔ Dump completed in ${dumpMs}ms; Restore + Reconcile (packs=${reconcileSummary.policyPacksVerified}, staleLeasesReset=${reconcileSummary.outboxStaleLeasesReset}, unknownActions=${reconcileSummary.unknownOutcomeFound}) RTO = ${rtoMs}ms, RPO = ${rpoMs}ms (0 resurrected)`
+        );
       } finally {
+        if (scratchLookupPool) await scratchLookupPool.end().catch(() => {});
         await scratchPool.end();
       }
     } finally {
       if (adminPool) {
-        await adminPool.query(`DROP DATABASE IF EXISTS ${scratchDb}`).catch(() => {});
+        await adminPool.query(`DROP DATABASE IF EXISTS ${scratchDb}`).catch(() => { });
         await adminPool.end();
       }
     }

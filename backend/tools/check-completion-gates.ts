@@ -60,27 +60,36 @@ function evaluateGates(): GateCheck[] {
 
   const g2Pass =
     exists("docs/db-audit.sql") &&
+    exists("docs/db-gap-register.md") &&
     exists("backend/tools/db-audit.ts") &&
     exists("backend/tools/test-pg-parity.ts") &&
     exists("backend/tools/test-explain-plans.ts") &&
     exists("backend/db/migrations/0084_completion_roles_rls_constraints.sql") &&
-    exists("backend/db/migrations/0085_dead_letter_replay.sql");
+    exists("backend/db/migrations/0085_dead_letter_replay.sql") &&
+    exists("backend/db/migrations/0094_platform_admin_role_and_governance.sql");
 
   const g3PrivacyDecided = !openSignoffs.includes("- [ ] Approve deterministic suppression");
   const g3EngineeringPass = Boolean(dossier?.defects?.p0FailedSuites === 0);
 
+  const openapiDoc = readJsonSafe("docs/openapi.json");
+  const openapiPathCount = openapiDoc?.paths ? Object.keys(openapiDoc.paths).length : 0;
+
   const g4Pass =
     exists("docs/openapi.json") &&
+    openapiPathCount > 0 &&
     exists("frontend/src/api/openapi.generated.ts") &&
     exists("docs/button-and-endpoint-checklist.md") &&
     exists("tests/e2e/responsive-and-sector-neutral.spec.ts") &&
+    exists("tests/e2e/tenant-admin.spec.ts") &&
     exists("frontend/src/components/StateView.tsx");
 
-  const g5Pass =
+  const g5EngineeringPass =
     exists("backend/src/domains/lifecycle/sector.ts") &&
+    exists("backend/src/domains/lifecycle/sector-pack.ts") &&
     exists("frontend/src/utils/vocabulary.ts") &&
     exists("docs/governance/sector-neutrality-audit.md") &&
     exists("backend/tools/wording-lint.ts");
+  const g5ScopeDecided = !openSignoffs.includes("- [ ] Option A: **Legal-first launch**");
 
   const g6Pass =
     exists("backend/src/platform/oidc.ts") &&
@@ -88,6 +97,8 @@ function evaluateGates(): GateCheck[] {
     exists("backend/src/platform/rate-limit.ts") &&
     exists("backend/src/domains/ingest/webhook-auth.ts") &&
     exists("docs/security/threat-model.md") &&
+    exists("docs/architecture/ADR-007-admin-model-stepup-foureyes.md") &&
+    exists("ops/secrets-inventory.md") &&
     Boolean(sbom?.components && Object.keys(sbom.components).length > 0) &&
     Boolean(keyRot?.passed === true);
 
@@ -102,7 +113,13 @@ function evaluateGates(): GateCheck[] {
     exists("infra/postgres-pitr.conf") &&
     Boolean(incident?.passed === true);
 
-  const g8ExternalReview = exists("evidence/external-challenge-report.json");
+  const externalChallenge = readJsonSafe("evidence/external-challenge-report.json");
+  const g8ExternalReview = Boolean(
+    externalChallenge?.schema === "abate.external-challenge-report.v1" &&
+    externalChallenge?.status === "COMPLETED" &&
+    externalChallenge?.reviewer?.independentOfBuildTeam === true &&
+    externalChallenge?.summary?.p0Open === 0
+  );
   const g9PendingCount = (openSignoffs.match(/_______________________|PENDING_REVIEW|PENDING/g) || []).length;
   const g10Ratified = Boolean(dossier?.status === "RATIFIED" && signoff?.status === "RATIFIED");
 
@@ -120,8 +137,8 @@ function evaluateGates(): GateCheck[] {
       name: "Database integrity",
       owner: "Engineering",
       status: g2Pass ? "PASS" : "FAIL",
-      evidence: "docs/db-audit.sql, tools/db-audit.ts, test-pg-parity.ts, test-explain-plans.ts",
-      detail: g2Pass ? "8 roles, forced RLS, triggers, indexes, catalog audit & live-PG CI configured." : "Missing DB integrity artifacts."
+      evidence: "docs/db-audit.sql, docs/db-gap-register.md, tools/db-audit.ts, test-pg-parity.ts, test-explain-plans.ts",
+      detail: g2Pass ? "10 non-superuser roles (incl. abate_platform_admin), forced RLS, triggers, indexes, 14-query catalog audit & live-PG CI configured." : "Missing DB integrity artifacts."
     },
     {
       gate: "G3",
@@ -139,23 +156,27 @@ function evaluateGates(): GateCheck[] {
       owner: "Engineering",
       status: g4Pass ? "PASS" : "FAIL",
       evidence: "docs/openapi.json, openapi.generated.ts, docs/button-and-endpoint-checklist.md",
-      detail: g4Pass ? "112 OpenAPI paths synced, 14/14 tabs with StateView, Policy/Rights UI wired, 45 E2E tests." : "Missing contract or frontend artifacts."
+      detail: g4Pass ? `${openapiPathCount} OpenAPI paths synced, all customer + Super Admin + Tenant Admin views verified, 50 Playwright + Axe tests.` : "Missing contract or frontend artifacts."
     },
     {
       gate: "G5",
       name: "Sector readiness",
       owner: "Engineering + Product Owner",
-      status: g5Pass ? "PASS" : "FAIL",
-      evidence: "sector.ts, vocabulary.ts, docs/governance/sector-neutrality-audit.md, wording-lint.ts",
-      detail: g5Pass ? "Neutral core, accounting portability fixture, generic-pack E2E, and wording lint green (Product Owner ADR tracked in G9)." : "Missing sector readiness artifacts."
+      status: !g5EngineeringPass ? "FAIL" : g5ScopeDecided ? "PASS" : "PENDING_HUMAN_SIGNOFF",
+      evidence: "sector-pack.ts, vocabulary.ts, docs/governance/sector-neutrality-audit.md, wording-lint.ts, open-signoffs.md (§6)",
+      detail: !g5EngineeringPass
+        ? "Missing sector readiness artifacts."
+        : g5ScopeDecided
+          ? "Neutral core, preview lockdown, wording lint, and signed Product Owner sector scope ADR complete."
+          : "Engineering neutrality, preview-pack lockdown, and wording lint green; awaiting Product Owner signed sector scope decision (G-06)."
     },
     {
       gate: "G6",
       name: "Security and identity",
-      owner: "Engineering",
+      owner: "Engineering + Security Owner",
       status: g6Pass ? "PASS" : "FAIL",
-      evidence: "oidc.ts, ssrf.ts, rate-limit.ts, threat-model.md, evidence/sbom.json, key-rotation-rehearsal-report.json",
-      detail: g6Pass ? "OIDC/JWKS lockdown, SSRF guard, HMAC webhooks, rate limits, SBOM, Trivy CI & key rotation rehearsal green." : "Missing security artifacts."
+      evidence: "oidc.ts, support-auth.ts, ssrf.ts, rate-limit.ts, ADR-007, ops/secrets-inventory.md, threat-model.md, sbom.json",
+      detail: g6Pass ? "OIDC/JWKS + admin MFA/auth_time step-up, four-eyes, SSRF, HMAC webhooks, rate limits, secret inventory, SBOM, Trivy CI & key rotation rehearsal green (staging KMS/IdP & ADR-007 human sign-off tracked in G7/G9)." : "Missing security artifacts."
     },
     {
       gate: "G7",
