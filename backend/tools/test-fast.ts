@@ -268,12 +268,20 @@ async function runTests() {
     const objects = new Map<string, string>();
     let bucketExists = false;
     const calls: string[] = [];
+    const seenHeaders: Array<Record<string, string>> = [];
 
     const mockFetch: typeof fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
       const method = (init?.method ?? "GET").toUpperCase();
-      calls.push(`${method} ${url.pathname}`);
+      calls.push(`${method} ${url.pathname}${url.search}`);
+      seenHeaders.push((init?.headers as Record<string, string>) || {});
       if (url.pathname === "/abate-evidence") {
+        if (method === "GET" && url.search === "?versioning=") {
+          return new Response(
+            `<VersioningConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Status>Enabled</Status></VersioningConfiguration>`,
+            { status: 200 }
+          );
+        }
         if (method === "HEAD") {
           return new Response(null, { status: bucketExists ? 200 : 404 });
         }
@@ -302,7 +310,8 @@ async function runTests() {
         objectStoreBucket: "abate-evidence",
         objectStoreRegion: "us-east-1",
         objectStoreAccessKey: "minioadmin",
-        objectStoreSecretKey: "minioadmin_dev_only"
+        objectStoreSecretKey: "minioadmin_dev_only",
+        objectStoreSse: "AES256"
       },
       mockFetch,
       () => new Date("2026-11-14T10:00:00.000Z")
@@ -316,6 +325,16 @@ async function runTests() {
       "PUT /abate-evidence",
       "PUT /abate-evidence/t/tenant-a/evidence/h-1"
     ]);
+    assert.strictEqual(
+      seenHeaders[2]?.["x-amz-server-side-encryption"],
+      "AES256",
+      "S3 PUT must transmit and sign configured SSE header"
+    );
+    assert.ok(
+      String(seenHeaders[2]?.authorization || "").includes("x-amz-server-side-encryption"),
+      "SigV4 SignedHeaders must include x-amz-server-side-encryption"
+    );
+    assert.strictEqual(await store.getBucketVersioning(), "Enabled", "S3 versioning XML status must parse as Enabled");
 
     const got = await readVerified(store, "t/tenant-a/evidence/h-1", digest);
     assert.strictEqual(got, payload);

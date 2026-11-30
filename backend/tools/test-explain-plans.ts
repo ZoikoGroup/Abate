@@ -5,12 +5,14 @@
 // and verifies supporting indexes exist in SQL migrations.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { migratorPool, appPool, workerPool, releaseCompilerPool, protectedComputePool } from "../src/platform/db/with-tenant";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
 
 const requireLive = process.argv.includes("--require-live");
 const LARGE_TABLE_SEQ_SCAN_THRESHOLD = 1000;
+const PILOT_SCALE_WORK_FACT_FLOOR = 100_000;
 
 function collectPlanNodes(node: any, out: Array<{ nodeType: string; relation?: string; actualRows: number }> = []): Array<{ nodeType: string; relation?: string; actualRows: number }> {
   if (!node || typeof node !== "object") return out;
@@ -94,6 +96,24 @@ async function main() {
   }
 
   const tenantA = GOLDEN_01.tenantA.id;
+  const planResults: Array<{ name: string; rootNode: string; executionTimeMs: number; actualRows: number }> = [];
+  const tableRowCounts: Record<string, number> = {};
+
+  // Refresh planner statistics and record estimated table row counts for scale classification (G-25)
+  const migClient = await migratorPool!.connect();
+  try {
+    for (const tbl of ["work_fact_revision", "audit_event", "outbox_event", "hazard", "disclosure_ledger", "tenant", "principal"]) {
+      await migClient.query(`ANALYZE ${tbl}`).catch(() => { });
+      const stat = await migClient.query<{ est: string }>(
+        `SELECT GREATEST(reltuples::bigint, 0)::text AS est FROM pg_class WHERE relname = $1`,
+        [tbl]
+      );
+      tableRowCounts[tbl] = Number(stat.rows[0]?.est ?? 0);
+    }
+  } finally {
+    migClient.release();
+  }
+
   const appClient = await appPool!.connect();
   try {
     await appClient.query("BEGIN");
@@ -121,8 +141,14 @@ async function main() {
       const res = await appClient.query(q.sql, q.params);
       const planRoot = res.rows[0]["QUERY PLAN"]?.[0]?.Plan;
       const planNode = assertNoLargeSeqScan(q.name, planRoot);
-      const execMs = Number(res.rows[0]["QUERY PLAN"]?.[0]?.["Execution Time"] ?? 0).toFixed(2);
-      console.log(`  \x1b[32m✔\x1b[0m EXPLAIN ANALYZE [${q.name}]: root node = ${planNode} (${execMs} ms)`);
+      const execMsNum = Number(res.rows[0]["QUERY PLAN"]?.[0]?.["Execution Time"] ?? 0);
+      planResults.push({
+        name: q.name,
+        rootNode: planNode,
+        executionTimeMs: Number(execMsNum.toFixed(2)),
+        actualRows: Number(planRoot?.["Actual Rows"] ?? 0)
+      });
+      console.log(`  \x1b[32m✔\x1b[0m EXPLAIN ANALYZE [${q.name}]: root node = ${planNode} (${execMsNum.toFixed(2)} ms)`);
     }
     await appClient.query("ROLLBACK");
   } finally {
@@ -139,8 +165,14 @@ async function main() {
     );
     const wfrRoot = wfrPlan.rows[0]["QUERY PLAN"]?.[0]?.Plan;
     const node = assertNoLargeSeqScan("Work fact ledger range", wfrRoot);
-    const execMs = Number(wfrPlan.rows[0]["QUERY PLAN"]?.[0]?.["Execution Time"] ?? 0).toFixed(2);
-    console.log(`  \x1b[32m✔\x1b[0m EXPLAIN ANALYZE [Work fact ledger range]: root node = ${node} (${execMs} ms)`);
+    const execMsNum = Number(wfrPlan.rows[0]["QUERY PLAN"]?.[0]?.["Execution Time"] ?? 0);
+    planResults.push({
+      name: "Work fact ledger range",
+      rootNode: node,
+      executionTimeMs: Number(execMsNum.toFixed(2)),
+      actualRows: Number(wfrRoot?.["Actual Rows"] ?? 0)
+    });
+    console.log(`  \x1b[32m✔\x1b[0m EXPLAIN ANALYZE [Work fact ledger range]: root node = ${node} (${execMsNum.toFixed(2)} ms)`);
     await pcClient.query("ROLLBACK");
   } finally {
     pcClient.release();
@@ -153,8 +185,14 @@ async function main() {
     );
     const outboxRoot = outboxPlan.rows[0]["QUERY PLAN"]?.[0]?.Plan;
     const node = assertNoLargeSeqScan("Outbox poll", outboxRoot);
-    const execMs = Number(outboxPlan.rows[0]["QUERY PLAN"]?.[0]?.["Execution Time"] ?? 0).toFixed(2);
-    console.log(`  \x1b[32m✔\x1b[0m EXPLAIN ANALYZE [Outbox poll]: root node = ${node} (${execMs} ms)`);
+    const execMsNum = Number(outboxPlan.rows[0]["QUERY PLAN"]?.[0]?.["Execution Time"] ?? 0);
+    planResults.push({
+      name: "Outbox poll",
+      rootNode: node,
+      executionTimeMs: Number(execMsNum.toFixed(2)),
+      actualRows: Number(outboxRoot?.["Actual Rows"] ?? 0)
+    });
+    console.log(`  \x1b[32m✔\x1b[0m EXPLAIN ANALYZE [Outbox poll]: root node = ${node} (${execMsNum.toFixed(2)} ms)`);
   } finally {
     wClient.release();
   }
@@ -169,12 +207,42 @@ async function main() {
     );
     const ledgerRoot = ledgerPlan.rows[0]["QUERY PLAN"]?.[0]?.Plan;
     const node = assertNoLargeSeqScan("Disclosure ledger range", ledgerRoot);
-    const execMs = Number(ledgerPlan.rows[0]["QUERY PLAN"]?.[0]?.["Execution Time"] ?? 0).toFixed(2);
-    console.log(`  \x1b[32m✔\x1b[0m EXPLAIN ANALYZE [Disclosure ledger range]: root node = ${node} (${execMs} ms)`);
+    const execMsNum = Number(ledgerPlan.rows[0]["QUERY PLAN"]?.[0]?.["Execution Time"] ?? 0);
+    planResults.push({
+      name: "Disclosure ledger range",
+      rootNode: node,
+      executionTimeMs: Number(execMsNum.toFixed(2)),
+      actualRows: Number(ledgerRoot?.["Actual Rows"] ?? 0)
+    });
+    console.log(`  \x1b[32m✔\x1b[0m EXPLAIN ANALYZE [Disclosure ledger range]: root node = ${node} (${execMsNum.toFixed(2)} ms)`);
     await rcClient.query("ROLLBACK");
   } finally {
     rcClient.release();
   }
+
+  const pilotScaleVerified = (tableRowCounts.work_fact_revision ?? 0) >= PILOT_SCALE_WORK_FACT_FLOOR;
+  const outPath = path.resolve(__dirname, "../../evidence/explain-plans-report.json");
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(
+    outPath,
+    JSON.stringify(
+      {
+        schema: "abate.explain-plans-report.v1",
+        generatedAt: new Date().toISOString(),
+        evidenceClassification: process.env.ABATE_MEASURED_ENV ? "FIXED_ENV_MEASURED" : "CI_INDICATIVE",
+        environmentLabel: process.env.ABATE_MEASURED_ENV || os.hostname(),
+        pilotScaleVerified,
+        pilotScaleThresholdWorkFacts: PILOT_SCALE_WORK_FACT_FLOOR,
+        tableRowCounts,
+        plans: planResults,
+        passed: true
+      },
+      null,
+      2
+    ) + "\n",
+    "utf-8"
+  );
+  console.log(`  [REPORT] Saved EXPLAIN evidence -> ${outPath} (pilotScaleVerified=${pilotScaleVerified})`);
 
   console.log("\n\x1b[32m✔ All hot-path indexes and EXPLAIN plans verified.\x1b[0m\n");
 }

@@ -12,6 +12,7 @@ export interface ObjectStore {
   put(key: string, body: string): Promise<void>;
   get(key: string): Promise<string | null>;
   health(): Promise<{ ok: boolean; detail: string }>;
+  getBucketVersioning?(): Promise<"Enabled" | "Suspended" | "Disabled" | "Memory">;
 }
 
 /** Process-local backing map for memory mode. */
@@ -30,6 +31,10 @@ class MemoryObjectStore implements ObjectStore {
 
   async health(): Promise<{ ok: boolean; detail: string }> {
     return { ok: true, detail: "memory object store" };
+  }
+
+  async getBucketVersioning(): Promise<"Memory"> {
+    return "Memory";
   }
 }
 
@@ -104,7 +109,10 @@ function toAmzDate(now: Date): string {
 export type S3Settings = Pick<
   AppConfig,
   "objectStoreEndpoint" | "objectStoreBucket" | "objectStoreRegion" | "objectStoreAccessKey" | "objectStoreSecretKey"
->;
+> & {
+  objectStoreSse?: string;
+  objectStoreKmsKeyId?: string;
+};
 
 const REQUEST_TIMEOUT_MS = 10000;
 
@@ -135,8 +143,20 @@ export class S3ObjectStore implements ObjectStore {
     return `${this.basePath}/${bucket}/${encodedKey}`;
   }
 
-  private async request(method: string, key: string | null, body?: string): Promise<Response> {
+  private async request(
+    method: string,
+    key: string | null,
+    body?: string,
+    query?: Record<string, string>,
+    extraHeaders?: Record<string, string>
+  ): Promise<Response> {
     const path = this.pathFor(key);
+    const canonicalQuery = query
+      ? Object.keys(query)
+          .sort()
+          .map((k) => `${encodeRfc3986(k)}=${encodeRfc3986(query[k] ?? "")}`)
+          .join("&")
+      : "";
     const payload = body ?? "";
     const payloadHash = sha256Of(Buffer.from(payload, "utf8"));
     const amzDate = toAmzDate(this.clock());
@@ -146,10 +166,22 @@ export class S3ObjectStore implements ObjectStore {
       "x-amz-content-sha256": payloadHash,
       "x-amz-date": amzDate
     };
+    const sendHeaders: Record<string, string> = {
+      "x-amz-content-sha256": payloadHash,
+      "x-amz-date": amzDate
+    };
+    if (extraHeaders) {
+      for (const [k, v] of Object.entries(extraHeaders)) {
+        const lower = k.toLowerCase();
+        headers[lower] = v;
+        sendHeaders[lower] = v;
+      }
+    }
+
     const authorization = signV4({
       method,
       canonicalPath: path,
-      canonicalQuery: "",
+      canonicalQuery,
       headers,
       payloadHash,
       accessKey: this.settings.objectStoreAccessKey,
@@ -158,15 +190,13 @@ export class S3ObjectStore implements ObjectStore {
       service: "s3",
       amzDate
     });
+    sendHeaders.authorization = authorization;
 
+    const url = canonicalQuery ? `${this.origin}${path}?${canonicalQuery}` : `${this.origin}${path}`;
     try {
-      return await this.fetchImpl(`${this.origin}${path}`, {
+      return await this.fetchImpl(url, {
         method,
-        headers: {
-          "x-amz-content-sha256": payloadHash,
-          "x-amz-date": amzDate,
-          authorization
-        },
+        headers: sendHeaders,
         body: body === undefined ? undefined : body,
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
       });
@@ -199,10 +229,29 @@ export class S3ObjectStore implements ObjectStore {
 
   async put(key: string, body: string): Promise<void> {
     await this.ensureBucket();
-    const res = await this.request("PUT", key, body);
+    const sseHeaders: Record<string, string> = {};
+    if (this.settings.objectStoreSse) {
+      sseHeaders["x-amz-server-side-encryption"] = this.settings.objectStoreSse;
+      if (this.settings.objectStoreSse === "aws:kms" && this.settings.objectStoreKmsKeyId) {
+        sseHeaders["x-amz-server-side-encryption-aws-kms-key-id"] = this.settings.objectStoreKmsKeyId;
+      }
+    }
+    const res = await this.request("PUT", key, body, undefined, Object.keys(sseHeaders).length ? sseHeaders : undefined);
     if (!res.ok) {
       throw new AppError("UNAVAILABLE", `Object store write failed (${res.status}).`);
     }
+  }
+
+  async getBucketVersioning(): Promise<"Enabled" | "Suspended" | "Disabled"> {
+    await this.ensureBucket();
+    const res = await this.request("GET", null, undefined, { versioning: "" });
+    if (!res.ok) {
+      throw new AppError("UNAVAILABLE", `Object store versioning check failed (${res.status}).`);
+    }
+    const xml = await res.text();
+    if (/<Status>\s*Enabled\s*<\/Status>/i.test(xml)) return "Enabled";
+    if (/<Status>\s*Suspended\s*<\/Status>/i.test(xml)) return "Suspended";
+    return "Disabled";
   }
 
   async get(key: string): Promise<string | null> {
@@ -242,7 +291,14 @@ export function getObjectStore(cfg: AppConfig = loadConfig()): ObjectStore {
   if (override) return override;
   if (cfg.objectStoreMode !== "s3") return memoryStore;
 
-  const signature = [cfg.objectStoreEndpoint, cfg.objectStoreBucket, cfg.objectStoreRegion, cfg.objectStoreAccessKey].join("|");
+  const signature = [
+    cfg.objectStoreEndpoint,
+    cfg.objectStoreBucket,
+    cfg.objectStoreRegion,
+    cfg.objectStoreAccessKey,
+    cfg.objectStoreSse,
+    cfg.objectStoreKmsKeyId
+  ].join("|");
   if (!cachedS3 || cachedS3.signature !== signature) {
     cachedS3 = { signature, store: new S3ObjectStore(cfg) };
   }
