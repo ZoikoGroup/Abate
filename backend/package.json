@@ -55,6 +55,7 @@
     "drill:incident": "tsx tools/run-incident-exercise.ts",
     "rehearse:key-rotation": "tsx tools/rehearse-key-rotation.ts",
     "rehearse:pitr": "tsx tools/rehearse-pitr.ts",
+    "preflight:staging": "tsx tools/preflight-staging.ts",
     "sign-dossier": "tsx tools/sign-dossier.ts",
     "sim-30d": "tsx tools/simulate-30d-http.ts",
     "build": "tsc",

@@ -29,6 +29,8 @@ export interface AppConfig {
   objectStoreAccessKey: string;
   objectStoreSecretKey: string;
   objectStoreMode: ObjectStoreMode;
+  objectStoreSse: string;
+  objectStoreKmsKeyId: string;
   authIssuer: string;
   authAudience: string;
   authSecret: string;
@@ -176,6 +178,8 @@ export function buildConfig(inputEnv: NodeJS.ProcessEnv): AppConfig {
     objectStoreAccessKey: env.OBJECT_STORE_ACCESS_KEY || DEV_DEFAULTS.objectStoreAccessKey,
     objectStoreSecretKey: env.OBJECT_STORE_SECRET_KEY || DEV_DEFAULTS.objectStoreSecretKey,
     objectStoreMode: resolveObjectStoreMode(appEnv, env),
+    objectStoreSse: (env.OBJECT_STORE_SSE || "").trim(),
+    objectStoreKmsKeyId: (env.OBJECT_STORE_KMS_KEY_ID || "").trim(),
     authIssuer: env.AUTH_ISSUER || "http://localhost:5000/auth",
     authAudience: env.AUTH_AUDIENCE || "abate-api",
     authSecret: env.AUTH_SECRET || DEV_DEFAULTS.authSecret,

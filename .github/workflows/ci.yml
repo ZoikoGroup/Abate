@@ -381,6 +381,8 @@ jobs:
           name: release-dossier
           path: |
             evidence/release-dossier.json
+            evidence/db-audit-report.json
+            evidence/explain-plans-report.json
             evidence/sbom.json
             evidence/independent-challenge-report.json
             evidence/challenge-findings.md

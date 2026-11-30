@@ -6,18 +6,12 @@
 
 ---
 
-## 1. Runtime Mode: Live PostgreSQL vs `memDb`
+## 1. Runtime Mode: Live PostgreSQL 16.2 vs `memDb`
 
-- **Active Demo Engine (Local Windows Host):** **`memDb`** (in-memory relational parity engine in `backend/src/platform/db/with-tenant.ts`).
-- `GET /api/health` on this host reports `"database": { "mode": "memory", "required": false, "ok": false }` because PostgreSQL is not running or listening on port `5432`.
-- Running `npm --prefix backend run verify-pg-smoke` outside the sandbox failed with:
-  ```text
-  [PG SEEDED SMOKE FAILED] AggregateError [ECONNREFUSED]:
-    connect EACCES/ECONNREFUSED ::1:5432
-    connect ECONNREFUSED 127.0.0.1:5432
-  ```
-- **What `memDb` covers:** All 106 API paths, Zod `.strict()` schema validation, idempotency hash comparison (`409` / `400`), tenant scoping (`404 NOT_FOUND` cross-tenant), Phase 2–8 domain workflows, prohibited claim enforcement, stage guards, and cryptographic Merkle evidence packages.
-- **What still requires a running PostgreSQL host:** SQL RLS policies under `abate_app`, `abate_worker` table revocations, SQL purge/Plane-B triggers (`work_fact_purge_guard`), and measured backup/restore RTO/RPO runs (`measure-restore`).
+- **Live PostgreSQL 16.2 Verification (`2026-11-27`):** Verified against Docker **`postgres:16.2-alpine`** initialized with all 10 non-superuser runtime roles from `backend/db/init/01-roles.sql` (`ABATE_REQUIRE_PG=1`):
+  - All `31` migrations (`0001`–`0094`), `db:audit -- --require-live` (`14/14` queries, `0` violations), `test-pg-parity -- --require-live` (`17/17`), `test-super-admin` (`13/13`), `test-admin-matrix` (`5/5`, `258` matrix assertions), `verify-pg-smoke` (`15/15`), `test-explain -- --require-live` (`14/14`), `test-load -- --http --tcp`, `pg_dump -Fc` + `pg_restore` under `FORCE RLS`, and all **`50 / 50` Playwright + Axe E2E tests** passed cleanly.
+- **In-Memory Parity Engine (`memDb`):** When `ABATE_REQUIRE_PG=0` (offline developer mode), `backend/src/platform/db/mem-db.ts` provides fast local parity across all **`157` OpenAPI paths**, Zod `.strict()` schema validation, idempotency hash comparison (`409` / `400`), tenant scoping (`404 NOT_FOUND` cross-tenant), Phase 2–8 domain workflows, Super Admin / Tenant Admin governance, and Merkle evidence packages.
+- **What still requires CI on `main` & a fixed staging host:** Merging branch `Aditya` into `main` for the canonical `main` GitHub Actions run link, and running `infra/run-staging-evidence.sh` on the chosen fixed staging host for measured SLOs (`G-11`), WAL/PITR timed restore (`G-10`), and pilot-scale `EXPLAIN` (`G-25`).
 
 ---
 

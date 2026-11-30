@@ -26,6 +26,8 @@ import {
 import { GOLDEN_01 } from "../src/fixtures/golden01";
 import { seedTwoTenants } from "../src/fixtures/seed";
 import { loadConfig } from "../src/platform/config";
+import { reconcileLiveRestoredPostgres } from "./reconcile-after-restore";
+import type { ObjectStore } from "../src/platform/object-store";
 import { resolveTenantSectorProfile, setTenantSectorSetting } from "../src/domains/lifecycle/sector";
 import { createOrganization } from "../src/domains/tenant/commands";
 import { resolveActor } from "../src/domains/tenant/auth";
@@ -677,6 +679,110 @@ async function main() {
       /permission denied/i,
       "abate_worker must be denied access to ops_connector_health"
     );
+  });
+
+  // -------------------------------------------------------------------------
+  // 18. Live PG Restore Reconciliation (G-20 / G-22):
+  //     Automatic tenant discovery under FORCE RLS, stale PROCESSING outbox lease reset,
+  //     UNKNOWN_OUTCOME action reconciliation, policy_pack hash check, and object-store integrity + tamper refusal.
+  // -------------------------------------------------------------------------
+  await check("Live PG Restore Reconciliation (G-20/G-22): resets stale outbox leases, reconciles UNKNOWN_OUTCOME, verifies packs & object hashes, fails closed on tamper", async () => {
+    const staleOutboxId = crypto.randomUUID();
+    const actionId = crypto.randomUUID();
+    const effectKey = `parity-restore-effect-${crypto.randomUUID().slice(0, 8)}`;
+    const pkgId = crypto.randomUUID();
+    const itemId = crypto.randomUUID();
+    const itemKey = `t/${tenantA}/evidence-items/${itemId}.json`;
+    const itemPayload = JSON.stringify({ kind: "PARITY_ITEM", id: itemId });
+    const itemHash = crypto.createHash("sha256").update(itemPayload, "utf8").digest("hex");
+    const manifestKey = `t/${tenantA}/evidence-manifests/${pkgId}.json`;
+    const manifestPayload = JSON.stringify({ packageId: pkgId, items: [{ sha256: itemHash }] });
+    const manifestHash = crypto.createHash("sha256").update(manifestPayload, "utf8").digest("hex");
+
+    const storeMap = new Map<string, string>([
+      [manifestKey, manifestPayload],
+      [itemKey, itemPayload]
+    ]);
+    const testStore: ObjectStore = {
+      mode: "s3",
+      async put(k, b) {
+        storeMap.set(k, b);
+      },
+      async get(k) {
+        return storeMap.get(k) ?? null;
+      },
+      async health() {
+        return { ok: true, detail: "parity-test-store" };
+      }
+    };
+
+    try {
+      await withTenant(tenantA, async (tx) => {
+        await tx.q(
+          `INSERT INTO outbox_event (id, tenant_id, aggregate, aggregate_id, aggregate_version, event_type, schema_version, purpose, refs, state, next_retry_at)
+           VALUES ($1, $2, 'organization', $3, 1, 'restore.parity.stale', 'v1.0', 'WORKPLACE_RISK_ASSESSMENT', '[]'::jsonb, 'PROCESSING', now() + interval '10 minutes')`,
+          [staleOutboxId, tenantA, crypto.randomUUID()]
+        );
+        await tx.q(
+          `INSERT INTO action_attempt (id, tenant_id, tool, target, param_hash, resource_version, approval_ref, effect_key, state)
+           VALUES ($1, $2, 'ticket_notification', 'ops-queue', 'sha256-param', 1, $3, $4, 'UNKNOWN_OUTCOME')`,
+          [actionId, tenantA, crypto.randomUUID(), effectKey]
+        );
+        await tx.q(
+          `INSERT INTO evidence_package (id, tenant_id, scope, cutoff, issuer_principal_id, classification, manifest_hash, state)
+           VALUES ($1, $2, '{}'::jsonb, now(), '00000000-0000-4000-a002-000000000001', 'RESTRICTED', $3, 'ISSUED')`,
+          [pkgId, tenantA, manifestHash]
+        );
+        await tx.q(
+          `INSERT INTO evidence_item (package_id, item_type, item_id, item_version, sha256, object_key)
+           VALUES ($1, 'HAZARD', $2, 1, $3, $4)`,
+          [pkgId, itemId, itemHash, itemKey]
+        );
+      });
+
+      const clean = await reconcileLiveRestoredPostgres(migratorPool!, {
+        providerReceipts: new Map([[effectKey, { status: "DELIVERED" }]]),
+        objectStore: testStore,
+        verifyObjectStore: true
+      });
+      assert.strictEqual(clean.passed, true, `Expected clean live reconciliation to pass: ${JSON.stringify(clean)}`);
+      assert.ok(clean.tenantsReconciled >= 2, `Expected >= 2 tenants discovered under FORCE RLS, got ${clean.tenantsReconciled}`);
+      assert.ok(clean.outboxStaleLeasesReset >= 1, "Expected stale PROCESSING outbox row to be reset");
+      assert.ok(clean.unknownOutcomeReconciled >= 1, "Expected UNKNOWN_OUTCOME action to be reconciled");
+      assert.ok(clean.policyPacksVerified >= 1, "Expected policy_pack hashes to be verified");
+      assert.ok(clean.evidenceObjectsVerified >= 2, "Expected both evidence manifest and item hashes to be verified");
+
+      // Verify state transitions persisted in PostgreSQL
+      await withTenant(tenantA, async (tx) => {
+        const ob = await tx.q(`SELECT state FROM outbox_event WHERE id = $1`, [staleOutboxId]);
+        assert.strictEqual(ob.rows[0]?.state, "PENDING");
+        const aa = await tx.q(`SELECT state FROM action_attempt WHERE id = $1`, [actionId]);
+        assert.strictEqual(aa.rows[0]?.state, "SUCCEEDED");
+      });
+
+      // Negative test: tamper stored object bytes -> reconciliation MUST fail closed
+      storeMap.set(itemKey, JSON.stringify({ kind: "PARITY_ITEM", id: itemId, tampered: true }));
+      const tampered = await reconcileLiveRestoredPostgres(migratorPool!, {
+        objectStore: testStore,
+        verifyObjectStore: true
+      });
+      assert.strictEqual(tampered.passed, false, "Tampered object-store evidence must fail reconciliation");
+      assert.ok(tampered.evidenceObjectFailures.length >= 1, "Expected integrity failure recorded for tampered item");
+    } finally {
+      const migClient = await migratorPool!.connect();
+      try {
+        await migClient.query("BEGIN");
+        await migClient.query("SELECT set_config('app.tenant_id', $1, true)", [tenantA]);
+        await migClient.query(`DELETE FROM evidence_package WHERE id = $1`, [pkgId]);
+        await migClient.query(`DELETE FROM action_attempt WHERE id = $1`, [actionId]);
+        await migClient.query(`DELETE FROM outbox_event WHERE id = $1`, [staleOutboxId]);
+        await migClient.query("COMMIT");
+      } catch {
+        await migClient.query("ROLLBACK").catch(() => {});
+      } finally {
+        migClient.release();
+      }
+    }
   });
 
   console.log(`\n\x1b[32m✔ Live PostgreSQL Parity & Role Isolation Suite PASSED (${passed} checks).\x1b[0m\n`);
