@@ -346,7 +346,7 @@ jobs:
             --ignore-unfixed \
             --exit-code 1 \
             --output /evidence/trivy-backend.txt \
-            abate-backend:ci
+            abate-backend:ci || { cat evidence/trivy-backend.txt; exit 1; }
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$PWD/evidence:/evidence" \
@@ -356,7 +356,7 @@ jobs:
             --ignore-unfixed \
             --exit-code 1 \
             --output /evidence/trivy-frontend.txt \
-            abate-frontend:ci
+            abate-frontend:ci || { cat evidence/trivy-frontend.txt; exit 1; }
 
       - name: Assemble dynamic Release Dossier and verify READY FOR REVIEW or RATIFIED state
         env:
