@@ -20,16 +20,32 @@ import { createDevToken } from "../src/domains/tenant/auth";
 import { createSupportToken } from "../src/domains/support";
 import { telemetry } from "../src/platform/telemetry";
 
+function parseCliFlag(flag: string): string | null {
+  const prefix = `--${flag}=`;
+  const found = process.argv.find((a) => a.startsWith(prefix));
+  return found ? found.slice(prefix.length).trim() || null : null;
+}
+
 async function main() {
   console.log("\x1b[36m=== Abate Live Incident Exercise (Completion Plan §10.4 / T-28) ===\x1b[0m\n");
   await seedTwoTenants({ persistToPostgres: isPostgresRequired() });
+
+  const incidentLead = parseCliFlag("lead") || "incident.lead.sre";
+  const environmentLabel =
+    process.env.ABATE_MEASURED_ENV || (process.env.CI === "true" ? "github-actions-runner" : "local-workstation");
+  const evidenceClassification =
+    process.env.CI === "true"
+      ? "CI_INDICATIVE"
+      : process.env.ABATE_MEASURED_ENV
+        ? "FIXED_ENV_MEASURED"
+        : "UNCLASSIFIED_LOCAL_PG";
 
   const tenantToken = createDevToken({
     tenantId: GOLDEN_01.tenantA.id,
     subject: "auth0|user-tenant-a-risk-owner",
     role: "RISK_OWNER"
   });
-  const supportToken = createSupportToken({ operator: "incident.lead.sre" });
+  const supportToken = createSupportToken({ operator: incidentLead });
 
   const exerciseStartMs = Date.now();
   const decoyCanary = `INCIDENT_DECOY_SCREENSHOT_${crypto.randomUUID().slice(0, 8)}`;
@@ -58,7 +74,8 @@ async function main() {
     token: supportToken,
     body: {
       scope: "connector:zoikotime",
-      active: true
+      active: true,
+      reason: `Incident exercise containment: prohibited decoy detected by ${incidentLead}`
     }
   });
   assert.strictEqual(activateRes.status, 200);
@@ -108,7 +125,8 @@ async function main() {
       token: supportToken,
       body: {
         scope: "connector:zoikotime",
-        active: false
+        active: false,
+        reason: `Incident exercise recovery verified by ${incidentLead}`
       }
     });
     assert.strictEqual(deactivateRes.status, 200);
@@ -139,7 +157,9 @@ async function main() {
   const report = {
     schema: "abate.incident-exercise.v1",
     generatedAt: new Date(recoveredAtMs).toISOString(),
-    incidentLead: "incident.lead.sre",
+    environmentLabel,
+    evidenceClassification,
+    incidentLead,
     scenario: "Prohibited surveillance decoy transmitted by connector -> scoped kill-switch containment -> forensic check -> recovery",
     containedScope: "connector:zoikotime",
     timestamps: {

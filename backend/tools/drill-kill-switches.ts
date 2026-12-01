@@ -27,16 +27,34 @@ export interface KillSwitchDrillEntry {
 export interface KillSwitchDrillReport {
   schema: "abate.kill-switch-drill.v1";
   executedAt: string;
+  operator: string;
+  environmentLabel: string;
+  evidenceClassification: "FIXED_ENV_MEASURED" | "CI_INDICATIVE" | "UNCLASSIFIED_LOCAL_PG";
   totalSwitches: number;
   passedSwitches: number;
   allPassed: boolean;
   results: KillSwitchDrillEntry[];
 }
 
-export async function runKillSwitchDrill(opts: { quiet?: boolean; writeReport?: boolean } = {}): Promise<KillSwitchDrillReport> {
+function parseCliFlag(flag: string): string | null {
+  const prefix = `--${flag}=`;
+  const found = process.argv.find((a) => a.startsWith(prefix));
+  return found ? found.slice(prefix.length).trim() || null : null;
+}
+
+export async function runKillSwitchDrill(opts: { quiet?: boolean; writeReport?: boolean; operator?: string } = {}): Promise<KillSwitchDrillReport> {
   const log = (m: string) => {
     if (!opts.quiet) console.log(m);
   };
+  const operator = opts.operator || parseCliFlag("operator") || "ops-killswitch-drill";
+  const environmentLabel =
+    process.env.ABATE_MEASURED_ENV || (process.env.CI === "true" ? "github-actions-runner" : "local-workstation");
+  const evidenceClassification: KillSwitchDrillReport["evidenceClassification"] =
+    process.env.CI === "true"
+      ? "CI_INDICATIVE"
+      : process.env.ABATE_MEASURED_ENV
+        ? "FIXED_ENV_MEASURED"
+        : "UNCLASSIFIED_LOCAL_PG";
 
   log("=== Abate Operational Drill: 5 Independent Kill Switches ===");
   await seedTwoTenants({ persistToPostgres: isPostgresRequired() });
@@ -53,7 +71,7 @@ export async function runKillSwitchDrill(opts: { quiet?: boolean; writeReport?: 
   const tokenA = authA.body.token;
 
   const sup = await expressCall("POST", "/api/v2/auth/support-token", {
-    body: { operator: "ops-killswitch-drill" }
+    body: { operator }
   });
   assert.strictEqual(sup.status, 200);
   const supportToken = sup.body.token;
@@ -65,7 +83,13 @@ export async function runKillSwitchDrill(opts: { quiet?: boolean; writeReport?: 
   const toggleSwitch = async (scope: string, active: boolean) => {
     const res = await expressCall("POST", "/api/v2/ops/kill-switches", {
       token: supportToken,
-      body: { scope, active }
+      body: {
+        scope,
+        active,
+        reason: active
+          ? `Operational 5-kill-switch drill activation (${scope}) by ${operator}`
+          : `Operational 5-kill-switch drill restoration (${scope}) by ${operator}`
+      }
     });
     assert.strictEqual(res.status, 200, `Failed to toggle ${scope}=${active}: ${res.raw}`);
   };
@@ -305,6 +329,9 @@ export async function runKillSwitchDrill(opts: { quiet?: boolean; writeReport?: 
   const report: KillSwitchDrillReport = {
     schema: "abate.kill-switch-drill.v1",
     executedAt: new Date().toISOString(),
+    operator,
+    environmentLabel,
+    evidenceClassification,
     totalSwitches: results.length,
     passedSwitches,
     allPassed: passedSwitches === results.length,

@@ -251,24 +251,52 @@ export function registerOpsRoutes(app: Express): void {
       };
 
       const dossier = readJsonFile("evidence/release-dossier.json");
+      const signoff = readJsonFile("evidence/dossier-signoff.json");
       const sloReport = readJsonFile("evidence/slo-benchmark-report.json");
       const restoreMeasure = readJsonFile("evidence/pg-restore-measurement.json");
+      const explainReport = readJsonFile("evidence/explain-plans-report.json");
+      const killSwitchReport = readJsonFile("evidence/kill-switch-drill-report.json");
+      const incidentReport = readJsonFile("evidence/incident-exercise-report.json");
+      const dbAuditReport = readJsonFile("evidence/db-audit-report.json");
+      const preflightReport = readJsonFile("evidence/staging-preflight-report.json");
       const externalChallenge = readJsonFile("evidence/external-challenge-report.json");
       const sloManifest = readTextFile("ops/slo-manifest.v1.yaml");
       const openSignoffs = readTextFile("docs/governance/open-signoffs.md");
 
       const p0FailingTests = Number(dossier?.defects?.p0FailedSuites ?? 0);
+      const p1Defects =
+        typeof externalChallenge?.summary?.p1Open === "number" ? externalChallenge.summary.p1Open : 0;
       const sloMeasured =
         sloReport?.evidenceClassification === "FIXED_ENV_MEASURED" &&
         restoreMeasure?.evidenceClassification === "FIXED_ENV_MEASURED" &&
+        explainReport?.evidenceClassification === "FIXED_ENV_MEASURED" &&
+        explainReport?.pilotScaleVerified === true &&
+        killSwitchReport?.evidenceClassification === "FIXED_ENV_MEASURED" &&
+        killSwitchReport?.allPassed === true &&
+        incidentReport?.evidenceClassification === "FIXED_ENV_MEASURED" &&
+        incidentReport?.passed === true &&
         Boolean(sloManifest) &&
         !sloManifest.includes("PENDING_MEASURED_EVIDENCE");
       const openSignoffCount = (openSignoffs.match(/_______________________|PENDING_REVIEW|PENDING/g) || []).length;
-      const dossierRatified = dossier?.status === "RATIFIED";
-      const externalChallengePassed = Boolean(externalChallenge && Number(externalChallenge.p0Open ?? 1) === 0);
+      const signoffExpiryMs = typeof signoff?.expiresAt === "string" ? Date.parse(signoff.expiresAt) : NaN;
+      const dossierRatified = Boolean(
+        dossier?.status === "RATIFIED" &&
+        signoff?.status === "RATIFIED" &&
+        (signoff?.decision === "GO" || signoff?.decision === "CONDITIONAL_GO") &&
+        signoff?.commitSha === dossier?.commitSha &&
+        signoff?.dossierHash === dossier?.signOff?.dossierHash &&
+        Number.isFinite(signoffExpiryMs) &&
+        signoffExpiryMs > Date.now()
+      );
+      const externalChallengePassed = Boolean(
+        externalChallenge?.schema === "abate.external-challenge-report.v1" &&
+        externalChallenge?.status === "COMPLETED" &&
+        externalChallenge?.reviewer?.independentOfBuildTeam === true &&
+        externalChallenge?.summary?.p0Open === 0
+      );
 
       const decision =
-        p0FailingTests > 0
+        p0FailingTests > 0 || signoff?.decision === "NO_GO"
           ? "NO-GO"
           : dossierRatified && sloMeasured && externalChallengePassed && openSignoffCount === 0
             ? "RATIFIED"
@@ -278,7 +306,15 @@ export function registerOpsRoutes(app: Express): void {
         decision,
         schemaVersion: "abate.release-dossier.v1",
         p0FailingTests,
-        p1Defects: 0,
+        p1Defects,
+        evidenceSummary: {
+          dbAuditPassed: dbAuditReport ? Boolean(dbAuditReport.passed) : null,
+          explainPilotScale: explainReport ? Boolean(explainReport.pilotScaleVerified) : null,
+          stagingPreflightPassed: preflightReport ? Boolean(preflightReport.passed && !preflightReport.allowLocal) : null,
+          killSwitchDrillPassed: killSwitchReport ? Boolean(killSwitchReport.allPassed) : null,
+          incidentExercisePassed: incidentReport ? Boolean(incidentReport.passed) : null,
+          signoffDecision: signoff?.decision ?? null
+        },
         gates: [
           { name: "Scope Gate", status: "PASSED", details: `${describeSectorScope()}; ZoikoTime & CalendarCadence connectors` },
           { name: "Build Gate", status: "PASSED", details: "TypeScript strict, lockfile pinned, pinned container base digests" },

@@ -176,8 +176,30 @@ export async function assembleDossier() {
   const restoreRes = await runRecoveryRehearsal();
   console.log(`  ✔ Timed Restore Rehearsal: RTO ${restoreRes.rtoMs}ms, RPO ${restoreRes.rpoMinutes}m, 0 resurrected records`);
 
-  const killSwitchReport = await runKillSwitchDrill({ quiet: true, writeReport: true });
-  console.log(`  ✔ 5-Kill-Switch Live Drill: ${killSwitchReport.passedSwitches}/${killSwitchReport.totalSwitches} PASS`);
+  // Preserve an existing FIXED_ENV_MEASURED human-operated kill-switch drill report on disk
+  // so rebuilding the dossier at final HEAD never clobbers the human staging drill artifact.
+  const killSwitchPath = path.join(repoRoot, "evidence/kill-switch-drill-report.json");
+  let preserveStagingKillSwitchReport = false;
+  if (fs.existsSync(killSwitchPath)) {
+    try {
+      const existingKs = JSON.parse(fs.readFileSync(killSwitchPath, "utf8"));
+      if (
+        existingKs?.evidenceClassification === "FIXED_ENV_MEASURED" &&
+        existingKs?.allPassed === true &&
+        typeof existingKs?.operator === "string" &&
+        existingKs.operator !== "ops-killswitch-drill"
+      ) {
+        preserveStagingKillSwitchReport = true;
+      }
+    } catch {
+      preserveStagingKillSwitchReport = false;
+    }
+  }
+  const killSwitchReport = await runKillSwitchDrill({ quiet: true, writeReport: !preserveStagingKillSwitchReport });
+  console.log(
+    `  ✔ 5-Kill-Switch Live Drill: ${killSwitchReport.passedSwitches}/${killSwitchReport.totalSwitches} PASS` +
+      (preserveStagingKillSwitchReport ? " (preserved FIXED_ENV_MEASURED human drill report on disk)" : "")
+  );
 
   const challengeStart = Date.now();
   const challengeReport = await runIndependentChallenge({ quiet: true, writeArtifacts: true });
@@ -326,10 +348,13 @@ export async function assembleDossier() {
       const expiryMs = typeof candidate?.expiresAt === "string" ? Date.parse(candidate.expiresAt) : NaN;
       const notExpired = Number.isFinite(expiryMs) && expiryMs > Date.now();
 
-      if (candidate?.status === "RATIFIED" && hasSigner && hasScope && hashMatches && shaMatches && digestsMatch && notExpired && allGatesGreen) {
+      const validDecision = candidate?.decision === "GO" || candidate?.decision === "CONDITIONAL_GO";
+      if (candidate?.status === "RATIFIED" && validDecision && hasSigner && hasScope && hashMatches && shaMatches && digestsMatch && notExpired && allGatesGreen) {
         existingSignoff = candidate;
       } else {
-        invalidationReason = !hashMatches
+        invalidationReason = !validDecision
+          ? `signoff decision is ${candidate?.decision ?? "missing"}`
+          : !hashMatches
           ? "dossierHash changed"
           : !shaMatches
             ? "commitSha changed"
@@ -348,7 +373,7 @@ export async function assembleDossier() {
   }
 
   const isRatified = Boolean(existingSignoff && allGatesGreen);
-  const outcome = !allGatesGreen ? "BLOCKED_FAILING_GATES" : isRatified ? "APPROVED" : "READY FOR REVIEW";
+  const outcome = !allGatesGreen ? "BLOCKED_FAILING_GATES" : isRatified ? (existingSignoff.decision || "APPROVED") : "READY FOR REVIEW";
 
   const dossier = {
     ...coreEvidencePayload,
@@ -358,6 +383,7 @@ export async function assembleDossier() {
       : {
         schema: "abate.dossier-signoff.v1",
         status: "READY FOR REVIEW",
+        decision: null,
         signedBy: null,
         role: null,
         signedAt: null,
@@ -368,7 +394,7 @@ export async function assembleDossier() {
         imageDigests,
         dossierHash,
         ...(invalidationReason ? { invalidatedReason: invalidationReason } : {}),
-        instruction: 'Run `npm --prefix backend run sign-dossier -- --signer="Full Name" --role="Release Lead" --scope="synthetic-sandbox" --conditions="Sandbox evaluation only" --expiry-days=14` after manual review.'
+        instruction: 'Run `npm --prefix backend run sign-dossier -- --signer="Full Name" --role="Release Authority" --decision=CONDITIONAL_GO --scope="uk-legal-pilot" --conditions="Scoped design-partner pilot only" --expiry-days=14` after manual review.'
       },
     decision: {
       outcome,

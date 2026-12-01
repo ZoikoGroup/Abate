@@ -29,6 +29,7 @@ import {
   previewRetention
 } from "../src/domains/lifecycle/retention";
 import { ingestBatch } from "../src/domains/ingest/ingest-batch";
+import { featureAllowed, getDefaultEntitlements } from "../src/domains/lifecycle/entitlement";
 import { AppError } from "../src/platform/errors";
 
 console.log("\x1b[36m=== Abate Task Runner: test-phase5-retention (BE-006 Retention & Jurisdiction Lifecycle) ===\x1b[0m\n");
@@ -402,6 +403,36 @@ async function main() {
       idempotencyKey: crypto.randomUUID(),
       input: { releaseReason: "Clean up test hold" }
     });
+  });
+
+  // Test 10: Commercial suspension never blocks rights, retention, holds, or evidence retrieval (Phase 5 §4 & §7 Lab)
+  await runTest("Test 10: Suspending optional paid feature yields NOT_ENTITLED while lifecycle/rights/evidence stay allowed; policy restriction stays distinct", () => {
+    const baseEnt = getDefaultEntitlements(tenantAId);
+    const suspendedEnt = {
+      ...baseEnt,
+      suspendedFeatures: ["analytics.query", "lifecycle.erase", "evidence.export"]
+    };
+    const clearPolicy = {
+      applied: [],
+      restricted: [] as string[],
+      conflicts: [],
+      requiredGates: [],
+      ambiguous: false
+    };
+
+    const paidBlocked = featureAllowed("analytics.query", suspendedEnt, clearPolicy);
+    assert.strictEqual(paidBlocked.allowed, false);
+    assert.strictEqual(paidBlocked.reason, "NOT_ENTITLED");
+
+    for (const essential of ["lifecycle.erase", "lifecycle.holds", "lifecycle.retention", "evidence.export", "evidence.verify"]) {
+      const dec = featureAllowed(essential, suspendedEnt, clearPolicy);
+      assert.strictEqual(dec.allowed, true, `Essential lifecycle feature '${essential}' must remain allowed even when commercial features are suspended`);
+    }
+
+    const restrictedPolicy = { ...clearPolicy, restricted: ["analytics.query"] };
+    const policyBlocked = featureAllowed("analytics.query", baseEnt, restrictedPolicy);
+    assert.strictEqual(policyBlocked.allowed, false);
+    assert.strictEqual(policyBlocked.reason, "POLICY_RESTRICTED");
   });
 
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);

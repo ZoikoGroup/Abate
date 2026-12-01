@@ -381,6 +381,67 @@ async function main() {
     assert.strictEqual(closed.stage, "CLOSED");
   });
 
+  // Test 6: All 4 prototype outcome families evaluate strictly in Plane B with zero Plane A mutation
+  await runTest("Test 6: All 4 prototype outcome families (Workload, Role Clarity, Fragmentation, Human-AI Quality) remain Plane B and never close open Plane A hazards", async () => {
+    const openHazardId = crypto.randomUUID();
+    const baseRelId = crypto.randomUUID();
+    await seedTestRelease({
+      releaseId: baseRelId,
+      metricId: "BOUNDARY_INTRUSION_SHARE",
+      value: 22.0,
+      unit: "percent",
+      interpretation: "Baseline for 4-family outcome isolation check",
+      artifactHash: "hash-4fam-base",
+      plane: "A"
+    });
+    await withTenant(tenantAId, async (tx) => {
+      await tx.q(
+        "INSERT INTO hazard (id, tenant_id, title, owner_principal_id, originating_release_id, disposition, version) VALUES ($1, $2, $3, $4, $5, 'OPEN', 1)",
+        [openHazardId, tenantAId, "Overdue control hazard during 4-family outcome evaluation", actorA.principalId, baseRelId]
+      );
+    });
+
+    const fourFamilies = [
+      { id: "WORKLOAD_SUSTAINABILITY", claim: "Associated with improved sustainable demand balance in this cohort." },
+      { id: "ROLE_CLARITY", claim: "Associated with clearer decision rights across the cohort consultation window." },
+      { id: "FRAGMENTATION_INDEX", claim: "Associated with fewer task handoffs per work item in this cohort." },
+      { id: "AI_REWORK_RATE", claim: "Associated with lower rework frequency across AI-assisted work items." }
+    ] as const;
+
+    for (const fam of fourFamilies) {
+      const relId = crypto.randomUUID();
+      await seedTestRelease({
+        releaseId: relId,
+        metricId: fam.id,
+        value: 82.0,
+        unit: "percent",
+        interpretation: `Cohort outcome for ${fam.id}`,
+        artifactHash: `hash-${fam.id}`,
+        plane: "B"
+      });
+      const evaluated = await withTenant(tenantAId, async (tx) => {
+        return await evaluateOutcome(tx, actorA, {
+          outcomeId: fam.id,
+          outcomeVersion: 1,
+          releaseId: relId,
+          comparisonBasis: { method: "PRE_POST_INTERVENTION", windowDays: 28, description: "28-day cohort comparison" },
+          confounders: { seasonality: "Q1" },
+          seriesBreak: false,
+          outcomeConfidence: "MODERATE",
+          permittedClaims: [fam.claim],
+          evidenceRefs: []
+        });
+      }, { writePlane: "B" });
+      assert.strictEqual(evaluated.plane, "B", `${fam.id} must remain strictly in Plane B`);
+    }
+
+    // Open Plane A hazard must remain completely unchanged after all 4 Plane B evaluations
+    const hCheck = await withTenant(tenantAId, async (tx) => {
+      return (await tx.q("SELECT disposition FROM hazard WHERE id = $1", [openHazardId])).rows[0];
+    });
+    assert.strictEqual(hCheck.disposition, "OPEN", "4-family Plane B evaluations must never alter Plane A hazard disposition");
+  });
+
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);
   console.log(`\n\x1b[32m[SUCCESS] Completed Phase 7 Two-Plane Separation Test Suite: ${passed}/${total} tests passed.\x1b[0m\n`);
 }
