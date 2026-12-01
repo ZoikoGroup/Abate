@@ -17,7 +17,7 @@ import crypto from "node:crypto";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
 import { seedTwoTenants } from "../src/fixtures/seed";
 import { createDevToken, authenticate, resolveActor } from "../src/domains/tenant/auth";
-import { canTransition, computeAllowedActions } from "../src/domains/control/state-machine";
+import { canTransition, computeAllowedActions, RULES } from "../src/domains/control/state-machine";
 import { materialHash, InterventionDraft, stableStringify } from "../src/domains/control/material";
 import { evaluateSuggestion } from "../src/domains/control/verify";
 import { exportEvidencePackage } from "../src/domains/control/evidence";
@@ -403,6 +403,53 @@ async function main() {
         const hRes = await tx.q("SELECT disposition FROM hazard WHERE id = $1", [hazardId]);
         assert.strictEqual(hRes.rows[0].disposition, "OPEN", "Hazard must remain OPEN");
       });
+    }
+  );
+
+  // --------------------------------------------------------------------------
+  // TEST 9: Exhaustive 14x14 State Machine Matrix & INCONCLUSIVE Verification Paths (Phase 4 §5.2)
+  // --------------------------------------------------------------------------
+  await runTest(
+    "Exhaustive State Matrix (14x14 = 196 pairs) & INCONCLUSIVE series-break / missing-release handling",
+    () => {
+      const ALL_STATES = [
+        "DRAFT", "PROPOSED", "REVIEW_REQUIRED", "CONSULTATION_REQUIRED",
+        "APPROVAL_REQUIRED", "APPROVED", "SCHEDULED", "IMPLEMENTING",
+        "IMPLEMENTED", "VERIFYING", "CLOSED", "REOPENED", "CANCELLED", "SUPERSEDED"
+      ] as const;
+
+      let checkedPairs = 0;
+      for (const from of ALL_STATES) {
+        for (const to of ALL_STATES) {
+          const expected = RULES.some((r) => r.from === from && r.to === to);
+          assert.strictEqual(
+            canTransition(from, to),
+            expected,
+            `State transition ${from} -> ${to} must be ${expected}`
+          );
+          checkedPairs++;
+        }
+      }
+      assert.strictEqual(checkedPairs, 196, "Expected all 14x14 state transition pairs verified");
+
+      const plan = { direction: "DECREASE" as const, criteria: 10.0, adjacentTolerance: 5.0, seriesBreak: true };
+      const seriesBreakRes = evaluateSuggestion(
+        plan,
+        { status: "RELEASED", value: 35.0 },
+        { status: "RELEASED", value: 15.0 },
+        []
+      );
+      assert.strictEqual(seriesBreakRes.suggestion, "INCONCLUSIVE");
+      assert.strictEqual(seriesBreakRes.why, "SERIES_BREAK_NEEDS_REVIEW");
+
+      const missingPostRes = evaluateSuggestion(
+        { direction: "DECREASE", criteria: 10.0, adjacentTolerance: 5.0 },
+        { status: "RELEASED", value: 35.0 },
+        { status: "UNAVAILABLE", value: 0 },
+        []
+      );
+      assert.strictEqual(missingPostRes.suggestion, "INCONCLUSIVE");
+      assert.strictEqual(missingPostRes.why, "MISSING_RELEASE");
     }
   );
 

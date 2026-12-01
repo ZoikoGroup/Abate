@@ -1,6 +1,6 @@
 # Zoiko Abate — Database Integrity & Gap Register (Plan Section 5)
 
-- **Date:** 2026-11-30
+- **Date:** 2026-12-01
 - **Migrations Audited:** `backend/db/init/01-roles.sql` and `backend/db/migrations/0001_roles.sql` through `0094_platform_admin_role_and_governance.sql` (`31` ordered migration files)
 - **Automated Verification:** `npm --prefix backend run db:audit -- --require-live` (writes `evidence/db-audit-report.json`), `npm --prefix backend run verify-pg -- --require-live`, `npm --prefix backend run test-pg-parity -- --require-live`, `npm --prefix backend run test-explain -- --require-live`
 
@@ -33,10 +33,10 @@ All 10 application/migration roles are created with `NOSUPERUSER NOBYPASSRLS NOC
 | **Async Worker & Dead-Letter** | `inbox_event`, `dead_letter_event`, `worker_consumer_version`, `async_job` | `ENABLE + FORCE RLS` on tenant tables; `SKIP LOCKED` polling + aged `PUBLISHED` prune RLS (`0089`) | `0062`, `0080`, `0085`, `0087`, `0088`, `0089` | **DONE** | Verified on live PG by `test-worker` (`9/9`) & `test-pg-parity` |
 | **Ingestion & Work Ledger (B2)** | `source_contract`, `connection`, `watermark`, `ingest_receipt`, `work_fact_revision`, `identity_map`, `correction` | `ENABLE + FORCE RLS`; `identity_map` revoked from `abate_app`; reversible `SUSPENDED`/`RESUMED` + terminal `DISCONNECTED` | `0020`, `0063`, `0081`, `0083`, `0084` | **DONE** | Verified by `test-ingest` (`9/9`) & `test-pg-parity` |
 | **Metrics & Privacy Compiler (B3)** | `metric_definition`, `metric_snapshot`, `privacy_decision`, `privacy_release`, `released_artifact`, `disclosure_ledger` | `ENABLE + FORCE RLS`; `metric_snapshot` & `disclosure_ledger` revoked from `abate_app`; zero `contributor_count` column on `released_artifact` | `0030`, `0082_phase3_privacy_roles`, `0083`, `0090` | **DONE** | Engineering DB boundary complete; Privacy Owner method decision (`G-03`) tracked in `open-signoffs.md` |
-| **Hazards & Controls (B4)** | `hazard`, `cause`, `intervention`, `approval`, `implementation_receipt`, `evaluation` | `ENABLE + FORCE RLS`; version-bound approval + material hash invalidation | `0040`, `0082_rls_guc_fix`, `0084` | **DONE** | Verified by `test-control` (`8/8`) on live PG |
-| **Retention, Jurisdiction & Evidence (B5)** | `policy_pack`, `tenant_policy_binding`, `tenant_sector_setting`, `retention_class`, `legal_hold`, `retention_run`, `deletion_tombstone`, `decision_envelope`, `evidence_package`, `evidence_item`, `rights_request` | `ENABLE + FORCE RLS`; `policy_pack` read-only for `abate_app`; purge guard refuses deletion without tombstone or under legal hold | `0050`, `0051`, `0064`, `0084`, `0086`, `0087` | **PARTIAL** | Schema, RLS, triggers, and purge executor are **DONE**; synthetic retention floor/ceiling values (`90`/`730` days) await Legal/Data Owner sign-off (`G-07`/`G-21`) |
-| **Bounded AI & Actions (B6)** | `ai_use_case`, `ai_run`, `ai_kill_switch`, `tool_catalog`, `action_attempt` | `ENABLE + FORCE RLS` on tenant tables; advisory-locked monthly budget; fencing token + `UNKNOWN_OUTCOME` | `0060`, `0061`, `0084`, `0094` | **DONE** | Verified by `test-ai` (`14/14`) & `test-pg-parity` check #12 |
-| **Outcomes & AI Change (B7)** | `outcome_definition`, `outcome_evaluation`, `ai_change_profile`, `ai_workdesign_assessment` | `ENABLE + FORCE RLS`; Plane B role + write-plane guard trigger | `0070`, `0084`, `0087` | **DONE** | Verified by `test-planes` (`5/5`) on live PG |
+| **Hazards & Controls (B4)** | `hazard`, `cause`, `intervention`, `approval`, `implementation_receipt`, `evaluation` | `ENABLE + FORCE RLS`; version-bound approval + material hash invalidation | `0040`, `0082_rls_guc_fix`, `0084` | **DONE** | Verified by `test-control` (`9/9`, incl. `14×14` state-machine matrix) on live PG |
+| **Retention, Jurisdiction & Evidence (B5)** | `policy_pack`, `tenant_policy_binding`, `tenant_sector_setting`, `retention_class`, `legal_hold`, `retention_run`, `deletion_tombstone`, `decision_envelope`, `evidence_package`, `evidence_item`, `rights_request` | `ENABLE + FORCE RLS`; `policy_pack` read-only for `abate_app`; purge guard refuses deletion without tombstone or under legal hold | `0050`, `0051`, `0064`, `0084`, `0086`, `0087` | **PARTIAL** | Schema, RLS, triggers, and purge executor are **DONE** (`test-retention` `10/10` on live PG); synthetic retention floor/ceiling values (`90`/`730` days) await Legal/Data Owner sign-off (`G-07`/`G-21`) |
+| **Bounded AI & Actions (B6)** | `ai_use_case`, `ai_run`, `ai_kill_switch`, `tool_catalog`, `action_attempt` | `ENABLE + FORCE RLS` on tenant tables; advisory-locked monthly budget; fencing token + `UNKNOWN_OUTCOME` | `0060`, `0061`, `0084`, `0094` | **DONE** | Verified by `test-ai` (`15/15`, incl. wrong-region refusal) & `test-pg-parity` check #12 |
+| **Outcomes & AI Change (B7)** | `outcome_definition`, `outcome_evaluation`, `ai_change_profile`, `ai_workdesign_assessment` | `ENABLE + FORCE RLS`; Plane B role + write-plane guard trigger | `0070`, `0084`, `0087` | **DONE** | Verified by `test-planes` (`6/6`, incl. all 4 outcome families) on live PG |
 | **Ops Views & Platform Governance (`0087`–`0094`)** | `ops_active_tenants` (view), `ops_connector_health` (view), `platform_audit_event`, `platform_user`, `admin_approval_request`, `tenant_ai_quota_config`, `tenant_entitlement`, `tenant_invitation` | Both ops views enforce `security_invoker = true` (`0091`); `tenant_ai_quota_config`, `tenant_entitlement`, `tenant_invitation` enforce `FORCE RLS`; `platform_audit_event` append-only | `0087`, `0088`, `0091`, `0092`, `0093`, `0094` | **DONE** | Verified by `db:audit -- --require-live` (`14/14` = `0` violations), `test-super-admin` (`13/13`), `test-admin-matrix` (`5/5`) |
 
 ---
@@ -66,14 +66,14 @@ Confirmed against `backend/src/platform/db/with-tenant.ts` and `backend/tools/*.
 | `migrate` | `abate_migrator` | **PASS** (`31/31`) |
 | `verify-pg -- --require-live` | `abate_migrator`, `abate_app`, `abate_worker`, `abate_identity`, `abate_protected_compute`, `abate_release_compiler`, `abate_performance`, `abate_ops`, `abate_platform_admin` | **PASS** (`6/6`) |
 | `db:audit -- --require-live` | `abate_migrator` (catalog read -> writes `evidence/db-audit-report.json`) | **PASS** (`14/14`, `0` violations) |
-| `test-pg-parity -- --require-live` | All 9 runtime/migrator pools directly (`abate_app`, `abate_worker`, `abate_identity`, `abate_protected_compute`, `abate_release_compiler`, `abate_performance`, `abate_ops`, `abate_platform_admin`, `abate_migrator`) | **PASS** (`17/17`) |
+| `test-pg-parity -- --require-live` | All 9 runtime/migrator pools directly (`abate_app`, `abate_worker`, `abate_identity`, `abate_protected_compute`, `abate_release_compiler`, `abate_performance`, `abate_ops`, `abate_platform_admin`, `abate_migrator`) | **PASS** (`18/18`) |
 | `test-boundaries` | `abate_app`, `abate_worker`, `abate_identity`, `abate_protected_compute`, `abate_release_compiler`, `abate_performance`, `abate_ops` (fixture seed via `abate_migrator`) | **PASS** (`57/57`) |
 | `test-ingest` | `abate_app`, `abate_identity`, `abate_worker` | **PASS** (`9/9`) |
 | `test-privacy` (Reconstruction Lab) | `abate_protected_compute`, `abate_release_compiler`, `abate_app`, `abate_worker` (explicit denial check) | **PASS** (`8/8`) |
-| `test-control` | `abate_app`, `abate_performance` (Plane B isolation probe) | **PASS** (`8/8`) |
-| `test-retention` | `abate_app`, `abate_migrator` (pack publication), `abate_worker` | **PASS** (`9/9`) |
-| `test-ai` & `test-ai-evals` | `abate_app`, `abate_ops` (kill switches / quota) | **PASS** (`14/14`, `3/3`) |
-| `test-planes` | `abate_app`, `abate_performance` (`app.write_plane = 'B'`) | **PASS** (`5/5`) |
+| `test-control` | `abate_app`, `abate_performance` (Plane B isolation probe) | **PASS** (`9/9`) |
+| `test-retention` | `abate_app`, `abate_migrator` (pack publication), `abate_worker` | **PASS** (`10/10`) |
+| `test-ai` & `test-ai-evals` | `abate_app`, `abate_ops` (kill switches / quota) | **PASS** (`15/15`, `3/3`) |
+| `test-planes` | `abate_app`, `abate_performance` (`app.write_plane = 'B'`) | **PASS** (`6/6`) |
 | `test-worker` | `abate_worker` (with `abate_app` seed & `abate_migrator` cleanup) | **PASS** (`9/9`) |
 | `test-super-admin` | `abate_platform_admin`, `abate_app` (negative tenant isolation checks), `abate_ops` (negative ops checks) | **PASS** (`13/13`) |
 | `test-admin-matrix` | `abate_platform_admin`, `abate_app`, `abate_ops` across `43` routes × `6` actor tiers (`258` matrix assertions) | **PASS** (`5/5`) |
