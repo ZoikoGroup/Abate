@@ -24,6 +24,7 @@ import { createDevToken, authenticate, resolveActor } from "../src/domains/tenan
 import { checkPgHealth, migratorPool, withOps, withTenant } from "../src/platform/db/with-tenant";
 import { seedApprovedKnowledge } from "../src/domains/ai/retrieve";
 import { runAiUseCase, isProhibitedRequest, getMonthlySpendMinor, getAiQuotaStatus } from "../src/domains/ai/run";
+import { callModel, type ModelProvider } from "../src/domains/ai/gateway";
 import { validateOutput } from "../src/domains/ai/validate";
 import { DEFAULT_AI_USE_CASES } from "../src/domains/ai/run";
 import type { ContextItem } from "../src/domains/ai/retrieve";
@@ -538,6 +539,30 @@ async function main() {
     } finally {
       await setExplainUseCaseBudget(originalBudget);
     }
+  });
+
+  // Test 15: Wrong-region model provider is refused before any model invocation (Phase 6 §6 Lab)
+  await runTest("Test 15: Disallowed model provider region is refused with UNAVAILABLE before calling model", async () => {
+    let generateInvoked = false;
+    const wrongRegionProvider: ModelProvider = {
+      name: "zoiko-wrong-region",
+      region: "us-east-1",
+      async generate() {
+        generateInvoked = true;
+        return { text: "{}", usage: { tokensIn: 1, tokensOut: 1, costMinor: 1 } };
+      }
+    };
+    const uc = {
+      ...DEFAULT_AI_USE_CASES["explain_release"],
+      providerName: "zoiko-wrong-region",
+      providerRegion: "eu-west-2"
+    };
+    await assert.rejects(
+      () => callModel(uc, { system: "sys", messages: [{ role: "user", content: "Explain" }] }, { "zoiko-wrong-region": wrongRegionProvider }, 0),
+      isCode("UNAVAILABLE"),
+      "Provider in disallowed region must fail closed with UNAVAILABLE"
+    );
+    assert.strictEqual(generateInvoked, false, "Wrong-region provider generate() must never be invoked");
   });
 
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);

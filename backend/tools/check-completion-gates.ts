@@ -43,6 +43,8 @@ function evaluateGates(): GateCheck[] {
   const sbom = readJsonSafe("evidence/sbom.json");
   const sloReport = readJsonSafe("evidence/slo-benchmark-report.json");
   const restoreMeasure = readJsonSafe("evidence/pg-restore-measurement.json");
+  const explainReport = readJsonSafe("evidence/explain-plans-report.json");
+  const killSwitchReport = readJsonSafe("evidence/kill-switch-drill-report.json");
   const keyRot = readJsonSafe("evidence/key-rotation-rehearsal-report.json");
   const incident = readJsonSafe("evidence/incident-exercise-report.json");
   const signoff = readJsonSafe("evidence/dossier-signoff.json");
@@ -105,12 +107,17 @@ function evaluateGates(): GateCheck[] {
   const g7Measured =
     sloReport?.evidenceClassification === "FIXED_ENV_MEASURED" &&
     restoreMeasure?.evidenceClassification === "FIXED_ENV_MEASURED" &&
+    explainReport?.evidenceClassification === "FIXED_ENV_MEASURED" &&
+    explainReport?.pilotScaleVerified === true &&
+    killSwitchReport?.evidenceClassification === "FIXED_ENV_MEASURED" &&
+    incident?.evidenceClassification === "FIXED_ENV_MEASURED" &&
     !sloManifest.includes("PENDING_MEASURED_EVIDENCE");
   const g7DrillsReady =
     exists("ops/runbooks.md") &&
     exists("ops/alerts.prometheus.yml") &&
     exists("infra/docker-compose.staging.yml") &&
     exists("infra/postgres-pitr.conf") &&
+    Boolean(killSwitchReport?.allPassed === true) &&
     Boolean(incident?.passed === true);
 
   const externalChallenge = readJsonSafe("evidence/external-challenge-report.json");
@@ -121,7 +128,16 @@ function evaluateGates(): GateCheck[] {
     externalChallenge?.summary?.p0Open === 0
   );
   const g9PendingCount = (openSignoffs.match(/_______________________|PENDING_REVIEW|PENDING/g) || []).length;
-  const g10Ratified = Boolean(dossier?.status === "RATIFIED" && signoff?.status === "RATIFIED");
+  const signoffExpiryMs = typeof signoff?.expiresAt === "string" ? Date.parse(signoff.expiresAt) : NaN;
+  const g10Ratified = Boolean(
+    dossier?.status === "RATIFIED" &&
+    signoff?.status === "RATIFIED" &&
+    (signoff?.decision === "GO" || signoff?.decision === "CONDITIONAL_GO") &&
+    signoff?.commitSha === dossier?.commitSha &&
+    signoff?.dossierHash === dossier?.signOff?.dossierHash &&
+    Number.isFinite(signoffExpiryMs) &&
+    signoffExpiryMs > Date.now()
+  );
 
   return [
     {
@@ -182,10 +198,10 @@ function evaluateGates(): GateCheck[] {
       gate: "G7",
       name: "Operability",
       owner: "SRE / Operations",
-      status: g7Measured ? "PASS" : g7DrillsReady ? "PENDING_STAGING" : "FAIL",
+      status: g7Measured && g7DrillsReady ? "PASS" : g7DrillsReady ? "PENDING_STAGING" : "FAIL",
       evidence: "ops/runbooks.md, ops/alerts.prometheus.yml, infra/docker-compose.staging.yml, incident-exercise-report.json",
-      detail: g7Measured
-        ? "Fixed-environment SLO & PITR measurements verified and signed."
+      detail: g7Measured && g7DrillsReady
+        ? "Fixed-environment SLO, EXPLAIN, PITR restore, kill-switch & incident drill measurements verified and signed."
         : "Runbooks, 6-category alerts, staging PITR stack & incident drill ready; run infra/run-staging-evidence.sh on fixed staging host."
     },
     {

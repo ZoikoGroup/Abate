@@ -5,7 +5,6 @@
 // and verifies supporting indexes exist in SQL migrations.
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { migratorPool, appPool, workerPool, releaseCompilerPool, protectedComputePool } from "../src/platform/db/with-tenant";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
@@ -221,6 +220,12 @@ async function main() {
   }
 
   const pilotScaleVerified = (tableRowCounts.work_fact_revision ?? 0) >= PILOT_SCALE_WORK_FACT_FLOOR;
+  const evidenceClassification =
+    process.env.CI === "true"
+      ? "CI_INDICATIVE"
+      : process.env.ABATE_MEASURED_ENV
+        ? "FIXED_ENV_MEASURED"
+        : "UNCLASSIFIED_LOCAL_PG";
   const outPath = path.resolve(__dirname, "../../evidence/explain-plans-report.json");
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(
@@ -229,8 +234,9 @@ async function main() {
       {
         schema: "abate.explain-plans-report.v1",
         generatedAt: new Date().toISOString(),
-        evidenceClassification: process.env.ABATE_MEASURED_ENV ? "FIXED_ENV_MEASURED" : "CI_INDICATIVE",
-        environmentLabel: process.env.ABATE_MEASURED_ENV || os.hostname(),
+        evidenceClassification,
+        environmentLabel:
+          process.env.ABATE_MEASURED_ENV || (process.env.CI === "true" ? "github-actions-runner" : "local-workstation"),
         pilotScaleVerified,
         pilotScaleThresholdWorkFacts: PILOT_SCALE_WORK_FACT_FLOOR,
         tableRowCounts,

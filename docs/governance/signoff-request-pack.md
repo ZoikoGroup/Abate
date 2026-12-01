@@ -27,7 +27,7 @@
 
 ## Request 5 — Data & Governance Owners (`G-07` / `G-21` Retention Durations)
 - **Decision needed:** Replace synthetic placeholder retention bounds (`90` days floor / `730` days ceiling, `SYNTHETIC-FIXTURE`) with approved statutory floor/ceiling durations and statutory citations per pack.
-- **Review artifacts:** `backend/src/contracts/retention.ts`, `backend/src/fixtures/seed.ts`, `backend/tools/test-phase5-retention.ts` (`9/9` live PG PASS).
+- **Review artifacts:** `backend/src/contracts/retention.ts`, `backend/src/fixtures/seed.ts`, `backend/tools/test-phase5-retention.ts` (`10/10` live PG PASS).
 - **Record decision in:** `docs/governance/open-signoffs.md` §0 (#5) and §3.
 
 ## Request 6 — Accountable Pack Reviewer(s) (`G-29` Jurisdiction Pack Content)
@@ -65,3 +65,72 @@
 ## Request 11 — Named Release Authority (`G-27` / `G10`)
 - **Decision needed:** Confirm named individual authorized to execute `npm --prefix backend run sign-dossier` after `G1`–`G9` close, issuing `GO` / `CONDITIONAL GO` / `NO-GO` bound to commit SHA, SBOM SHA-256, and pinned container image digests.
 - **Review artifacts:** `evidence/release-dossier.json`, `backend/tools/sign-dossier.ts`, `docs/governance/open-signoffs.md` §0 (#11) and §5.
+
+---
+
+## Settled Release Commit, Dossier Rebuild & Sign-Off Order (`G-27`)
+
+Because `backend/tools/sign-dossier.ts` refuses to sign if `dossier.commitSha !== HEAD` or if uncommitted non-evidence files exist in the working tree, execute the final staging and release steps in this exact order:
+
+1. **Freeze code commit (`C1` on `main`):** Merge the final CI-green commit (`Aditya` -> `main`). Make **zero code changes** after this commit (any P0/P1 code fix resets the sequence from Step 1).
+2. **Run fixed-staging evidence on `C1`:** Deploy `C1` to the provisioned staging host (confirming zero live/customer traffic) and run:
+   ```bash
+   ABATE_MEASURED_ENV="<provider-region-size>" \
+   ABATE_ISOLATED_STAGING_WINDOW=1 \
+   ABATE_DRILL_OPERATOR="<Real Operator Name>" \
+   ABATE_INCIDENT_LEAD="<Real Incident Lead Name>" \
+   ./infra/run-staging-evidence.sh
+   ```
+   Verify `FIXED_ENV_MEASURED` across `slo-benchmark-report.json`, `pg-restore-measurement.json`, `explain-plans-report.json` (`pilotScaleVerified: true`), `kill-switch-drill-report.json` (`allPassed: true`), and `incident-exercise-report.json` (`passed: true`).
+3. **Single Evidence + Governance Commit (`C2`):** Copy the fixed-staging evidence reports, the independent reviewer's `evidence/external-challenge-report.json`, and the human-filled `docs/governance/open-signoffs.md`, `adr/decisions-register.md`, and `ops/slo-manifest.v1.yaml` into the repo and create **one** commit (`C2`) containing zero code changes.
+4. **Rebuild Dossier at `HEAD = C2`:** Run with the pinned `C1` staging container digests:
+   ```bash
+   ABATE_IMAGE_DIGESTS='{"backend":"sha256:...","frontend":"sha256:..."}' \
+   npm --prefix backend run build-dossier
+   npm --prefix backend run check:gates
+   ```
+   Confirm `9/10 PASS` (only `G10` pending) and confirm `evidence/kill-switch-drill-report.json` retained its `FIXED_ENV_MEASURED` human drill record.
+5. **Release Authority Signs at `HEAD = C2`:** The named Release Authority runs `sign-dossier` directly at `C2` (without making any intermediate commit):
+   ```bash
+   npm --prefix backend run sign-dossier -- \
+     --signer="<Full Name>" \
+     --role="<Role>" \
+     --decision=CONDITIONAL_GO \
+     --scope="<pilot-scope>" \
+     --conditions="<explicit pilot conditions>" \
+     --expiry-days=14
+   npm --prefix backend run check:gates
+   ```
+   Confirm `G10` flips to `PASS` (`10/10 PASS`).
+6. **Archive Signed Artifacts (Final Record):** Export/archive `evidence/release-dossier.json`, `frontend/public/release-dossier.json`, and `evidence/dossier-signoff.json` (or commit them as the final release-record commit `C3` and tag the release). **Do not re-run `build-dossier` after signing**, because rebuilding regenerates timestamps/`dossierHash` and invalidates the signature back to `READY FOR REVIEW`.
+
+---
+
+## Ready-to-Send Outreach Templates
+
+### A. To Governance Owners (`G3`, `G5`, `G9`)
+> **Subject:** Action Required by Noon Wed Dec 2 — Zoiko Abate Pilot Governance Sign-Off (`<Gate ID>`)
+>
+> Engineering verification for Zoiko Abate is complete and CI-gated. Before we sign off the pilot release dossier, we need your written governance decision recorded directly in `docs/governance/open-signoffs.md` (and `adr/decisions-register.md` where noted) by **12:00 noon tomorrow (Wed Dec 2)**.
+>
+> - **Your request:** See `docs/governance/signoff-request-pack.md` — Request `<#>` (`<G3 / G5 / G9>`).
+> - **How to record:** Please enter your name, decision, rationale/conditions, and date directly (per project policy, neither engineering nor automated tooling may fill this in on your behalf).
+> - **Quick call:** Please let me know a 15-minute slot today if you would like a walkthrough of the supporting artifacts before recording your decision.
+
+### B. To External Independent Reviewer (`G8`)
+> **Subject:** Zoiko Abate External Independent Challenge (`G8`) — Brief, Template & Docker Stack
+>
+> We are ready for the independent adversarial review of Zoiko Abate (`G8`). Because this gate requires someone outside the engineering build team, we are handing over the full local/staging-equivalent stack and brief today:
+>
+> 1. **Challenge Brief (9 P0 attack vectors + Docker bring-up):** `docs/governance/external-challenge-brief.md`
+> 2. **Structured Report Template:** `evidence/external-challenge-report.template.json` (save completed report as `evidence/external-challenge-report.json`)
+> 3. **Reproducible Stack:** `docker-compose.yml` + `infra/docker-compose.staging.yml` (live PostgreSQL 16.2 with 10 non-superuser roles, forced RLS, WAL archiving, versioned S3)
+>
+> Please prioritize the P0 isolation, privacy reconstruction, physical minimization, four-tier admin/OIDC, and evidence-integrity vectors first and share any P0/P1 findings as soon as you hit them so we can triage immediately.
+
+### C. To Named Release Authority (`G10`)
+> **Subject:** Zoiko Abate Release Authority Sign-Off (`G10`) — Target Afternoon Wed Dec 2
+>
+> Engineering changes are frozen on `main` ahead of tonight's fixed-staging evidence run (`G7`). Once staging measurements (`FIXED_ENV_MEASURED`), the independent challenge report (`G8`), and owner sign-offs (`G3`/`G5`/`G9`) are committed together tomorrow midday, we will rebuild `evidence/release-dossier.json` at that final `HEAD` (`9/10 PASS`) and hand it to you for the final `GO` / `CONDITIONAL_GO` / `NO_GO` decision.
+>
+> You will execute `npm --prefix backend run sign-dossier` directly at that `HEAD` (bound to `commitSha`, `dossierHash`, SBOM SHA-256, pinned backend/frontend image digests, scope, conditions, and expiry). If any upstream gate slips tomorrow, we will keep the dossier at `READY FOR REVIEW` and hold the pilot date open.
