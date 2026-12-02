@@ -19,9 +19,10 @@ import { seedTwoTenants } from "../src/fixtures/seed";
 import { createDevToken, authenticate, resolveActor } from "../src/domains/tenant/auth";
 import { canTransition, computeAllowedActions, RULES } from "../src/domains/control/state-machine";
 import { materialHash, InterventionDraft, stableStringify } from "../src/domains/control/material";
-import { evaluateSuggestion } from "../src/domains/control/verify";
+import { evaluateSuggestion, assertVerificationConcludable } from "../src/domains/control/verify";
 import { exportEvidencePackage } from "../src/domains/control/evidence";
-import { checkPgHealth, withTenant } from "../src/platform/db/with-tenant";
+import { expressCall } from "./simulate-30d-http";
+import { checkPgHealth, withTenant, withProtectedCompute, withReleaseCompiler } from "../src/platform/db/with-tenant";
 import { AppError } from "../src/platform/errors";
 
 console.log("\x1b[36m=== Abate Task Runner: test-phase4-control (BE-007 Hazard & Control Governance) ===\x1b[0m\n");
@@ -450,6 +451,194 @@ async function main() {
       );
       assert.strictEqual(missingPostRes.suggestion, "INCONCLUSIVE");
       assert.strictEqual(missingPostRes.why, "MISSING_RELEASE");
+    }
+  );
+
+  // --------------------------------------------------------------------------
+  // TEST 10: Tasks done without outcome evidence leave verification pending; cannot close
+  // --------------------------------------------------------------------------
+  await runTest(
+    "Tasks Done Without Outcome Evidence: implementation receipt without post release leaves verification pending and refuses closure",
+    async () => {
+      assert.throws(
+        () => assertVerificationConcludable({ outcome: "EFFECTIVE", postReleaseId: null }),
+        (err: any) => err?.code === "CONFLICT",
+        "Guard must block EFFECTIVE closure when no post release outcome evidence exists"
+      );
+
+      // End-to-end API flow: hazard -> accepted cause -> control -> approve -> implement -> pin (NO postReleaseId) -> conclude EFFECTIVE refused (409)
+      const hz = await expressCall("POST", "/api/v2/hazards", {
+        token: tokenA,
+        body: { title: "Tasks-without-outcome guard test", originatingReleaseId: "00000000-0000-4000-a003-000000000001" }
+      });
+      assert.strictEqual(hz.status, 201);
+      const cause = await expressCall("POST", `/api/v2/hazards/${hz.body.id}/causes`, {
+        token: tokenA,
+        body: { statement: "Insufficient weekend handoff coverage" }
+      });
+      assert.strictEqual(cause.status, 201);
+      await expressCall("POST", `/api/v2/hazards/${hz.body.id}/causes/${cause.body.id}/review`, {
+        token: tokenA,
+        body: { status: "REVIEWED_ACCEPTED" }
+      });
+      const ctrl = await expressCall("POST", "/api/v2/controls", {
+        token: tokenA,
+        body: {
+          hazardId: hz.body.id,
+          causeId: cause.body.id,
+          scope: "Weekend Roster",
+          objective: "Enforce handoff coverage",
+          dueDate: "2026-06-30",
+          verificationPlan: { direction: "DECREASE", criteria: 10, adjacentTolerance: 5 }
+        }
+      });
+      assert.strictEqual(ctrl.status, 201);
+      await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/approve`, {
+        token: tokenA,
+        headers: { "if-match": "1" },
+        body: {}
+      });
+      const impl = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/implementation`, {
+        token: tokenA,
+        body: { kind: "MANUAL", completedOn: "2026-06-01", evidenceRefs: ["receipt://roster-done"] }
+      });
+      assert.strictEqual(impl.status, 201);
+      assert.strictEqual(impl.body.state, "IMPLEMENTED");
+
+      // Pin verification WITHOUT a postReleaseId
+      const pin = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/verification/pin`, {
+        token: tokenA,
+        body: {
+          baselineReleaseId: "00000000-0000-4000-a003-000000000001",
+          adjacentReleaseIds: [],
+          direction: "DECREASE",
+          criteria: 10,
+          adjacentTolerance: 5,
+          seriesBreak: false
+        }
+      });
+      assert.strictEqual(pin.status, 201);
+      assert.strictEqual(pin.body.state, "VERIFYING");
+
+      // Attempting to conclude EFFECTIVE without outcome evidence MUST be refused (400/409) and keep state VERIFYING
+      const blockedConclude = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/verification/conclude`, {
+        token: tokenA,
+        body: { outcome: "EFFECTIVE", residualRisk: "Premature closure attempt without post release" }
+      });
+      assert.ok([400, 409].includes(blockedConclude.status), `Concluding EFFECTIVE without post release must be refused (got ${blockedConclude.status})`);
+
+      const stillPending = await expressCall("GET", `/api/v2/controls/${ctrl.body.id}`, { token: tokenA });
+      assert.strictEqual(stillPending.body.state, "VERIFYING", "Control must remain pending in VERIFYING state");
+    }
+  );
+
+  // --------------------------------------------------------------------------
+  // TEST 11: Transferred risk blocks automatic EFFECTIVE closure via API
+  // --------------------------------------------------------------------------
+  await runTest(
+    "Transfer-of-Risk Closure Guard: improving primary metric while adjacent cohort worsens blocks EFFECTIVE closure (409) and requires PARTIALLY_EFFECTIVE",
+    async () => {
+      const baseRelId = crypto.randomUUID();
+      const postRelId = crypto.randomUUID();
+      const adjRelId = crypto.randomUUID();
+      const pStart = "2026-03-01T00:00:00.000Z";
+      const pEnd = "2026-03-31T00:00:00.000Z";
+
+      // Seed released artifacts via canonical least-privilege roles (live PG + mem-db parity):
+      // primary improved 30% -> 15%, adjacent worsened to 18% (above 5% tolerance)
+      for (const [id, val] of [[baseRelId, 30.0], [postRelId, 15.0], [adjRelId, 18.0]] as const) {
+        const snapId = crypto.randomUUID();
+        const decId = crypto.randomUUID();
+        await withProtectedCompute(tenantAId, async (tx) => {
+          await tx.q(
+            `INSERT INTO metric_snapshot (
+               id, tenant_id, metric_id, metric_version, cohort_ref, period_start, period_end,
+               source_cutoff, code_digest, membership_version, value, quality, contributor_count, lineage
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+            [
+              snapId, tenantAId, "BOUNDARY_INTRUSION_SHARE", 1, `cohort:p4-tor-${id.slice(0, 8)}`, pStart, pEnd,
+              pEnd, "sha256-p4-tor", "1", val, "VALID", 16, JSON.stringify({})
+            ]
+          );
+        });
+        await withReleaseCompiler(tenantAId, async (tx) => {
+          await tx.q(
+            `INSERT INTO privacy_decision (id, tenant_id, semantic_query_hash, outcome, reason_code, policy_version)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [decId, tenantAId, `p4-tor-${id}`, "RELEASED", "APPROVED", "v1.0"]
+          );
+          await tx.q(
+            `INSERT INTO privacy_release (id, tenant_id, decision_id, snapshot_id, metric_id, metric_version, release_class, status, plane)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            [id, tenantAId, decId, snapId, "BOUNDARY_INTRUSION_SHARE", 1, "CLASS_B", "RELEASED", "A"]
+          );
+          await tx.q(
+            `INSERT INTO released_artifact (release_id, tenant_id, metric_id, metric_version, value, unit, period_start, period_end, quality, interpretation, status, artifact_hash, plane)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+            [id, tenantAId, "BOUNDARY_INTRUSION_SHARE", 1, val, "percent", pStart, pEnd, "VALID", "Transfer-of-risk test artifact", "RELEASED", `hash-${id}`, "A"]
+          );
+        });
+      }
+
+      const hz = await expressCall("POST", "/api/v2/hazards", {
+        token: tokenA,
+        body: { title: "Transferred risk closure guard", originatingReleaseId: baseRelId }
+      });
+      const cause = await expressCall("POST", `/api/v2/hazards/${hz.body.id}/causes`, {
+        token: tokenA,
+        body: { statement: "Unbounded spillover to neighboring cohort" }
+      });
+      await expressCall("POST", `/api/v2/hazards/${hz.body.id}/causes/${cause.body.id}/review`, {
+        token: tokenA,
+        body: { status: "REVIEWED_ACCEPTED" }
+      });
+      const ctrl = await expressCall("POST", "/api/v2/controls", {
+        token: tokenA,
+        body: {
+          hazardId: hz.body.id,
+          causeId: cause.body.id,
+          scope: "Team A",
+          objective: "Cap after-hours spillover",
+          dueDate: "2026-07-15",
+          verificationPlan: { direction: "DECREASE", criteria: 10, adjacentTolerance: 5 }
+        }
+      });
+      await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/approve`, {
+        token: tokenA,
+        headers: { "if-match": "1" },
+        body: {}
+      });
+      await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/implementation`, {
+        token: tokenA,
+        body: { kind: "MANUAL", completedOn: "2026-06-15", evidenceRefs: ["receipt://team-a-cap"] }
+      });
+      await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/verification/pin`, {
+        token: tokenA,
+        body: {
+          baselineReleaseId: baseRelId,
+          postReleaseId: postRelId,
+          adjacentReleaseIds: [adjRelId],
+          direction: "DECREASE",
+          criteria: 10,
+          adjacentTolerance: 5,
+          seriesBreak: false
+        }
+      });
+
+      // Concluding EFFECTIVE MUST be blocked (409) because adjacent cohort worsened
+      const blockedEffective = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/verification/conclude`, {
+        token: tokenA,
+        body: { outcome: "EFFECTIVE", residualRisk: "Ignoring adjacent spillover", postReleaseId: postRelId }
+      });
+      assert.strictEqual(blockedEffective.status, 409, "EFFECTIVE closure must be blocked when risk transferred to adjacent cohort");
+
+      // Concluding PARTIALLY_EFFECTIVE with residual risk note succeeds
+      const partialOk = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/verification/conclude`, {
+        token: tokenA,
+        body: { outcome: "PARTIALLY_EFFECTIVE", residualRisk: "Risk transferred to adjacent cohort; follow-up control opened", postReleaseId: postRelId }
+      });
+      assert.strictEqual(partialOk.status, 200);
+      assert.strictEqual(partialOk.body.evaluation.outcome, "PARTIALLY_EFFECTIVE");
     }
   );
 

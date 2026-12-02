@@ -24,8 +24,20 @@ import {
   formatClearAdminSessionCookies,
   maskSubjectIdentifier,
   pseudonymizePrincipalRef,
+  ADMIN_SESSION_COOKIE_NAME,
+  verifyAdminOidcSessionCookieToken,
   type SupportIdentity
 } from "../domains/support";
+import { readCookieFromHeader } from "../platform/oidc";
+import {
+  signInviteToken,
+  hashInviteEmail,
+  hashToken,
+  revokeAllTenantSessionsTx,
+  revokeAllPrincipalSessionsTx,
+  registerAdminSession,
+  revokeAdminSession
+} from "../platform/session-store";
 import { withPlatformAdmin, withWorker, isPostgresRequired, type Tx } from "../platform/db/with-tenant";
 import { getWorkerMetrics } from "../worker/daemon";
 import { buildSloReport } from "../platform/slo";
@@ -63,7 +75,24 @@ const CreateTenantBody = z.object({
   region: z.string().trim().min(2).max(40).default("eu-west-2"),
   sectorKey: z.string().regex(SECTOR_KEY_PATTERN).default("LEGAL"),
   jurisdictionConfigRef: z.string().trim().max(120).optional(),
+  firstAdminEmail: z.string().trim().email().max(180).optional(),
+  inviteExpiresInHours: z.number().int().min(24).max(72).optional(),
+  initialState: z.enum(["PROVISIONED", "ACTIVE"]).optional(),
+  demoRequestId: z.string().uuid().optional(),
   reason: z.string().trim().min(5).max(500)
+}).strict();
+
+const BootstrapInviteBody = z.object({
+  email: z.string().trim().email().max(180),
+  organizationId: z.string().uuid().optional(),
+  expiresInHours: z.number().int().min(24).max(72).default(48),
+  reason: z.string().trim().min(5).max(500)
+}).strict();
+
+const ReviewDemoRequestBody = z.object({
+  status: z.enum(["REVIEWED", "PROVISIONED", "DECLINED"]),
+  provisionedTenantId: z.string().uuid().nullable().optional(),
+  notes: z.string().trim().max(500).optional()
 }).strict();
 
 const UpdateTenantBody = z.object({
@@ -306,6 +335,7 @@ async function executeApprovedAction(
       ["SUSPENDED", approval.target_id]
     );
     if (upd.rowCount === 0) throw new AppError("NOT_FOUND", "Tenant not found.");
+    const revokedSessions = await revokeAllTenantSessionsTx(tx, approval.target_id, "TENANT_SUSPENDED");
     await recordPlatformAudit(tx, {
       operator: approval.requested_by,
       role: "SUPER_ADMIN",
@@ -313,20 +343,21 @@ async function executeApprovedAction(
       targetType: "tenant",
       targetId: approval.target_id,
       reason: `${approval.reason} [Approved: ${decisionReason}]`,
-      details: { state: "SUSPENDED", approvalRequestId: approval.id },
+      details: { state: "SUSPENDED", approvalRequestId: approval.id, revokedSessions },
       requestId,
       approver: approver.operator,
       stepUpVerified: true
     });
-    return { id: approval.target_id, state: "SUSPENDED" };
+    return { id: approval.target_id, state: "SUSPENDED", revokedSessions };
   }
 
   if (actionType === "tenant.offboard.request") {
     const upd = await tx.q(
-      `UPDATE tenant SET offboard_requested_at = now(), offboard_reason = $1, version = version + 1 WHERE id = $2`,
+      `UPDATE tenant SET state = 'OFFBOARDING', offboard_requested_at = now(), offboard_reason = $1, version = version + 1 WHERE id = $2`,
       [approval.reason, approval.target_id]
     );
     if (upd.rowCount === 0) throw new AppError("NOT_FOUND", "Tenant not found.");
+    const revokedSessions = await revokeAllTenantSessionsTx(tx, approval.target_id, "TENANT_OFFBOARDING");
     await recordPlatformAudit(tx, {
       operator: approval.requested_by,
       role: "SUPER_ADMIN",
@@ -334,12 +365,12 @@ async function executeApprovedAction(
       targetType: "tenant",
       targetId: approval.target_id,
       reason: `${approval.reason} [Approved: ${decisionReason}]`,
-      details: { workflow: "RETENTION_LEGAL_HOLD_TOMBSTONE", approvalRequestId: approval.id },
+      details: { state: "OFFBOARDING", workflow: "RETENTION_LEGAL_HOLD_TOMBSTONE", approvalRequestId: approval.id, revokedSessions },
       requestId,
       approver: approver.operator,
       stepUpVerified: true
     });
-    return { id: approval.target_id, offboardRequested: true };
+    return { id: approval.target_id, state: "OFFBOARDING", offboardRequested: true, revokedSessions };
   }
 
   if (actionType === "sector_pack.enable") {
@@ -495,7 +526,7 @@ async function executeApprovedAction(
 
 export function registerAdminRoutes(app: Express): void {
   // Dev-only Super Admin token & SameSite=Strict cookie issuance (refuses outside local/test)
-  app.post("/api/v2/auth/super-admin-token", (req: Request, res: Response) => {
+  app.post("/api/v2/auth/super-admin-token", async (req: Request, res: Response) => {
     try {
       const cfg = loadConfig();
       if (!isDevTokenEnabled(cfg)) {
@@ -503,11 +534,19 @@ export function registerAdminRoutes(app: Express): void {
       }
       const { operator, stepUp } = SuperAdminTokenBody.parse(req.body);
       const stepUpAt = stepUp ? Math.floor(Date.now() / 1000) : null;
-      const token = createSuperAdminToken({ operator, stepUpAt, mfaVerified: true });
+      const sessionId = crypto.randomUUID();
+      const token = createSuperAdminToken({ operator, stepUpAt, mfaVerified: true, sessionId });
+      await registerAdminSession({
+        sessionId,
+        operator,
+        authMethod: "dev",
+        expiresAt: new Date(Date.now() + cfg.adminSessionTtlSeconds * 1000).toISOString()
+      });
       const csrfToken = setAdminSessionCookies(res, token, cfg);
       res.status(200).json({
         token,
         tokenType: "Bearer",
+        sessionId,
         expiresIn: `${cfg.adminSessionTtlSeconds}s`,
         expiresInSeconds: cfg.adminSessionTtlSeconds,
         stepUpWindowSeconds: cfg.adminStepUpWindowSeconds,
@@ -522,9 +561,56 @@ export function registerAdminRoutes(app: Express): void {
     }
   });
 
-  // Admin session logout (clears dedicated HttpOnly SameSite=Strict admin cookies)
-  app.post("/api/v2/admin/session/logout", (_req: Request, res: Response) => {
-    res.setHeader("Set-Cookie", formatClearAdminSessionCookies(loadConfig()));
+  // Admin session logout (revokes admin session server-side, writes platform audit event, clears dedicated HttpOnly SameSite=Strict admin cookies)
+  app.post("/api/v2/admin/session/logout", async (req: Request, res: Response) => {
+    const cfg = loadConfig();
+    const requestId = String(res.locals.requestId || "");
+    try {
+      let sessionId: string | null = null;
+      let operator = "unknown";
+      const authHeader = getHeader(req, "authorization");
+      if (authHeader && authHeader.startsWith("Bearer ")) {
+        const identity = await authenticateSuperAdmin(authHeader).catch(() => null);
+        if (identity) {
+          sessionId = identity.sessionId ?? null;
+          operator = identity.operator;
+        }
+      } else {
+        const cookieToken = readCookieFromHeader(req.headers.cookie, ADMIN_SESSION_COOKIE_NAME);
+        if (cookieToken) {
+          const oidcAdmin = verifyAdminOidcSessionCookieToken(cookieToken, cfg);
+          if (oidcAdmin) {
+            sessionId = oidcAdmin.sessionId ?? null;
+            operator = oidcAdmin.operator;
+          } else {
+            const devAdmin = await authenticateSuperAdmin(`Bearer ${cookieToken}`).catch(() => null);
+            if (devAdmin) {
+              sessionId = devAdmin.sessionId ?? null;
+              operator = devAdmin.operator;
+            }
+          }
+        }
+      }
+      if (sessionId) {
+        await revokeAdminSession(sessionId, "ADMIN_LOGOUT");
+        await withPlatformAdmin(async (tx) => {
+          await recordPlatformAudit(tx, {
+            operator,
+            role: "SUPER_ADMIN",
+            action: "admin.session.logout",
+            targetType: "admin_session",
+            targetId: sessionId!,
+            reason: "Super Admin signed out and revoked server session",
+            details: { sessionId },
+            requestId,
+            stepUpVerified: false
+          });
+        }).catch(() => {});
+      }
+    } catch {
+      // always clear cookies even if token was already expired
+    }
+    res.setHeader("Set-Cookie", formatClearAdminSessionCookies(cfg));
     res.status(204).send();
   });
 
@@ -541,8 +627,15 @@ export function registerAdminRoutes(app: Express): void {
       const remainingSec = identity.exp
         ? Math.max(60, Math.min(cfg.adminSessionTtlSeconds, Math.floor(identity.exp - Date.now() / 1000)))
         : cfg.adminSessionTtlSeconds;
+      const sessionId = crypto.randomUUID();
+      await registerAdminSession({
+        sessionId,
+        operator: identity.operator,
+        authMethod: "oidc",
+        expiresAt: new Date(Date.now() + remainingSec * 1000).toISOString()
+      });
       const cookieJwt = createAdminOidcSessionCookieToken(
-        { operator: identity.operator, stepUpAt: identity.stepUpAt, mfaVerified: identity.mfaVerified },
+        { operator: identity.operator, stepUpAt: identity.stepUpAt, mfaVerified: identity.mfaVerified, sessionId },
         remainingSec,
         cfg
       );
@@ -552,6 +645,7 @@ export function registerAdminRoutes(app: Express): void {
       res.status(200).json({
         authenticated: true,
         authMethod: "oidc",
+        sessionId,
         operator: identity.operator,
         role: "SUPER_ADMIN",
         scope: "platform-super-admin",
@@ -857,12 +951,17 @@ export function registerAdminRoutes(app: Express): void {
   });
 
   // Create new tenant + root organization + initial LAUNCHED/BASELINE sector pack setting
+  // Optional: supply firstAdminEmail (requires step-up) to transition to INVITED with single-use signed bootstrap invite.
   app.post("/api/v2/admin/tenants", async (req: Request, res: Response) => {
     try {
       const admin = await authenticateSuperAdminRequest(req);
       const body = CreateTenantBody.parse(req.body);
+      if (body.firstAdminEmail) {
+        assertStepUpRecent(admin);
+      }
       const pack = assertEnableableSectorPack(body.sectorKey);
       const requestId = String(res.locals.requestId || "");
+      const initialState = body.firstAdminEmail ? "INVITED" : (body.initialState || "ACTIVE");
 
       const tenantId = crypto.randomUUID();
       const orgId = crypto.randomUUID();
@@ -870,7 +969,7 @@ export function registerAdminRoutes(app: Express): void {
         await tx.q(
           `INSERT INTO tenant (id, name, region, jurisdiction_config_ref, state)
            VALUES ($1, $2, $3, $4, $5)`,
-          [tenantId, body.name, body.region, body.jurisdictionConfigRef ?? null, "ACTIVE"]
+          [tenantId, body.name, body.region, body.jurisdictionConfigRef ?? null, initialState]
         );
         await tx.q(
           `INSERT INTO organization (id, tenant_id, parent_id, name)
@@ -883,6 +982,54 @@ export function registerAdminRoutes(app: Express): void {
            ON CONFLICT (tenant_id) DO UPDATE SET sector_key = EXCLUDED.sector_key, pack_key = EXCLUDED.pack_key, updated_by = EXCLUDED.updated_by, updated_at = now()`,
           [tenantId, pack.sector, pack.packKey, toNullableUuid(admin.operator)]
         );
+
+        let bootstrapInvite: {
+          id: string;
+          maskedEmail: string;
+          domainRole: "EMPLOYER_ADMIN";
+          expiresAt: string;
+          inviteToken: string;
+        } | null = null;
+
+        if (body.firstAdminEmail) {
+          const inviteId = crypto.randomUUID();
+          const expiresInHours = body.inviteExpiresInHours ?? 48;
+          const expiresAt = new Date(Date.now() + expiresInHours * 3600 * 1000).toISOString();
+          const emailHash = hashInviteEmail(body.firstAdminEmail);
+          const maskedEmail = maskSubjectIdentifier(body.firstAdminEmail);
+          const inviteToken = signInviteToken({
+            inviteId,
+            tenantId,
+            kind: "platform",
+            emailHash,
+            domainRole: "EMPLOYER_ADMIN",
+            expiresInSeconds: expiresInHours * 3600
+          });
+          const tokenHash = hashToken(inviteToken);
+
+          await tx.q(
+            `INSERT INTO platform_tenant_invite (
+               id, tenant_id, organization_id, masked_email, email_hash, token_hash, invited_by, reason, expires_at
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            [inviteId, tenantId, orgId, maskedEmail, emailHash, tokenHash, admin.operator, body.reason, expiresAt]
+          );
+
+          bootstrapInvite = {
+            id: inviteId,
+            maskedEmail,
+            domainRole: "EMPLOYER_ADMIN",
+            expiresAt,
+            inviteToken
+          };
+        }
+
+        if (body.demoRequestId) {
+          await tx.q(
+            `UPDATE demo_request SET status = $1, provisioned_tenant_id = $2, notes = $3, reviewed_by = $4, reviewed_at = now() WHERE id = $5`,
+            ["PROVISIONED", tenantId, `Provisioned tenant ${tenantId}`, admin.operator, body.demoRequestId]
+          );
+        }
+
         await recordPlatformAudit(tx, {
           operator: admin.operator,
           role: admin.role,
@@ -890,7 +1037,15 @@ export function registerAdminRoutes(app: Express): void {
           targetType: "tenant",
           targetId: tenantId,
           reason: body.reason,
-          details: { name: body.name, region: body.region, sectorKey: pack.sector, rootOrganizationId: orgId },
+          details: {
+            name: body.name,
+            region: body.region,
+            state: initialState,
+            sectorKey: pack.sector,
+            rootOrganizationId: orgId,
+            bootstrapInviteId: bootstrapInvite?.id ?? null,
+            demoRequestId: body.demoRequestId ?? null
+          },
           requestId,
           stepUpVerified: Boolean(admin.stepUpAt)
         });
@@ -898,17 +1053,208 @@ export function registerAdminRoutes(app: Express): void {
           id: tenantId,
           name: body.name,
           region: body.region,
-          state: "ACTIVE",
+          state: initialState,
           version: 1,
           jurisdictionConfigRef: body.jurisdictionConfigRef ?? null,
           sectorKey: pack.sector,
           packKey: pack.packKey,
-          rootOrganizationId: orgId
+          rootOrganizationId: orgId,
+          ...(bootstrapInvite ? { bootstrapInvite } : {})
         };
       });
 
       res.setHeader("ETag", `"1"`);
       res.status(201).json(created);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // Platform Admin: List & Issue/Resend First Tenant Admin Bootstrap Invites (step-up required; resend cancels old link)
+  app.get("/api/v2/admin/tenants/:tenantId/bootstrap-invites", async (req: Request, res: Response) => {
+    try {
+      await authenticateSuperAdminRequest(req);
+      const tenantId = String(req.params.tenantId);
+      assertValidUuidParam(tenantId, "Tenant");
+      const items = await withPlatformAdmin(async (tx) => {
+        const r = await tx.q(
+          `SELECT id, tenant_id, organization_id, masked_email, domain_role, status, invited_by, reason, created_at, expires_at, accepted_at, revoked_at, version
+           FROM platform_tenant_invite WHERE tenant_id = $1 ORDER BY created_at DESC`,
+          [tenantId]
+        );
+        return r.rows.map((inv: any) => ({
+          id: inv.id,
+          tenantId: inv.tenant_id,
+          organizationId: inv.organization_id,
+          maskedEmail: inv.masked_email,
+          domainRole: inv.domain_role,
+          status: inv.status,
+          invitedBy: inv.invited_by,
+          reason: inv.reason ?? null,
+          createdAt: inv.created_at,
+          expiresAt: inv.expires_at,
+          acceptedAt: inv.accepted_at ?? null,
+          revokedAt: inv.revoked_at ?? null,
+          version: Number(inv.version || 1)
+        }));
+      });
+      res.status(200).json({ tenantId, items });
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  app.post("/api/v2/admin/tenants/:tenantId/bootstrap-invite", async (req: Request, res: Response) => {
+    try {
+      const admin = await authenticateSuperAdminRequest(req);
+      assertStepUpRecent(admin);
+      const tenantId = String(req.params.tenantId);
+      assertValidUuidParam(tenantId, "Tenant");
+      const body = BootstrapInviteBody.parse(req.body);
+      const requestId = String(res.locals.requestId || "");
+
+      const created = await withPlatformAdmin(async (tx) => {
+        const tCur = await tx.q(`SELECT id, state FROM tenant WHERE id = $1`, [tenantId]);
+        if (!tCur.rowCount || tCur.rowCount === 0) throw new AppError("NOT_FOUND", "Tenant not found.");
+        if (tCur.rows[0].state === "SUSPENDED" || tCur.rows[0].state === "OFFBOARDING") {
+          throw new AppError("CONFLICT", `Cannot invite a Tenant Admin while tenant is '${tCur.rows[0].state}'.`);
+        }
+
+        let orgId = body.organizationId;
+        if (!orgId) {
+          const orgRes = await tx.q(`SELECT id FROM organization WHERE tenant_id = $1 LIMIT 1`, [tenantId]);
+          orgId = orgRes.rows[0]?.id;
+          if (!orgId) {
+            orgId = crypto.randomUUID();
+            await tx.q(`INSERT INTO organization (id, tenant_id, parent_id, name) VALUES ($1, $2, $3, $4)`, [orgId, tenantId, null, "Default Root"]);
+          }
+        }
+
+        const emailHash = hashInviteEmail(body.email);
+        const maskedEmail = maskSubjectIdentifier(body.email);
+
+        // Re-sending cancels any prior pending invite link for this tenant + email
+        await tx.q(
+          `UPDATE platform_tenant_invite SET status = $1, revoked_at = now(), version = version + 1
+           WHERE tenant_id = $2 AND email_hash = $3 AND status = 'PENDING'`,
+          ["REVOKED", tenantId, emailHash]
+        );
+
+        const inviteId = crypto.randomUUID();
+        const expiresAt = new Date(Date.now() + body.expiresInHours * 3600 * 1000).toISOString();
+        const inviteToken = signInviteToken({
+          inviteId,
+          tenantId,
+          kind: "platform",
+          emailHash,
+          domainRole: "EMPLOYER_ADMIN",
+          expiresInSeconds: body.expiresInHours * 3600
+        });
+        const tokenHash = hashToken(inviteToken);
+
+        await tx.q(
+          `INSERT INTO platform_tenant_invite (
+             id, tenant_id, organization_id, masked_email, email_hash, token_hash, invited_by, reason, expires_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [inviteId, tenantId, orgId, maskedEmail, emailHash, tokenHash, admin.operator, body.reason, expiresAt]
+        );
+
+        if (tCur.rows[0].state === "PROVISIONED") {
+          await tx.q(`UPDATE tenant SET state = $1, version = version + 1 WHERE id = $2`, ["INVITED", tenantId]);
+        }
+
+        await recordPlatformAudit(tx, {
+          operator: admin.operator,
+          role: admin.role,
+          action: "tenant.bootstrap_invite.sent",
+          targetType: "platform_tenant_invite",
+          targetId: inviteId,
+          reason: body.reason,
+          details: { tenantId, maskedEmail, expiresInHours: body.expiresInHours, domainRole: "EMPLOYER_ADMIN" },
+          requestId,
+          stepUpVerified: true
+        });
+
+        return {
+          id: inviteId,
+          tenantId,
+          organizationId: orgId,
+          maskedEmail,
+          domainRole: "EMPLOYER_ADMIN" as const,
+          status: "PENDING" as const,
+          expiresAt,
+          inviteToken,
+          version: 1
+        };
+      });
+
+      res.status(201).json(created);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // Platform Admin: Demo Requests Queue (sales-led onboarding)
+  app.get("/api/v2/admin/demo-requests", async (req: Request, res: Response) => {
+    try {
+      await authenticateSuperAdminRequest(req);
+      const items = await withPlatformAdmin(async (tx) => {
+        const r = await tx.q(
+          `SELECT id, email, full_name, organization_name, region, area_of_interest, consent_given, no_employee_data_confirmed, status, provisioned_tenant_id, notes, created_at, reviewed_by, reviewed_at
+           FROM demo_request ORDER BY created_at DESC`
+        );
+        return r.rows.map((d: any) => ({
+          id: d.id,
+          email: d.email,
+          fullName: d.full_name,
+          organizationName: d.organization_name,
+          region: d.region,
+          areaOfInterest: d.area_of_interest,
+          consentGiven: Boolean(d.consent_given),
+          noEmployeeDataConfirmed: Boolean(d.no_employee_data_confirmed),
+          status: d.status,
+          provisionedTenantId: d.provisioned_tenant_id ?? null,
+          notes: d.notes ?? null,
+          createdAt: d.created_at,
+          reviewedBy: d.reviewed_by ?? null,
+          reviewedAt: d.reviewed_at ?? null
+        }));
+      });
+      res.status(200).json({ items });
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  app.post("/api/v2/admin/demo-requests/:id/review", async (req: Request, res: Response) => {
+    try {
+      const admin = await authenticateSuperAdminRequest(req);
+      const id = String(req.params.id);
+      assertValidUuidParam(id, "Demo request");
+      const body = ReviewDemoRequestBody.parse(req.body);
+      const requestId = String(res.locals.requestId || "");
+
+      const updated = await withPlatformAdmin(async (tx) => {
+        const cur = await tx.q(`SELECT id FROM demo_request WHERE id = $1`, [id]);
+        if (!cur.rowCount || cur.rowCount === 0) throw new AppError("NOT_FOUND", "Demo request not found.");
+        await tx.q(
+          `UPDATE demo_request SET status = $1, provisioned_tenant_id = $2, notes = $3, reviewed_by = $4, reviewed_at = now() WHERE id = $5`,
+          [body.status, body.provisionedTenantId ?? null, body.notes ?? null, admin.operator, id]
+        );
+        await recordPlatformAudit(tx, {
+          operator: admin.operator,
+          role: admin.role,
+          action: "demo_request.reviewed",
+          targetType: "demo_request",
+          targetId: id,
+          reason: body.notes || `Marked demo request ${body.status}`,
+          details: { status: body.status, provisionedTenantId: body.provisionedTenantId ?? null },
+          requestId,
+          stepUpVerified: Boolean(admin.stepUpAt)
+        });
+        return { id, status: body.status, provisionedTenantId: body.provisionedTenantId ?? null, reviewedBy: admin.operator };
+      });
+      res.status(200).json(updated);
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -1254,9 +1600,10 @@ export function registerAdminRoutes(app: Express): void {
       const body = RevokeMembershipBody.parse(req.body);
       const requestId = String(res.locals.requestId || "");
 
+      let revokedSessions = 0;
       await withPlatformAdmin(async (tx) => {
         const cur = await tx.q(
-          `SELECT id, tenant_id, version FROM effective_membership WHERE tenant_id = $1`,
+          `SELECT id, tenant_id, principal_id, version FROM effective_membership WHERE tenant_id = $1`,
           [tenantId]
         );
         const match = cur.rows.find((m: any) => m.id === membershipId);
@@ -1272,6 +1619,7 @@ export function registerAdminRoutes(app: Express): void {
         if (upd.rowCount === 0) {
           throw new AppError("NOT_FOUND", "Membership not found.");
         }
+        revokedSessions = await revokeAllPrincipalSessionsTx(tx, tenantId, match.principal_id, "MEMBERSHIP_REVOKED");
         await recordPlatformAudit(tx, {
           operator: admin.operator,
           role: admin.role,
@@ -1279,12 +1627,12 @@ export function registerAdminRoutes(app: Express): void {
           targetType: "effective_membership",
           targetId: membershipId,
           reason: body.reason,
-          details: { tenantId, membershipId },
+          details: { tenantId, membershipId, revokedSessions },
           requestId,
           stepUpVerified: Boolean(admin.stepUpAt)
         });
       });
-      res.status(200).json({ membershipId, revoked: true });
+      res.status(200).json({ membershipId, revoked: true, revokedSessions });
     } catch (err) {
       toErrorResponse(err, res);
     }

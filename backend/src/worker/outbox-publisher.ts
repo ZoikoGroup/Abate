@@ -6,6 +6,76 @@ import { EventEnvelopeType } from "../contracts/common";
 
 export type EventHandler = (envelope: EventEnvelopeType) => Promise<void>;
 
+export interface RegisteredConsumerSpec {
+  eventType: string;
+  consumerName: string;
+  mayIssue: readonly string[];
+  handler: EventHandler;
+}
+
+const consumerRegistry: RegisteredConsumerSpec[] = [];
+
+/**
+ * Phase 7 Step 4: Every worker consumer declares an explicit allow-list of commands it may issue.
+ * Performance consumers (performance.*) MUST NEVER list any assurance.* command.
+ */
+export function registerConsumer(
+  eventType: string,
+  spec: { consumerName?: string; mayIssue: readonly string[]; handler: EventHandler }
+): RegisteredConsumerSpec {
+  if (eventType.startsWith("performance.")) {
+    const illegal = spec.mayIssue.find((cmd) => cmd.startsWith("assurance."));
+    if (illegal) {
+      throw new AppError(
+        "FORBIDDEN",
+        `Two-plane violation: performance consumer '${eventType}' cannot declare assurance command '${illegal}'.`
+      );
+    }
+  }
+  const entry: RegisteredConsumerSpec = {
+    eventType,
+    consumerName: spec.consumerName || `consumer:${eventType}`,
+    mayIssue: [...spec.mayIssue],
+    handler: spec.handler
+  };
+  const existingIdx = consumerRegistry.findIndex((c) => c.eventType === eventType && c.consumerName === entry.consumerName);
+  if (existingIdx >= 0) consumerRegistry[existingIdx] = entry;
+  else consumerRegistry.push(entry);
+  return entry;
+}
+
+export function getRegisteredConsumers(): readonly RegisteredConsumerSpec[] {
+  return [...consumerRegistry];
+}
+
+export function assertPerformanceConsumersCannotMutateAssurance(): void {
+  for (const c of consumerRegistry) {
+    if (c.eventType.startsWith("performance.") || c.consumerName.includes("performance")) {
+      for (const cmd of c.mayIssue) {
+        if (cmd.startsWith("assurance.") || cmd.startsWith("hazard.") || cmd.startsWith("control.") || cmd.startsWith("verification.")) {
+          throw new AppError(
+            "FORBIDDEN",
+            `Two-plane boundary breach: consumer '${c.consumerName}' (${c.eventType}) may not issue '${cmd}'.`
+          );
+        }
+      }
+    }
+  }
+}
+
+// Register canonical Phase 7 consumers with explicit allow-lists
+registerConsumer("performance.outcome.evaluated", {
+  consumerName: "plane-b-read-model-projector",
+  mayIssue: [], // strictly read-model updates only; zero assurance commands
+  handler: async () => {}
+});
+
+registerConsumer("assurance.control.verified", {
+  consumerName: "assurance-reviewer-notifier",
+  mayIssue: ["notify.reviewer"], // notifications only, never auto-closure
+  handler: async () => {}
+});
+
 export class EventBus {
   private handlers: Map<string, EventHandler[]> = new Map();
 

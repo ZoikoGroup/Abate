@@ -15,6 +15,9 @@ import {
   fetchAdminOverview,
   fetchAdminTenants,
   createAdminTenant,
+  fetchAdminDemoRequests,
+  reviewAdminDemoRequest,
+  sendTenantBootstrapInvite,
   updateAdminTenant,
   setAdminTenantState,
   requestAdminTenantOffboard,
@@ -50,6 +53,8 @@ import {
   type AdminMeProfile,
   type AdminOverview,
   type AdminTenantRecord,
+  type AdminDemoRequestRecord,
+  type AdminBootstrapInviteRecord,
   type AdminPrincipalMembership,
   type AdminPlatformUser,
   type AdminApprovalRequestRecord,
@@ -123,6 +128,7 @@ export function SuperAdminConsole({
   const [me, setMe] = useState<AdminMeProfile | null>(null);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [tenants, setTenants] = useState<AdminTenantRecord[]>([]);
+  const [demoRequests, setDemoRequests] = useState<AdminDemoRequestRecord[]>([]);
   const [selectedTenantId, setSelectedTenantId] = useState<string>("");
   const [principals, setPrincipals] = useState<AdminPrincipalMembership[]>([]);
   const [platformUsers, setPlatformUsers] = useState<AdminPlatformUser[]>([]);
@@ -150,7 +156,16 @@ export function SuperAdminConsole({
   const [newTenantName, setNewTenantName] = useState("");
   const [newTenantRegion, setNewTenantRegion] = useState("eu-west-2");
   const [newTenantSector, setNewTenantSector] = useState("LEGAL");
+  const [newTenantJurisdiction, setNewTenantJurisdiction] = useState("UK-GDPR-HSE");
+  const [newTenantAdminEmail, setNewTenantAdminEmail] = useState("");
+  const [newTenantInviteHours, setNewTenantInviteHours] = useState("48");
+  const [newTenantDemoRequestId, setNewTenantDemoRequestId] = useState<string | null>(null);
   const [newTenantReason, setNewTenantReason] = useState("Customer workspace onboarding approved");
+  const [lastBootstrapInvite, setLastBootstrapInvite] = useState<AdminBootstrapInviteRecord | null>(null);
+  const [inviteModalTenant, setInviteModalTenant] = useState<AdminTenantRecord | null>(null);
+  const [inviteModalEmail, setInviteModalEmail] = useState("");
+  const [inviteModalHours, setInviteModalHours] = useState("48");
+  const [inviteModalReason, setInviteModalReason] = useState("Bootstrap first Tenant Admin invitation");
   const [editingTenant, setEditingTenant] = useState<AdminTenantRecord | null>(null);
   const [editName, setEditName] = useState("");
   const [editRegion, setEditRegion] = useState("");
@@ -209,7 +224,8 @@ export function SuperAdminConsole({
       ks,
       oj,
       errs,
-      dos
+      dos,
+      dr
     ] = await Promise.all([
       fetchAdminMe(tok),
       fetchAdminOverview(tok),
@@ -225,10 +241,11 @@ export function SuperAdminConsole({
       fetchKillSwitchesOps(tok).catch(() => []),
       fetchOpsJobs(tok).catch(() => null),
       fetchOpsErrors(tok).catch(() => []),
-      fetchReleaseDossier()
+      fetchReleaseDossier(),
+      fetchAdminDemoRequests(tok).catch(() => ({ items: [] }))
     ]);
 
-    return { meRes, ov, ts, pu, ap, gov, ff, ent, aq, aOps, aud, ks, oj, errs, dos };
+    return { meRes, ov, ts, pu, ap, gov, ff, ent, aq, aOps, aud, ks, oj, errs, dos, dr };
   }, []);
 
   const applySnapshot = useCallback(
@@ -236,6 +253,7 @@ export function SuperAdminConsole({
       setMe(snap.meRes);
       setOverview(snap.ov);
       setTenants(snap.ts.items);
+      setDemoRequests(snap.dr.items);
       setPlatformUsers(snap.pu.items);
       setApprovals(snap.ap.items);
       setGovernancePacks(snap.gov.sectorPacks);
@@ -437,14 +455,54 @@ export function SuperAdminConsole({
           name: newTenantName.trim(),
           region: newTenantRegion.trim(),
           sectorKey: newTenantSector,
-          reason: newTenantReason.trim()
+          jurisdictionConfigRef: newTenantJurisdiction.trim() || undefined,
+          reason: newTenantReason.trim(),
+          firstAdminEmail: newTenantAdminEmail.trim() || undefined,
+          inviteExpiresInHours: newTenantAdminEmail.trim() ? Number(newTenantInviteHours) || 48 : undefined,
+          demoRequestId: newTenantDemoRequestId || undefined
         },
         tok
       );
+      if (created.bootstrapInvite) {
+        setLastBootstrapInvite(created.bootstrapInvite);
+      }
       setNewTenantName("");
+      setNewTenantAdminEmail("");
+      setNewTenantDemoRequestId(null);
       await refreshAll(tok);
       setSelectedTenantId(created.id);
-      return `Created tenant "${created.name}" (${created.id.slice(0, 8)}...) in ${created.region} with ${created.sectorKey} pack.`;
+      return created.bootstrapInvite
+        ? `Provisioned tenant "${created.name}" (${created.state}) and issued single-use first Tenant Admin invite to ${created.bootstrapInvite.maskedEmail}.`
+        : `Created tenant "${created.name}" (${created.id.slice(0, 8)}...) in ${created.region} with ${created.sectorKey} pack.`;
+    });
+  };
+
+  const handleSendBootstrapInvite = (e: FormEvent) => {
+    e.preventDefault();
+    if (!inviteModalTenant || !inviteModalEmail.trim() || inviteModalReason.trim().length < 5) return;
+    void act("First Tenant Admin invite sent", async (tok) => {
+      const inv = await sendTenantBootstrapInvite(
+        inviteModalTenant.id,
+        {
+          email: inviteModalEmail.trim(),
+          expiresInHours: Number(inviteModalHours) || 48,
+          reason: inviteModalReason.trim()
+        },
+        tok
+      );
+      setLastBootstrapInvite(inv);
+      setInviteModalTenant(null);
+      setInviteModalEmail("");
+      await refreshAll(tok);
+      return `Issued single-use signed invite for ${inv.maskedEmail} (expires ${fmt(inv.expiresAt)}); any previous pending invite was cancelled.`;
+    });
+  };
+
+  const handleReviewDemoRequest = (reqItem: AdminDemoRequestRecord, status: "REVIEWED" | "DECLINED") => {
+    void act(`Demo request ${status.toLowerCase()}`, async (tok) => {
+      await reviewAdminDemoRequest(reqItem.id, { status, notes: `Reviewed by ${activeOperator}` }, tok);
+      await refreshAll(tok);
+      return `Marked demo request from ${reqItem.organizationName} as ${status}.`;
     });
   };
 
@@ -920,27 +978,78 @@ export function SuperAdminConsole({
               </p>
 
               {canAction("admin.tenant.create") && (
-                <form onSubmit={handleCreateTenant} style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 2fr auto", gap: "0.75rem", alignItems: "end", marginBottom: "1.5rem" }}>
-                  <div>
-                    <label htmlFor="admin-new-tenant-name" className="context-label">New Tenant Name</label>
-                    <input id="admin-new-tenant-name" className="select-control" style={{ width: "100%" }} value={newTenantName} onChange={(e) => setNewTenantName(e.target.value)} placeholder="Acme Workspace Ltd" required />
+                <form onSubmit={handleCreateTenant} style={{ display: "grid", gap: "0.75rem", marginBottom: "1.5rem", padding: "1rem", background: "#F8F6FA", borderRadius: 6 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1.2fr", gap: "0.75rem", alignItems: "end" }}>
+                    <div>
+                      <label htmlFor="admin-new-tenant-name" className="context-label">New Tenant Name</label>
+                      <input id="admin-new-tenant-name" className="select-control" style={{ width: "100%" }} value={newTenantName} onChange={(e) => setNewTenantName(e.target.value)} placeholder="Acme Workspace Ltd" required />
+                    </div>
+                    <div>
+                      <label htmlFor="admin-new-tenant-region" className="context-label">Region</label>
+                      <input id="admin-new-tenant-region" className="select-control" style={{ width: "100%" }} value={newTenantRegion} onChange={(e) => setNewTenantRegion(e.target.value)} required />
+                    </div>
+                    <div>
+                      <label htmlFor="admin-new-tenant-sector" className="context-label">Sector Pack</label>
+                      <select id="admin-new-tenant-sector" className="select-control" style={{ width: "100%" }} value={newTenantSector} onChange={(e) => setNewTenantSector(e.target.value)}>
+                        <option value="LEGAL">Legal (Launched)</option>
+                        <option value="GENERIC">Generic (Neutral Core)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="admin-new-tenant-jurisdiction" className="context-label">Jurisdiction Ref</label>
+                      <input id="admin-new-tenant-jurisdiction" className="select-control" style={{ width: "100%" }} value={newTenantJurisdiction} onChange={(e) => setNewTenantJurisdiction(e.target.value)} placeholder="UK-GDPR-HSE" />
+                    </div>
                   </div>
-                  <div>
-                    <label htmlFor="admin-new-tenant-region" className="context-label">Region</label>
-                    <input id="admin-new-tenant-region" className="select-control" style={{ width: "100%" }} value={newTenantRegion} onChange={(e) => setNewTenantRegion(e.target.value)} required />
+                  <div style={{ display: "grid", gridTemplateColumns: "1.6fr 0.7fr 1.8fr auto", gap: "0.75rem", alignItems: "end" }}>
+                    <div>
+                      <label htmlFor="admin-new-tenant-email" className="context-label">First Tenant Admin Email (optional; issues single-use invite)</label>
+                      <input id="admin-new-tenant-email" type="email" className="select-control" style={{ width: "100%" }} value={newTenantAdminEmail} onChange={(e) => setNewTenantAdminEmail(e.target.value)} placeholder="admin@customer.com" />
+                    </div>
+                    <div>
+                      <label htmlFor="admin-new-tenant-hours" className="context-label">Invite Expiry (h)</label>
+                      <input id="admin-new-tenant-hours" type="number" min={24} max={72} className="select-control" style={{ width: "100%" }} value={newTenantInviteHours} onChange={(e) => setNewTenantInviteHours(e.target.value)} />
+                    </div>
+                    <div>
+                      <label htmlFor="admin-new-tenant-reason" className="context-label">Audit Reason</label>
+                      <input id="admin-new-tenant-reason" className="select-control" style={{ width: "100%" }} value={newTenantReason} onChange={(e) => setNewTenantReason(e.target.value)} minLength={5} required />
+                    </div>
+                    <button type="submit" className="btn btn-primary" disabled={busy}>Create Tenant</button>
                   </div>
-                  <div>
-                    <label htmlFor="admin-new-tenant-sector" className="context-label">Sector Pack</label>
-                    <select id="admin-new-tenant-sector" className="select-control" style={{ width: "100%" }} value={newTenantSector} onChange={(e) => setNewTenantSector(e.target.value)}>
-                      <option value="LEGAL">Legal (Launched)</option>
-                      <option value="GENERIC">Generic (Neutral Core)</option>
-                    </select>
+                </form>
+              )}
+
+              {lastBootstrapInvite && (
+                <div className="success-banner" role="status" style={{ marginBottom: "1rem", display: "grid", gap: "0.35rem" }}>
+                  <strong>Single-Use First Tenant Admin Invite Issued ({lastBootstrapInvite.maskedEmail})</strong>
+                  <div>Expires: {fmt(lastBootstrapInvite.expiresAt)} &bull; Path: <code>{lastBootstrapInvite.invitePath || `/accept-invite?invite=${lastBootstrapInvite.inviteToken || ""}`}</code></div>
+                  {lastBootstrapInvite.inviteToken && (
+                    <div style={{ wordBreak: "break-all", fontSize: "0.8rem", fontFamily: "monospace" }}>
+                      Token: {lastBootstrapInvite.inviteToken}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {inviteModalTenant && (
+                <form onSubmit={handleSendBootstrapInvite} className="card" style={{ background: "#F8F6FA", marginBottom: "1rem" }}>
+                  <h2>Invite / Re-invite First Tenant Admin: {inviteModalTenant.name}</h2>
+                  <p className="muted" style={{ marginTop: 0 }}>Issuing a new link cancels any previous pending bootstrap invite for this tenant.</p>
+                  <div style={{ display: "grid", gridTemplateColumns: "1.6fr 0.7fr 1.6fr auto auto", gap: "0.5rem", alignItems: "end" }}>
+                    <div>
+                      <label htmlFor="bootstrap-invite-email" className="context-label">First Admin Work Email</label>
+                      <input id="bootstrap-invite-email" type="email" className="select-control" style={{ width: "100%" }} value={inviteModalEmail} onChange={(e) => setInviteModalEmail(e.target.value)} required />
+                    </div>
+                    <div>
+                      <label htmlFor="bootstrap-invite-hours" className="context-label">Expiry (24-72h)</label>
+                      <input id="bootstrap-invite-hours" type="number" min={24} max={72} className="select-control" style={{ width: "100%" }} value={inviteModalHours} onChange={(e) => setInviteModalHours(e.target.value)} />
+                    </div>
+                    <div>
+                      <label htmlFor="bootstrap-invite-reason" className="context-label">Audit Reason</label>
+                      <input id="bootstrap-invite-reason" className="select-control" style={{ width: "100%" }} value={inviteModalReason} onChange={(e) => setInviteModalReason(e.target.value)} minLength={5} required />
+                    </div>
+                    <button type="submit" className="btn btn-primary" disabled={busy}>Send Invite</button>
+                    <button type="button" className="btn btn-secondary" onClick={() => setInviteModalTenant(null)}>Cancel</button>
                   </div>
-                  <div>
-                    <label htmlFor="admin-new-tenant-reason" className="context-label">Audit Reason</label>
-                    <input id="admin-new-tenant-reason" className="select-control" style={{ width: "100%" }} value={newTenantReason} onChange={(e) => setNewTenantReason(e.target.value)} minLength={5} required />
-                  </div>
-                  <button type="submit" className="btn btn-primary" disabled={busy}>Create Tenant</button>
                 </form>
               )}
 
@@ -1039,6 +1148,19 @@ export function SuperAdminConsole({
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
+                            onClick={() => {
+                              setInviteModalTenant(t);
+                              setInviteModalEmail("");
+                              setInviteModalHours("48");
+                              setInviteModalReason("First Tenant Admin bootstrap invite");
+                            }}
+                            disabled={busy}
+                          >
+                            Invite First Admin
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
                             onClick={() => handleRequestOffboard(t)}
                             disabled={busy || Boolean(t.offboardRequestedAt)}
                           >
@@ -1050,6 +1172,57 @@ export function SuperAdminConsole({
                   </tbody>
                 </table>
               </StateView>
+
+              <div style={{ marginTop: "2rem" }}>
+                <h2>Demo Requests Intake Queue ({demoRequests.length})</h2>
+                <p className="muted">Sales-led demo intake submissions. Review and pre-fill tenant provisioning without self-serve tenant selection.</p>
+                <StateView state={demoRequests.length === 0 ? { kind: "empty", reason: "No demo requests submitted yet." } : { kind: "ok" }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr><th>Organization</th><th>Contact</th><th>Region</th><th>Area of Interest</th><th>Status</th><th>Actions</th></tr>
+                    </thead>
+                    <tbody>
+                      {demoRequests.map((dr) => (
+                        <tr key={dr.id}>
+                          <td><strong>{dr.organizationName}</strong><br /><small>{fmt(dr.createdAt)}</small></td>
+                          <td>{dr.fullName}<br /><small className="monospace-badge">{dr.email}</small></td>
+                          <td><code>{dr.region}</code></td>
+                          <td>{dr.areaOfInterest}</td>
+                          <td><span className={`badge ${dr.status === "PROVISIONED" ? "badge-success" : dr.status === "DECLINED" ? "badge-coral" : "badge-dark"}`}>{dr.status}</span></td>
+                          <td style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                            {dr.status === "PENDING" && (
+                              <>
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleReviewDemoRequest(dr, "REVIEWED")} disabled={busy}>
+                                  Mark Reviewed
+                                </button>
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleReviewDemoRequest(dr, "DECLINED")} disabled={busy}>
+                                  Decline
+                                </button>
+                              </>
+                            )}
+                            {dr.status !== "PROVISIONED" && dr.status !== "DECLINED" && (
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() => {
+                                  setNewTenantName(dr.organizationName);
+                                  setNewTenantRegion(dr.region);
+                                  setNewTenantAdminEmail(dr.email);
+                                  setNewTenantDemoRequestId(dr.id);
+                                  setNewTenantReason(`Pilot tenant provisioned from demo request ${dr.id.slice(0, 8)}`);
+                                }}
+                                disabled={busy}
+                              >
+                                Pre-fill Provisioning
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </StateView>
+              </div>
             </section>
           )}
 

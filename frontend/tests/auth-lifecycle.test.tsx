@@ -1,0 +1,135 @@
+// frontend/tests/auth-lifecycle.test.tsx
+// Component & accessibility unit tests for sales-led onboarding, tenant chooser,
+// access-denied, invitation acceptance, logout-everywhere, and Phase 5 CorrectionBanner.
+
+import assert from "node:assert";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { TenantSelectScreen } from "../src/components/TenantSelectScreen";
+import { AccessDeniedScreen } from "../src/components/AccessDeniedScreen";
+import { AcceptInviteScreen } from "../src/components/AcceptInviteScreen";
+import { DemoRequestScreen } from "../src/components/DemoRequestScreen";
+import { LoginScreen } from "../src/components/LoginScreen";
+import { Navbar } from "../src/components/Navbar";
+import { CorrectionBanner } from "../src/components/CorrectionBanner";
+import { PRESET_TENANTS } from "../src/api/client";
+
+(globalThis as any).React = React;
+
+function run() {
+  // 1. TenantSelectScreen renders keyboard-accessible radio chooser for multiple tenants
+  const selectHtml = renderToStaticMarkup(
+    React.createElement(TenantSelectScreen, {
+      subject: "oidc|multi-user",
+      tenants: [
+        { id: "t-1", tenantId: "t-1", name: "Apex Legal Partners", region: "eu-west-2", state: "ACTIVE", roles: ["RISK_OWNER"] },
+        { id: "t-2", tenantId: "t-2", name: "Beacon Chambers", region: "eu-central-1", state: "ACTIVE", roles: ["REVIEWER"] }
+      ],
+      currentTenantId: "t-1",
+      loading: false,
+      error: null,
+      onSelectTenant: async () => {},
+      onSignOut: () => {}
+    })
+  );
+  assert.ok(selectHtml.includes("Select Tenant Workspace"), "Missing heading on TenantSelectScreen");
+  assert.ok(selectHtml.includes("<fieldset") && selectHtml.includes("<legend"), "Tenant chooser must use fieldset/legend for keyboard/screen-reader accessibility");
+  assert.ok(selectHtml.includes('type="radio"'), "Tenant chooser must use accessible radio controls");
+  assert.ok(selectHtml.includes("Apex Legal Partners") && selectHtml.includes("Beacon Chambers"));
+
+  // 2. AccessDeniedScreen renders uniform safe message without revealing tenant existence
+  const deniedHtml = renderToStaticMarkup(
+    React.createElement(AccessDeniedScreen, {
+      onReturnToSignIn: () => {},
+      onRequestDemo: () => {}
+    })
+  );
+  assert.ok(deniedHtml.includes("ACCESS DENIED"));
+  assert.ok(deniedHtml.includes("Workspace Access Unavailable"));
+  assert.ok(deniedHtml.includes("uniform message"));
+  assert.ok(deniedHtml.includes("Return to Sign In"));
+  assert.ok(deniedHtml.includes("Request a Pilot Demo"));
+
+  // 3. AcceptInviteScreen enforces labelled email/token inputs and MFA confirmation (both dev and OIDC modes)
+  const inviteOidcHtml = renderToStaticMarkup(
+    React.createElement(AcceptInviteScreen, {
+      initialToken: "signed.token.payload",
+      devTokenEnabled: false,
+      onAccepted: async () => {},
+      onBackToSignIn: () => {}
+    })
+  );
+  assert.ok(inviteOidcHtml.includes("Accept Workspace Invitation"));
+  assert.ok(inviteOidcHtml.includes('for="accept-invite-token"') && inviteOidcHtml.includes('id="accept-invite-token"'));
+  assert.ok(inviteOidcHtml.includes('for="accept-invite-email"') && inviteOidcHtml.includes('id="accept-invite-email"'));
+  assert.ok(inviteOidcHtml.includes('for="accept-invite-mfa"') && inviteOidcHtml.includes("Multi-Factor Authentication (MFA)"));
+  assert.ok(inviteOidcHtml.includes('id="accept-invite-idtoken"'), "OIDC mode must prompt for verified OIDC ID token with MFA");
+
+  // 4. DemoRequestScreen includes explicit no-employee-data warning, consent checkbox, and labelled inputs
+  const demoHtml = renderToStaticMarkup(
+    React.createElement(DemoRequestScreen, {
+      onBackToSignIn: () => {}
+    })
+  );
+  assert.ok(demoHtml.includes("Request a Zoiko Abate Demo"));
+  assert.ok(demoHtml.includes("no employee names") || demoHtml.includes("no employee"));
+  assert.ok(demoHtml.includes('id="demo-consent"') && demoHtml.includes('id="demo-no-emp"'));
+  assert.ok(demoHtml.includes('for="demo-email"') && demoHtml.includes('for="demo-org"'));
+
+  // 5. LoginScreen keeps existing headings & renders invitation/demo entry actions
+  const loginOidcHtml = renderToStaticMarkup(
+    React.createElement(LoginScreen, {
+      devTokenEnabled: false,
+      oidcConfig: null,
+      health: null,
+      loading: false,
+      error: null,
+      onTenantSignIn: async () => {},
+      onSuperAdminSignIn: async () => {},
+      onStartPkceLogin: async () => {},
+      onExchangeOidcJwt: async () => {},
+      onOpenAcceptInvite: () => {},
+      onOpenRequestDemo: () => {}
+    })
+  );
+  assert.ok(loginOidcHtml.includes("Sign in with your Identity Provider"));
+  assert.ok(loginOidcHtml.includes("Accept Invitation Link"));
+  assert.ok(loginOidcHtml.includes("Request a Pilot Demo"));
+
+  // 6. Navbar exposes Sign Out and Sign Out Everywhere when authenticated
+  const navHtml = renderToStaticMarkup(
+    React.createElement(Navbar, {
+      currentTenantId: PRESET_TENANTS[0].id,
+      onSelectTenant: () => {},
+      currentRole: "RISK_OWNER",
+      onSelectRole: () => {},
+      health: null,
+      onRefresh: () => {},
+      loading: false,
+      devTokenEnabled: false,
+      authenticatedSubject: "oidc|pilot-user",
+      onSignOut: () => {},
+      onSignOutEverywhere: () => {}
+    })
+  );
+  assert.ok(navHtml.includes("Sign Out"));
+  assert.ok(navHtml.includes("End All Sessions"));
+
+  // 7. CorrectionBanner renders append-only revision notice and audit ref cleanly
+  const corrHtml = renderToStaticMarkup(
+    React.createElement(CorrectionBanner, {
+      revisionNumber: 2,
+      supersededAt: "2026-06-01T12:00:00.000Z",
+      reason: "Post-closure source revision superseded prior package.",
+      auditRef: "correction/abc-123"
+    })
+  );
+  assert.ok(corrHtml.includes('role="status"'));
+  assert.ok(corrHtml.includes("REVISION #2"));
+  assert.ok(corrHtml.includes("Post-closure source revision superseded prior package."));
+  assert.ok(corrHtml.includes("correction/abc-123"));
+
+  console.log("[SUCCESS] Frontend auth-lifecycle & Phase 5 UI component tests PASSED (7/7 assertions).");
+}
+
+run();

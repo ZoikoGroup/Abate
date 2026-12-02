@@ -17,8 +17,10 @@ import {
   assignTenantAdminMembership,
   endTenantAdminMembership,
   setTenantAdminUserStatus,
+  revokeTenantUserSessions,
   fetchTenantInvitations,
   createTenantInvitation,
+  resendTenantInvitation,
   revokeTenantInvitation,
   updateTenantOrganization,
   fetchTenantAdminAudit,
@@ -130,8 +132,13 @@ export function TenantAdminTab({
   const [invEmail, setInvEmail] = useState("");
   const [invOrgId, setInvOrgId] = useState(organizations[0]?.id || "");
   const [invRole, setInvRole] = useState<string>("REVIEWER");
-  const [invDays, setInvDays] = useState("7");
+  const [invDays, setInvDays] = useState("2");
   const [invReason, setInvReason] = useState("");
+  const [lastIssuedInvite, setLastIssuedInvite] = useState<{ maskedEmail: string; inviteToken?: string; invitePath?: string; expiresAt: string } | null>(null);
+  const [resendingInvite, setResendingInvite] = useState<TenantInvitationRecord | null>(null);
+  const [resendEmail, setResendEmail] = useState("");
+  const [resendHours, setResendHours] = useState("48");
+  const [resendReason, setResendReason] = useState("Resend single-use invitation link");
 
   // Org structure form
   const [newOrgName, setNewOrgName] = useState("");
@@ -301,8 +308,41 @@ export function TenantAdminTab({
       );
       setInvEmail("");
       setInvReason("");
+      setLastIssuedInvite({
+        maskedEmail: inv.maskedEmail,
+        inviteToken: inv.inviteToken,
+        invitePath: inv.invitePath,
+        expiresAt: inv.expiresAt
+      });
       await reload();
       return `Created OIDC invitation for ${inv.maskedEmail} as ${inv.domainRole} (expires ${fmt(inv.expiresAt)}).`;
+    });
+  };
+
+  const handleResendInvitation = (e: FormEvent) => {
+    e.preventDefault();
+    if (!token || !resendingInvite || !resendEmail.trim() || resendReason.trim().length < 5) return;
+    void runAction("Invitation resent (previous link cancelled)", async () => {
+      const inv = await resendTenantInvitation(
+        resendingInvite.id,
+        {
+          email: resendEmail.trim(),
+          expiresInHours: Number(resendHours) || 48,
+          reason: resendReason.trim()
+        },
+        newKey(),
+        token
+      );
+      setLastIssuedInvite({
+        maskedEmail: inv.maskedEmail,
+        inviteToken: inv.inviteToken,
+        invitePath: inv.invitePath,
+        expiresAt: inv.expiresAt
+      });
+      setResendingInvite(null);
+      setResendEmail("");
+      await reload();
+      return `Cancelled previous link and issued a fresh single-use invitation for ${inv.maskedEmail} (expires ${fmt(inv.expiresAt)}).`;
     });
   };
 
@@ -524,41 +564,67 @@ export function TenantAdminTab({
                           </div>
                         ))}
                       </td>
-                      <td>
+                      <td style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
                         {canManageUsers && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() =>
-                              setConfirmDialog({
-                                title: u.active ? `Deactivate User: ${u.externalSubject}` : `Reactivate User: ${u.externalSubject}`,
-                                impactText: u.active
-                                  ? "Deactivating blocks future sign-ins for this user while retaining immutable audit attribution."
-                                  : "Reactivating restores sign-in access for active memberships.",
-                                confirmLabel: u.active ? "Deactivate User" : "Reactivate User",
-                                destructive: u.active,
-                                onConfirm: async (reason) => {
-                                  setConfirmDialog(null);
-                                  if (!token) return;
-                                  await runAction(u.active ? "User deactivated" : "User reactivated", async () => {
-                                    const res = await setTenantAdminUserStatus(
-                                      u.principalId,
-                                      u.active ? "deactivate" : "reactivate",
-                                      reason,
-                                      newKey(),
-                                      token,
-                                      u.version
-                                    );
-                                    await reload();
-                                    return `User ${u.externalSubject} is now ${res.active ? "ACTIVE" : "DEACTIVATED"} (v${res.version}).`;
-                                  });
-                                }
-                              })
-                            }
-                            disabled={busy}
-                          >
-                            {u.active ? "Deactivate" : "Reactivate"}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() =>
+                                setConfirmDialog({
+                                  title: `Force Sign Out: ${u.externalSubject}`,
+                                  impactText: "Immediately revokes all active server sessions and refresh tokens for this user in this tenant.",
+                                  confirmLabel: "Force Sign Out",
+                                  destructive: true,
+                                  onConfirm: async (reason) => {
+                                    setConfirmDialog(null);
+                                    if (!token) return;
+                                    await runAction("User sessions revoked", async () => {
+                                      const res = await revokeTenantUserSessions(u.principalId, reason, newKey(), token);
+                                      await reload();
+                                      return `Revoked ${res.revokedSessions} active session(s) for ${u.externalSubject}.`;
+                                    });
+                                  }
+                                })
+                              }
+                              disabled={busy}
+                            >
+                              Force Sign Out
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() =>
+                                setConfirmDialog({
+                                  title: u.active ? `Deactivate User: ${u.externalSubject}` : `Reactivate User: ${u.externalSubject}`,
+                                  impactText: u.active
+                                    ? "Deactivating immediately revokes active sessions and blocks future sign-ins while retaining immutable audit attribution."
+                                    : "Reactivating restores sign-in access for active memberships.",
+                                  confirmLabel: u.active ? "Deactivate User" : "Reactivate User",
+                                  destructive: u.active,
+                                  onConfirm: async (reason) => {
+                                    setConfirmDialog(null);
+                                    if (!token) return;
+                                    await runAction(u.active ? "User deactivated" : "User reactivated", async () => {
+                                      const res = await setTenantAdminUserStatus(
+                                        u.principalId,
+                                        u.active ? "deactivate" : "reactivate",
+                                        reason,
+                                        newKey(),
+                                        token,
+                                        u.version
+                                      );
+                                      await reload();
+                                      return `User ${u.externalSubject} is now ${res.active ? "ACTIVE" : "DEACTIVATED"} (v${res.version}).`;
+                                    });
+                                  }
+                                })
+                              }
+                              disabled={busy}
+                            >
+                              {u.active ? "Deactivate" : "Reactivate"}
+                            </button>
+                          </>
                         )}
                       </td>
                     </tr>
@@ -601,6 +667,42 @@ export function TenantAdminTab({
                 </form>
               )}
 
+              {lastIssuedInvite && (
+                <div className="feedback-alert alert-success" role="status" style={{ marginBottom: "1rem" }}>
+                  <strong>Single-Use Signed Invitation Link ({lastIssuedInvite.maskedEmail})</strong>
+                  <div>Expires: {fmt(lastIssuedInvite.expiresAt)}</div>
+                  {lastIssuedInvite.invitePath && <div>Path: <code>{lastIssuedInvite.invitePath}</code></div>}
+                  {lastIssuedInvite.inviteToken && (
+                    <div style={{ wordBreak: "break-all", fontFamily: "monospace", fontSize: "0.8rem" }}>
+                      Token: {lastIssuedInvite.inviteToken}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {resendingInvite && (
+                <form onSubmit={handleResendInvitation} className="card" style={{ background: "#F8F6FA", marginBottom: "1rem" }}>
+                  <h4>Resend Invitation ({resendingInvite.maskedEmail} — {resendingInvite.domainRole})</h4>
+                  <p className="card-desc">Resending cancels the previous single-use link and issues a fresh signed link bound to this email.</p>
+                  <div style={{ display: "grid", gridTemplateColumns: "1.6fr 0.7fr 1.6fr auto auto", gap: "0.5rem", alignItems: "end" }}>
+                    <div>
+                      <label htmlFor="resend-inv-email" className="context-label">Confirm Invitee Work Email</label>
+                      <input id="resend-inv-email" type="email" className="select-control" style={{ width: "100%" }} value={resendEmail} onChange={(e) => setResendEmail(e.target.value)} required />
+                    </div>
+                    <div>
+                      <label htmlFor="resend-inv-hours" className="context-label">Expiry (24-72h)</label>
+                      <input id="resend-inv-hours" type="number" min={24} max={72} className="select-control" style={{ width: "100%" }} value={resendHours} onChange={(e) => setResendHours(e.target.value)} />
+                    </div>
+                    <div>
+                      <label htmlFor="resend-inv-reason" className="context-label">Reason (min 5)</label>
+                      <input id="resend-inv-reason" className="select-control" style={{ width: "100%" }} value={resendReason} onChange={(e) => setResendReason(e.target.value)} minLength={5} required />
+                    </div>
+                    <button type="submit" className="btn btn-primary" disabled={busy}>Resend Link</button>
+                    <button type="button" className="btn btn-secondary" onClick={() => setResendingInvite(null)}>Cancel</button>
+                  </div>
+                </form>
+              )}
+
               <StateView state={invitations.length === 0 ? { kind: "empty", reason: "No OIDC invitations created for this tenant yet." } : { kind: "ok" }}>
                 <table className="data-table">
                   <thead>
@@ -613,32 +715,46 @@ export function TenantAdminTab({
                         <td><code>{inv.domainRole}</code></td>
                         <td><span className={`badge ${inv.status === "PENDING" ? "badge-warning" : inv.status === "ACCEPTED" ? "badge-success" : "badge-dark"}`}>{inv.status}</span></td>
                         <td>{fmt(inv.expiresAt)}</td>
-                        <td>
+                        <td style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
                           {canManageInvites && inv.status === "PENDING" && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() =>
-                                setConfirmDialog({
-                                  title: `Revoke Invitation (${inv.maskedEmail})`,
-                                  impactText: "Revoking invalidates this pending OIDC invitation immediately.",
-                                  confirmLabel: "Revoke Invitation",
-                                  destructive: true,
-                                  onConfirm: async (reason) => {
-                                    setConfirmDialog(null);
-                                    if (!token) return;
-                                    await runAction("Invitation revoked", async () => {
-                                      await revokeTenantInvitation(inv.id, reason, newKey(), token, inv.version);
-                                      await reload();
-                                      return `Revoked OIDC invitation for ${inv.maskedEmail}.`;
-                                    });
-                                  }
-                                })
-                              }
-                              disabled={busy}
-                            >
-                              Revoke
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => {
+                                  setResendingInvite(inv);
+                                  setResendEmail("");
+                                  setResendHours("48");
+                                }}
+                                disabled={busy}
+                              >
+                                Resend
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() =>
+                                  setConfirmDialog({
+                                    title: `Revoke Invitation (${inv.maskedEmail})`,
+                                    impactText: "Revoking invalidates this pending OIDC invitation immediately.",
+                                    confirmLabel: "Revoke Invitation",
+                                    destructive: true,
+                                    onConfirm: async (reason) => {
+                                      setConfirmDialog(null);
+                                      if (!token) return;
+                                      await runAction("Invitation revoked", async () => {
+                                        await revokeTenantInvitation(inv.id, reason, newKey(), token, inv.version);
+                                        await reload();
+                                        return `Revoked OIDC invitation for ${inv.maskedEmail}.`;
+                                      });
+                                    }
+                                  })
+                                }
+                                disabled={busy}
+                              >
+                                Revoke
+                              </button>
+                            </>
                           )}
                         </td>
                       </tr>

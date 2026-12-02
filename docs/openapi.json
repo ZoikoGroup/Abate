@@ -2651,6 +2651,19 @@
         }
       }
     },
+    "/corrections": {
+      "get": {
+        "tags": [
+          "Retention & Legal Holds (Phase 5)"
+        ],
+        "summary": "List late ledger corrections impacting releases and evidence packages",
+        "responses": {
+          "200": {
+            "description": "Tenant correction records"
+          }
+        }
+      }
+    },
     "/corrections/ingest": {
       "post": {
         "tags": [
@@ -4196,6 +4209,253 @@
         "responses": {
           "200": {
             "description": "TenantAdminUsageSummary"
+          }
+        }
+      }
+    },
+    "/tenant-admin/users/{principalId}/revoke-sessions": {
+      "post": {
+        "tags": [
+          "Tenant Admin"
+        ],
+        "summary": "Admin-forced logout: immediately revoke all active server sessions for a tenant user",
+        "parameters": [
+          {
+            "name": "principalId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ principalId, revokedSessions, revokedAt }"
+          },
+          "404": {
+            "description": "User not found"
+          }
+        }
+      }
+    },
+    "/tenant-admin/invitations/{invitationId}/resend": {
+      "post": {
+        "tags": [
+          "Tenant Admin"
+        ],
+        "summary": "Resend OIDC invitation (revokes prior pending link and issues a fresh signed single-use token)",
+        "parameters": [
+          {
+            "name": "invitationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Fresh single-use invitation with supersededInvitationId"
+          },
+          "403": {
+            "description": "Email mismatch or insufficient privileges"
+          },
+          "404": {
+            "description": "Invitation not found"
+          }
+        }
+      }
+    },
+    "/public/demo-requests": {
+      "post": {
+        "tags": [
+          "Onboarding & Auth Lifecycle"
+        ],
+        "summary": "Public sales-led demo request intake (requires explicit consent and no-employee-data attestation)",
+        "responses": {
+          "201": {
+            "description": "Recorded DemoRequest"
+          },
+          "400": {
+            "description": "Validation failure or forbidden extra field"
+          }
+        }
+      }
+    },
+    "/auth/invitations/accept": {
+      "post": {
+        "tags": [
+          "Onboarding & Auth Lifecycle"
+        ],
+        "summary": "Accept a single-use signed invitation link with MFA (refuses expired, reused, revoked, wrong-email, or wrong-tenant links)",
+        "responses": {
+          "200": {
+            "description": "Accepted invitation and created effective_membership"
+          },
+          "401": {
+            "description": "MFA verification required"
+          },
+          "403": {
+            "description": "Invalid signature, wrong email, or wrong tenant"
+          },
+          "409": {
+            "description": "Expired, reused, or revoked invitation"
+          }
+        }
+      }
+    },
+    "/auth/tenants": {
+      "get": {
+        "tags": [
+          "Onboarding & Auth Lifecycle"
+        ],
+        "summary": "List tenants where the authenticated principal has an active effective membership",
+        "responses": {
+          "200": {
+            "description": "{ items, autoSelect, defaultTenantId }"
+          }
+        }
+      }
+    },
+    "/auth/select-tenant": {
+      "post": {
+        "tags": [
+          "Onboarding & Auth Lifecycle"
+        ],
+        "summary": "Switch active tenant workspace (refuses foreign/missing identically with 404 and rotates session jti)",
+        "responses": {
+          "200": {
+            "description": "{ selected, tenantId, role, sessionId, csrfToken }"
+          },
+          "404": {
+            "description": "Foreign or nonexistent tenant (identical safe response)"
+          }
+        }
+      }
+    },
+    "/auth/logout-all": {
+      "post": {
+        "tags": [
+          "Onboarding & Auth Lifecycle"
+        ],
+        "summary": "Sign out everywhere: revoke all active server sessions and refresh tokens for the caller",
+        "responses": {
+          "200": {
+            "description": "{ loggedOut, scope: 'ALL_SESSIONS', revokedSessions, redirectUri, endSessionUrl }"
+          },
+          "403": {
+            "description": "CSRF check failed"
+          }
+        }
+      }
+    },
+    "/admin/demo-requests": {
+      "get": {
+        "tags": [
+          "Platform Super Admin"
+        ],
+        "summary": "List sales-led demo request intake records",
+        "responses": {
+          "200": {
+            "description": "{ items: DemoRequest[] }"
+          }
+        }
+      }
+    },
+    "/admin/demo-requests/{id}/review": {
+      "post": {
+        "tags": [
+          "Platform Super Admin"
+        ],
+        "summary": "Update review status of a demo request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated demo request status"
+          },
+          "404": {
+            "description": "Demo request not found"
+          }
+        }
+      }
+    },
+    "/admin/tenants/{tenantId}/bootstrap-invites": {
+      "get": {
+        "tags": [
+          "Platform Super Admin"
+        ],
+        "summary": "List masked first-Tenant-Admin bootstrap invitations for a tenant",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ tenantId, items }"
+          }
+        }
+      }
+    },
+    "/admin/tenants/{tenantId}/bootstrap-invite": {
+      "post": {
+        "tags": [
+          "Platform Super Admin"
+        ],
+        "summary": "Issue or resend a single-use signed first-Tenant-Admin bootstrap invitation (step-up required; resend cancels old link)",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Issued bootstrap invitation with single-use signed token"
+          },
+          "401": {
+            "description": "Step-up re-authentication required"
           }
         }
       }

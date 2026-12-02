@@ -256,10 +256,159 @@ export async function exchangeOidcAuth(body: {
   });
 }
 
-export async function logoutSession(): Promise<void> {
-  await fetch("/api/v2/auth/logout", {
+export function getCsrfCookieToken(): string | null {
+  if (typeof document === "undefined") return null;
+  const parts = document.cookie.split(";");
+  for (const part of parts) {
+    const idx = part.indexOf("=");
+    if (idx < 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === "abate_csrf") {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+export interface LogoutResult {
+  loggedOut: boolean;
+  endSessionUrl?: string | null;
+  postLogoutRedirectUri?: string | null;
+}
+
+export async function logoutSession(opts?: {
+  postLogoutRedirectUri?: string;
+  rpInitiated?: boolean;
+}): Promise<LogoutResult> {
+  const headers: Record<string, string> = {};
+  const csrf = getCsrfCookieToken();
+  if (csrf) headers["X-Csrf-Token"] = csrf;
+  const hasBody = Boolean(opts && (opts.postLogoutRedirectUri || opts.rpInitiated));
+  if (hasBody) headers["Content-Type"] = "application/json";
+
+  const res = await fetch("/api/v2/auth/logout", {
     method: "POST",
-    credentials: "same-origin"
+    credentials: "same-origin",
+    headers,
+    body: hasBody ? JSON.stringify(opts) : undefined
+  });
+  if (res.status === 204) {
+    return { loggedOut: true, endSessionUrl: null, postLogoutRedirectUri: null };
+  }
+  if (!res.ok) {
+    return { loggedOut: false };
+  }
+  try {
+    return (await res.json()) as LogoutResult;
+  } catch {
+    return { loggedOut: true };
+  }
+}
+
+export async function logoutAllSessions(token?: string | null): Promise<{
+  loggedOut: boolean;
+  scope: string;
+  revokedSessions: number;
+  redirectUri: string;
+  endSessionUrl?: string | null;
+}> {
+  const csrf = getCsrfCookieToken();
+  return api("/api/v2/auth/logout-all", {
+    method: "POST",
+    token,
+    headers: csrf ? { "X-Csrf-Token": csrf } : undefined
+  });
+}
+
+export interface AuthTenantChoice {
+  id: string;
+  tenantId: string;
+  name: string;
+  region: string;
+  state: string;
+  roles: string[];
+}
+
+export interface AuthTenantsResponse {
+  subject: string;
+  currentTenantId: string;
+  items: AuthTenantChoice[];
+  tenants: AuthTenantChoice[];
+  autoSelect: boolean;
+  autoSkip: boolean;
+  defaultTenantId: string | null;
+}
+
+export async function fetchAuthTenants(token?: string | null): Promise<AuthTenantsResponse> {
+  return api<AuthTenantsResponse>("/api/v2/auth/tenants", { token });
+}
+
+export async function selectAuthTenant(
+  tenantId: string,
+  token?: string | null
+): Promise<{ selected: boolean; tenantId: string; role: string; sessionId: string; csrfToken?: string }> {
+  return api("/api/v2/auth/select-tenant", {
+    method: "POST",
+    body: JSON.stringify({ tenantId }),
+    token
+  });
+}
+
+export interface DemoRequestInput {
+  email: string;
+  fullName: string;
+  organizationName: string;
+  region: string;
+  areaOfInterest: string;
+  consentGiven: true;
+  noEmployeeDataConfirmed: true;
+}
+
+export interface DemoRequestReceipt {
+  id: string;
+  status: string;
+  organizationName: string;
+  region: string;
+  areaOfInterest: string;
+  consentGiven: boolean;
+  noEmployeeDataConfirmed: boolean;
+  createdAt: string;
+  message: string;
+}
+
+export async function submitDemoRequest(body: DemoRequestInput): Promise<DemoRequestReceipt> {
+  return api<DemoRequestReceipt>("/api/v2/public/demo-requests", {
+    method: "POST",
+    body: JSON.stringify(body)
+  });
+}
+
+export interface AcceptInvitationResult {
+  accepted: boolean;
+  kind: "platform" | "tenant";
+  invitationId: string;
+  tenantId: string;
+  principalId: string;
+  membershipId: string;
+  subject: string;
+  domainRole: string;
+  tenantState?: string;
+  mfaVerified: boolean;
+  acceptedAt: string;
+  sessionId?: string;
+}
+
+export async function acceptInvitation(body: {
+  inviteToken: string;
+  email: string;
+  externalSubject?: string;
+  tenantId?: string;
+  idToken?: string;
+  mfaConfirmed: boolean;
+}): Promise<AcceptInvitationResult> {
+  return api<AcceptInvitationResult>("/api/v2/auth/invitations/accept", {
+    method: "POST",
+    body: JSON.stringify(body)
   });
 }
 
@@ -2058,15 +2207,97 @@ export async function fetchAdminTenants(adminToken: string): Promise<{ items: Ad
   return api<{ items: AdminTenantRecord[] }>("/api/v2/admin/tenants", { token: adminToken });
 }
 
+export interface AdminDemoRequestRecord {
+  id: string;
+  email: string;
+  fullName: string;
+  organizationName: string;
+  region: string;
+  areaOfInterest: string;
+  consentGiven: boolean;
+  noEmployeeDataConfirmed: boolean;
+  status: "PENDING" | "REVIEWED" | "PROVISIONED" | "DECLINED";
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  notes: string | null;
+  provisionedTenantId: string | null;
+  createdAt: string;
+}
+
+export interface AdminBootstrapInviteRecord {
+  id: string;
+  tenantId: string;
+  maskedEmail: string;
+  status: "PENDING" | "ACCEPTED" | "REVOKED" | "EXPIRED";
+  invitedBy: string;
+  createdAt: string;
+  expiresAt: string;
+  acceptedAt: string | null;
+  revokedAt: string | null;
+  inviteToken?: string;
+  invitePath?: string;
+}
+
 export async function createAdminTenant(
-  body: { name: string; region: string; sectorKey: string; jurisdictionConfigRef?: string; reason: string },
+  body: {
+    name: string;
+    region: string;
+    sectorKey: string;
+    jurisdictionConfigRef?: string;
+    reason: string;
+    firstAdminEmail?: string;
+    inviteExpiresInHours?: number;
+    initialState?: "PROVISIONED" | "INVITED" | "ACTIVE";
+    demoRequestId?: string;
+  },
   adminToken: string
-): Promise<AdminTenantRecord> {
-  return api<AdminTenantRecord>("/api/v2/admin/tenants", {
+): Promise<AdminTenantRecord & { bootstrapInvite?: AdminBootstrapInviteRecord | null }> {
+  return api<AdminTenantRecord & { bootstrapInvite?: AdminBootstrapInviteRecord | null }>("/api/v2/admin/tenants", {
     method: "POST",
     body: JSON.stringify(body),
     token: adminToken
   });
+}
+
+export async function fetchAdminDemoRequests(adminToken: string): Promise<{ items: AdminDemoRequestRecord[] }> {
+  return api<{ items: AdminDemoRequestRecord[] }>("/api/v2/admin/demo-requests", { token: adminToken });
+}
+
+export async function reviewAdminDemoRequest(
+  id: string,
+  body: { status: "REVIEWED" | "PROVISIONED" | "DECLINED"; notes?: string; provisionedTenantId?: string },
+  adminToken: string
+): Promise<AdminDemoRequestRecord> {
+  return api<AdminDemoRequestRecord>(`/api/v2/admin/demo-requests/${encodeURIComponent(id)}/review`, {
+    method: "POST",
+    body: JSON.stringify(body),
+    token: adminToken
+  });
+}
+
+export async function fetchTenantBootstrapInvites(
+  tenantId: string,
+  adminToken: string
+): Promise<{ tenantId: string; items: AdminBootstrapInviteRecord[] }> {
+  return api<{ tenantId: string; items: AdminBootstrapInviteRecord[] }>(
+    `/api/v2/admin/tenants/${encodeURIComponent(tenantId)}/bootstrap-invites`,
+    { token: adminToken }
+  );
+}
+
+export async function sendTenantBootstrapInvite(
+  tenantId: string,
+  body: { email: string; expiresInHours?: number; reason: string },
+  adminToken: string
+): Promise<AdminBootstrapInviteRecord> {
+  return api<AdminBootstrapInviteRecord>(
+    `/api/v2/admin/tenants/${encodeURIComponent(tenantId)}/bootstrap-invite`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+      token: adminToken
+    }
+  );
 }
 
 export async function updateAdminTenant(
@@ -2388,6 +2619,8 @@ export interface TenantInvitationRecord {
   acceptedAt: string | null;
   revokedAt: string | null;
   version: number;
+  inviteToken?: string;
+  invitePath?: string;
 }
 
 export interface TenantUsageOverview {
@@ -2556,4 +2789,67 @@ export async function fetchTenantAdminRightsRequests(token: string): Promise<{ t
 
 export async function fetchTenantAdminUsage(token: string): Promise<TenantUsageOverview> {
   return api("/api/v2/tenant-admin/usage", { token });
+}
+
+export async function revokeTenantUserSessions(
+  principalId: string,
+  reason: string,
+  idempotencyKey: string,
+  token: string
+): Promise<{ principalId: string; revokedSessions: number; revokedAt: string }> {
+  return api(`/api/v2/tenant-admin/users/${encodeURIComponent(principalId)}/revoke-sessions`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+    idempotencyKey,
+    token
+  });
+}
+
+export async function resendTenantInvitation(
+  invitationId: string,
+  body: { email: string; expiresInHours?: number; reason: string },
+  idempotencyKey: string,
+  token: string
+): Promise<TenantInvitationRecord & { inviteToken?: string; invitePath?: string }> {
+  return api(`/api/v2/tenant-admin/invitations/${encodeURIComponent(invitationId)}/resend`, {
+    method: "POST",
+    body: JSON.stringify(body),
+    idempotencyKey,
+    token
+  });
+}
+
+export interface LateCorrectionRecord {
+  id: string;
+  tenantId: string;
+  connectionId: string;
+  sourceRecordId: string;
+  revision: number;
+  affectedStart: string;
+  affectedEnd: string;
+  impactedReleases: string[];
+  impactedPackages: string[];
+  status: "STALE_MARKED" | "ACKNOWLEDGED";
+  recordedAt: string;
+  acknowledgedBy: string | null;
+  acknowledgedAt: string | null;
+  reviewerNotes: string | null;
+}
+
+export async function fetchCorrections(token: string): Promise<{ items: LateCorrectionRecord[] }> {
+  return api<{ items: LateCorrectionRecord[] }>("/api/v2/corrections", { token });
+}
+
+export async function acknowledgeCorrectionApi(
+  correctionId: string,
+  reviewerNotes: string,
+  idempotencyKey: string,
+  token: string
+): Promise<LateCorrectionRecord> {
+  return api<LateCorrectionRecord>(`/api/v2/corrections/${encodeURIComponent(correctionId)}/acknowledge`, {
+    method: "POST",
+    body: JSON.stringify({ reviewerNotes }),
+    idempotencyKey,
+    token
+  });
 }

@@ -7,6 +7,7 @@ import { AppError } from "./errors";
 import { assertSafeOutboundUrl } from "./ssrf";
 
 export const SESSION_COOKIE_NAME = "abate_session";
+export const CSRF_COOKIE_NAME = "abate_csrf";
 export const OIDC_ASYMMETRIC_ALGS: jwt.Algorithm[] = [
   "RS256",
   "RS384",
@@ -46,6 +47,24 @@ export interface SessionCookiePayload {
   subject: string;
   role: string;
   authMethod: "oidc" | "dev";
+  sessionId?: string;
+  mfaVerified?: boolean;
+  authTime?: number | null;
+}
+
+export function hasOidcMfaClaim(claims: Record<string, any>): boolean {
+  const amr: string[] = Array.isArray(claims.amr) ? claims.amr.map((x: any) => String(x).toLowerCase()) : [];
+  const acr = typeof claims.acr === "string" ? claims.acr.toLowerCase() : "";
+  return (
+    amr.includes("mfa") ||
+    amr.includes("hwk") ||
+    amr.includes("otp") ||
+    amr.includes("webauthn") ||
+    amr.includes("fido") ||
+    acr.includes("mfa") ||
+    acr.includes("aal2") ||
+    acr.includes("aal3")
+  );
 }
 
 export function createSessionCookieToken(
@@ -53,12 +72,16 @@ export function createSessionCookieToken(
   ttlSeconds = 3600,
   cfg: AppConfig = loadConfig()
 ): string {
+  const sessionId = payload.sessionId || crypto.randomUUID();
   return jwt.sign(
     {
       sub: payload.subject,
       tenant_id: payload.tenantId,
       role: payload.role,
       auth_method: payload.authMethod,
+      mfa: Boolean(payload.mfaVerified),
+      ...(typeof payload.authTime === "number" ? { auth_time: Math.floor(payload.authTime) } : {}),
+      jti: sessionId,
       typ: "oidc_session"
     },
     deriveSessionKey(cfg),
@@ -103,8 +126,37 @@ export function verifySessionCookieToken(token: string, cfg: AppConfig = loadCon
     tenantId: decoded.tenant_id,
     subject: decoded.sub,
     role: typeof decoded.role === "string" && decoded.role ? decoded.role : "REVIEWER",
-    authMethod: decoded.auth_method === "oidc" ? "oidc" : "dev"
+    authMethod: decoded.auth_method === "oidc" ? "oidc" : "dev",
+    sessionId: typeof decoded.jti === "string" && UUID_REGEX.test(decoded.jti) ? decoded.jti : undefined,
+    mfaVerified: Boolean(decoded.mfa),
+    authTime: typeof decoded.auth_time === "number" ? decoded.auth_time : null
   };
+}
+
+export function formatCsrfCookie(csrfToken: string, maxAgeSeconds = 3600, cfg: AppConfig = loadConfig()): string {
+  const parts = [
+    `${CSRF_COOKIE_NAME}=${encodeURIComponent(csrfToken)}`,
+    "SameSite=Lax",
+    "Path=/",
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`
+  ];
+  if (cfg.cookieSecure) {
+    parts.push("Secure");
+  }
+  return parts.join("; ");
+}
+
+export function formatClearCsrfCookie(cfg: AppConfig = loadConfig()): string {
+  const parts = [
+    `${CSRF_COOKIE_NAME}=`,
+    "SameSite=Lax",
+    "Path=/",
+    "Max-Age=0"
+  ];
+  if (cfg.cookieSecure) {
+    parts.push("Secure");
+  }
+  return parts.join("; ");
 }
 
 export function formatSessionCookie(token: string, maxAgeSeconds = 3600, cfg: AppConfig = loadConfig()): string {
@@ -292,12 +344,12 @@ export function verifyPkceS256(codeVerifier: string, codeChallenge: string): boo
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export async function exchangeOidcAuthorizationCode(params: {
+export async function exchangeOidcAuthorizationCodeDetailed(params: {
   code: string;
   codeVerifier: string;
   redirectUri: string;
   cfg?: AppConfig;
-}): Promise<string> {
+}): Promise<{ idToken: string; refreshToken: string | null }> {
   const cfg = params.cfg ?? loadConfig();
   if (!cfg.oidcTokenEndpoint || !cfg.oidcClientId) {
     throw new AppError("VALIDATION", "OIDC token endpoint and client ID are not configured on this server.");
@@ -342,7 +394,18 @@ export async function exchangeOidcAuthorizationCode(params: {
   if (!token) {
     throw new AppError("UNAUTHENTICATED", "OIDC token response did not include an id_token or access_token.");
   }
-  return token;
+  const refreshToken = typeof data?.refresh_token === "string" && data.refresh_token ? data.refresh_token : null;
+  return { idToken: token, refreshToken };
+}
+
+export async function exchangeOidcAuthorizationCode(params: {
+  code: string;
+  codeVerifier: string;
+  redirectUri: string;
+  cfg?: AppConfig;
+}): Promise<string> {
+  const detailed = await exchangeOidcAuthorizationCodeDetailed(params);
+  return detailed.idToken;
 }
 
 export function extractTenantClaimsFromOidc(
