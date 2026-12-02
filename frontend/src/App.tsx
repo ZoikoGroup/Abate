@@ -544,7 +544,8 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    const res = await logoutSession({ rpInitiated: !devTokenEnabled }).catch(() => ({ loggedOut: true, endSessionUrl: null }));
+    const res = await logoutSession(oidcConfig?.endSessionEndpoint ? { rpInitiated: true } : undefined)
+      .catch(() => ({ loggedOut: true, endSessionUrl: null }));
     clearProtectedClientState();
     if (res.endSessionUrl && typeof window !== "undefined") {
       window.location.assign(res.endSessionUrl);

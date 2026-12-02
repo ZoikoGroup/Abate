@@ -837,7 +837,11 @@ export function registerAuthRoutes(app: Express): void {
         ...formatClearAdminSessionCookies(cfg)
       ]);
 
-      const wantsPayload = Boolean(rawBody.postLogoutRedirectUri || rawBody.rpInitiated || req.query.returnUrl === "1");
+      const wantsPayload = Boolean(
+        rawBody.postLogoutRedirectUri ||
+        req.query.returnUrl === "1" ||
+        (rawBody.rpInitiated && Boolean(endSessionUrl))
+      );
       if (wantsPayload) {
         res.status(200).json({
           loggedOut: true,
