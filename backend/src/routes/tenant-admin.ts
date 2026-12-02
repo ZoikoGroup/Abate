@@ -18,6 +18,12 @@ import { withTenant } from "../platform/db/with-tenant";
 import { maskSubjectIdentifier } from "../domains/support";
 import { getAiQuotaStatus } from "../domains/ai";
 import { getDefaultEntitlements } from "../domains/lifecycle";
+import {
+  signInviteToken,
+  hashInviteEmail,
+  hashToken,
+  revokeAllPrincipalSessionsTx
+} from "../platform/session-store";
 import { getHeader, parseLimit } from "./helpers";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -63,6 +69,13 @@ const CreateInvitationBody = z.object({
   validFrom: z.string().datetime().optional(),
   validTo: z.string().datetime().nullable().optional(),
   expiresInDays: z.number().int().min(1).max(30).default(7),
+  expiresInHours: z.number().int().min(24).max(72).optional(),
+  reason: z.string().trim().min(5).max(500)
+}).strict();
+
+const ResendInvitationBody = z.object({
+  email: z.string().trim().email().max(180),
+  expiresInHours: z.number().int().min(24).max(72).default(48),
   reason: z.string().trim().min(5).max(500)
 }).strict();
 
@@ -127,9 +140,9 @@ function authorizeTenantAdmin(
   const cfg = loadConfig();
   const effectiveActor = claimedRole && (cfg.appEnv === "local" || cfg.appEnv === "test")
     ? {
-        ...actor,
-        memberships: [{ organization_id: actor.memberships[0]?.organization_id || "", domain_role: claimedRole }]
-      }
+      ...actor,
+      memberships: [{ organization_id: actor.memberships[0]?.organization_id || "", domain_role: claimedRole }]
+    }
     : actor;
   authorize(effectiveActor, command, { tenantId: actor.tenantId }, purpose);
 }
@@ -269,9 +282,10 @@ export function registerTenantAdminRoutes(app: Express): void {
             `UPDATE principal SET active = $1, deactivated_at = now(), version = version + 1 WHERE id = $2`,
             [false, principalId]
           );
+          const revokedSessions = await revokeAllPrincipalSessionsTx(tx, who.tenantId, principalId, "USER_DEACTIVATED");
           const nextVersion = curVersion + 1;
           return {
-            result: { principalId, active: false, version: nextVersion },
+            result: { principalId, active: false, revokedSessions, version: nextVersion },
             audit: {
               purpose: who.purpose,
               command: "tenant.user.deactivate",
@@ -279,7 +293,7 @@ export function registerTenantAdminRoutes(app: Express): void {
               resourceId: principalId,
               resourceVersion: nextVersion,
               result: "SUCCESS" as const,
-              evidenceRefs: [`reason:${input.reason.slice(0, 80)}`]
+              evidenceRefs: [`reason:${input.reason.slice(0, 80)}`, `revoked_sessions:${revokedSessions}`]
             },
             events: [{
               aggregate: "principal",
@@ -356,6 +370,59 @@ export function registerTenantAdminRoutes(app: Express): void {
       });
 
       res.setHeader("ETag", `"${result.body.version}"`);
+      res.status(result.status).json(result.body);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // 4b. Admin-forced logout: immediately revoke all active server sessions for a tenant user
+  app.post("/api/v2/tenant-admin/users/:principalId/revoke-sessions", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorizeTenantAdmin(actor, "tenant.users.manage", who.role, who.purpose);
+      const idempotencyKey = requireIdempotencyKey(req);
+      const principalId = String(req.params.principalId);
+      assertUuidOr404(principalId, "User");
+      const input = PrincipalStatusBody.parse(req.body);
+
+      const result = await runCommand({
+        tenantId: who.tenantId,
+        operation: "tenant.user.revoke_sessions",
+        idempotencyKey,
+        requestHash: computeRequestHash({ principalId, ...input }),
+        actor,
+        body: async (tx) => {
+          const cur = await tx.q(`SELECT id FROM principal WHERE id = $1`, [principalId]);
+          if (!cur.rowCount || cur.rowCount === 0) {
+            throw new AppError("NOT_FOUND", "User not found.");
+          }
+          const revokedSessions = await revokeAllPrincipalSessionsTx(tx, who.tenantId, principalId, "ADMIN_FORCED_LOGOUT");
+          return {
+            result: { principalId, revokedSessions, revokedAt: new Date().toISOString() },
+            audit: {
+              purpose: who.purpose,
+              command: "tenant.user.revoke_sessions",
+              resourceType: "principal",
+              resourceId: principalId,
+              resourceVersion: 1,
+              result: "SUCCESS" as const,
+              evidenceRefs: [`reason:${input.reason.slice(0, 80)}`, `revoked_sessions:${revokedSessions}`]
+            },
+            events: [{
+              aggregate: "principal",
+              aggregateId: principalId,
+              aggregateVersion: 1,
+              eventType: "tenant.user.sessions_revoked",
+              schemaVersion: "v1.0",
+              purpose: who.purpose,
+              refs: [`principal/${principalId}`]
+            }]
+          };
+        }
+      });
+
       res.status(result.status).json(result.body);
     } catch (err) {
       toErrorResponse(err, res);
@@ -516,6 +583,9 @@ export function registerTenantAdminRoutes(app: Express): void {
             [effectiveEnd, membershipId, who.tenantId]
           );
 
+          // Immediately kill active sessions for this principal when membership ends
+          const revokedSessions = await revokeAllPrincipalSessionsTx(tx, who.tenantId, target.principal_id, "MEMBERSHIP_ENDED");
+
           const checkAtMs = Date.parse(effectiveEnd) + 1;
           const remainingApproverRoles = allM.rows
             .filter((m: any) => m.principal_id === target.principal_id && m.id !== membershipId)
@@ -534,6 +604,7 @@ export function registerTenantAdminRoutes(app: Express): void {
               endedRole: target.domain_role,
               validTo: effectiveEnd,
               version: nextVersion,
+              revokedSessions,
               remainingApproverRoles,
               retainsApprovalAuthorityAfterEnd: remainingApproverRoles.length > 0
             },
@@ -613,14 +684,14 @@ export function registerTenantAdminRoutes(app: Express): void {
       const idempotencyKey = requireIdempotencyKey(req);
       const input = CreateInvitationBody.parse(req.body);
 
-      const callerSubLower = who.subject.trim().toLowerCase();
-      const callerNoProvider = callerSubLower.includes("|") ? callerSubLower.split("|").slice(1).join("|") : callerSubLower;
-      const inviteEmailLower = input.email.trim().toLowerCase();
-      const inviteSubLower = input.externalSubject ? input.externalSubject.trim().toLowerCase() : "";
+      const callerSub = who.subject.trim().toLowerCase();
+      const callerEmailPart = callerSub.includes("|") ? callerSub.slice(callerSub.lastIndexOf("|") + 1) : callerSub;
+      const targetEmail = input.email.trim().toLowerCase();
+      const targetSub = input.externalSubject?.trim().toLowerCase() || "";
       const isSelfInvite =
-        inviteEmailLower === callerSubLower ||
-        inviteEmailLower === callerNoProvider ||
-        (Boolean(inviteSubLower) && (inviteSubLower === callerSubLower || inviteSubLower === callerNoProvider));
+        Boolean(targetSub && targetSub === callerSub) ||
+        targetEmail === callerSub ||
+        targetEmail === callerEmailPart;
       if (isSelfInvite && (APPROVAL_ROLES as readonly string[]).includes(input.domainRole)) {
         throw new AppError(
           "FORBIDDEN",
@@ -648,13 +719,33 @@ export function registerTenantAdminRoutes(app: Express): void {
 
           const id = crypto.randomUUID();
           const maskedEmail = maskSubjectIdentifier(input.email);
-          const emailHash = hashEmail(input.email);
-          const expiresAt = new Date(Date.now() + input.expiresInDays * 24 * 3600 * 1000).toISOString();
+          const emailHash = hashInviteEmail(input.email);
+          const expiresInSeconds = input.expiresInHours
+            ? input.expiresInHours * 3600
+            : input.expiresInDays * 24 * 3600;
+          const expiresAt = new Date(Date.now() + expiresInSeconds * 1000).toISOString();
+
+          // Re-inviting the same email cancels any previous pending invite link
+          await tx.q(
+            `UPDATE tenant_invitation SET status = $1, revoked_at = now(), version = version + 1
+             WHERE email_hash = $2 AND status = 'PENDING'`,
+            ["REVOKED", emailHash]
+          );
+
+          const inviteToken = signInviteToken({
+            inviteId: id,
+            tenantId: who.tenantId,
+            kind: "tenant",
+            emailHash,
+            domainRole: input.domainRole,
+            expiresInSeconds
+          });
+          const tokenHash = hashToken(inviteToken);
 
           await tx.q(
             `INSERT INTO tenant_invitation (
-               id, tenant_id, organization_id, masked_email, email_hash, external_subject, domain_role, valid_from, valid_to, invited_by, reason, expires_at
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+               id, tenant_id, organization_id, masked_email, email_hash, external_subject, domain_role, valid_from, valid_to, invited_by, reason, expires_at, token_hash
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
             [
               id,
               who.tenantId,
@@ -667,7 +758,8 @@ export function registerTenantAdminRoutes(app: Express): void {
               validTo,
               actor.principalId,
               input.reason,
-              expiresAt
+              expiresAt,
+              tokenHash
             ]
           );
 
@@ -681,6 +773,7 @@ export function registerTenantAdminRoutes(app: Express): void {
             validTo,
             status: "PENDING",
             expiresAt,
+            inviteToken,
             version: 1
           };
 
@@ -774,6 +867,121 @@ export function registerTenantAdminRoutes(app: Express): void {
 
       res.setHeader("ETag", `"${result.body.version}"`);
       res.status(result.status).json(result.body);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // 9b. Resend OIDC Invitation (cancels old invite link and issues fresh single-use signed token)
+  app.post("/api/v2/tenant-admin/invitations/:invitationId/resend", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorizeTenantAdmin(actor, "tenant.invitations.manage", who.role, who.purpose);
+      const idempotencyKey = requireIdempotencyKey(req);
+      const invitationId = String(req.params.invitationId);
+      assertUuidOr404(invitationId, "Invitation");
+      const input = ResendInvitationBody.parse(req.body);
+
+      const result = await runCommand({
+        tenantId: who.tenantId,
+        operation: "tenant.invitation.resend",
+        idempotencyKey,
+        requestHash: computeRequestHash({ invitationId, ...input }),
+        actor,
+        body: async (tx) => {
+          const cur = await tx.q(
+            `SELECT id, organization_id, email_hash, external_subject, domain_role, valid_from, valid_to, status, version
+             FROM tenant_invitation WHERE id = $1`,
+            [invitationId]
+          );
+          if (!cur.rowCount || cur.rowCount === 0) {
+            throw new AppError("NOT_FOUND", "Invitation not found.");
+          }
+          const prev = cur.rows[0];
+          const expectedEmailHash = hashInviteEmail(input.email);
+          if (prev.email_hash !== expectedEmailHash) {
+            throw new AppError("FORBIDDEN", "Email does not match the original invitation.");
+          }
+          if (prev.status === "ACCEPTED") {
+            throw new AppError("CONFLICT", "Invitation was already accepted and cannot be resent.");
+          }
+
+          await tx.q(
+            `UPDATE tenant_invitation SET status = $1, revoked_at = now(), version = version + 1 WHERE id = $2`,
+            ["REVOKED", invitationId]
+          );
+
+          const newId = crypto.randomUUID();
+          const maskedEmail = maskSubjectIdentifier(input.email);
+          const expiresInSeconds = input.expiresInHours * 3600;
+          const expiresAt = new Date(Date.now() + expiresInSeconds * 1000).toISOString();
+          const inviteToken = signInviteToken({
+            inviteId: newId,
+            tenantId: who.tenantId,
+            kind: "tenant",
+            emailHash: expectedEmailHash,
+            domainRole: prev.domain_role,
+            expiresInSeconds
+          });
+          const tokenHash = hashToken(inviteToken);
+
+          await tx.q(
+            `INSERT INTO tenant_invitation (
+               id, tenant_id, organization_id, masked_email, email_hash, external_subject, domain_role, valid_from, valid_to, invited_by, reason, expires_at, token_hash
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+            [
+              newId,
+              who.tenantId,
+              prev.organization_id,
+              maskedEmail,
+              expectedEmailHash,
+              prev.external_subject ?? null,
+              prev.domain_role,
+              prev.valid_from,
+              prev.valid_to ?? null,
+              actor.principalId,
+              input.reason,
+              expiresAt,
+              tokenHash
+            ]
+          );
+
+          return {
+            result: {
+              id: newId,
+              supersededInvitationId: invitationId,
+              organizationId: prev.organization_id,
+              maskedEmail,
+              domainRole: prev.domain_role,
+              status: "PENDING",
+              expiresAt,
+              inviteToken,
+              version: 1
+            },
+            audit: {
+              purpose: who.purpose,
+              command: "tenant.invitation.resend",
+              resourceType: "tenant_invitation",
+              resourceId: newId,
+              resourceVersion: 1,
+              result: "SUCCESS" as const,
+              evidenceRefs: [`superseded:${invitationId}`, `invite:${maskedEmail}`]
+            },
+            events: [{
+              aggregate: "tenant_invitation",
+              aggregateId: newId,
+              aggregateVersion: 1,
+              eventType: "tenant.invitation.resent",
+              schemaVersion: "v1.0",
+              purpose: who.purpose,
+              refs: [`invitation/${newId}`, `superseded/${invitationId}`]
+            }]
+          };
+        }
+      });
+
+      res.status(201).json(result.body);
     } catch (err) {
       toErrorResponse(err, res);
     }

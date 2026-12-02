@@ -16,6 +16,8 @@ import {
   fetchPolicyResolution,
   fetchTenantSectorProfile,
   submitRightsRequest,
+  fetchCorrections,
+  acknowledgeCorrectionApi,
   type RetentionState,
   type RetentionPreview,
   type JurisdictionPack,
@@ -24,9 +26,11 @@ import {
   type TenantEntitlementsView,
   type PolicyResolutionResult,
   type TenantSectorProfile,
-  type RightsRequestReceipt
+  type RightsRequestReceipt,
+  type LateCorrectionRecord
 } from "../../api/client";
 import { StateView } from "../StateView";
+import { CorrectionBanner } from "../CorrectionBanner";
 
 function formatRetentionError(err: unknown): string {
   if (err instanceof ApiError) {
@@ -74,17 +78,20 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
   const [policyResolution, setPolicyResolution] = useState<PolicyResolutionResult | null>(null);
   const [rightsPseudonym, setRightsPseudonym] = useState("");
   const [lastRightsReceipt, setLastRightsReceipt] = useState<RightsRequestReceipt | null>(null);
+  const [corrections, setCorrections] = useState<LateCorrectionRecord[]>([]);
+  const [ackNotes, setAckNotes] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      const [s, v, c, ent, sec, pol] = await Promise.all([
+      const [s, v, c, ent, sec, pol, corrs] = await Promise.all([
         fetchRetentionState(token),
         fetchPackVersions(token),
         fetchConnections(token),
         fetchEntitlements(token).catch(() => null),
         fetchTenantSectorProfile(token).catch(() => null),
-        fetchPolicyResolution(policyFeature, token).catch(() => null)
+        fetchPolicyResolution(policyFeature, token).catch(() => null),
+        fetchCorrections(token).catch(() => ({ items: [] }))
       ]);
       setState(s);
       setVersions(v.versions);
@@ -92,6 +99,7 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
       setEntitlements(ent);
       setSectorProfile(sec);
       setPolicyResolution(pol);
+      setCorrections(corrs.items);
     } catch (err: unknown) {
       setFeedback({ kind: "error", title: "Could not load retention state", message: formatRetentionError(err) });
     }
@@ -106,9 +114,10 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
       fetchConnections(token),
       fetchEntitlements(token).catch(() => null),
       fetchTenantSectorProfile(token).catch(() => null),
-      fetchPolicyResolution(policyFeature, token).catch(() => null)
+      fetchPolicyResolution(policyFeature, token).catch(() => null),
+      fetchCorrections(token).catch(() => ({ items: [] }))
     ])
-      .then(([s, v, c, ent, sec, pol]) => {
+      .then(([s, v, c, ent, sec, pol, corrs]) => {
         if (cancelled) return;
         setPreview(null);
         setFeedback(null);
@@ -118,6 +127,7 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
         setEntitlements(ent);
         setSectorProfile(sec);
         setPolicyResolution(pol);
+        setCorrections(corrs.items);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -609,6 +619,69 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
             Deleted: <strong>{lastRightsReceipt.deleted}</strong> ·
             Verified tombstones: <strong>{lastRightsReceipt.verified}</strong> ·
             Legal-hold exceptions retained: <strong>{lastRightsReceipt.heldExceptions}</strong>
+          </div>
+        )}
+      </div>
+
+      {/* Phase 5 Late Corrections & Supersession Ledger */}
+      <div className="card" data-testid="late-corrections-card">
+        <div className="card-header">
+          <div>
+            <h3>Late Corrections &amp; Evidence Supersession</h3>
+            <p className="card-desc">
+              Post-closure source revisions mark overlapping releases STALE and supersede affected evidence packages without rewriting original cutoffs or history.
+            </p>
+          </div>
+          <span className="badge badge-aubergine">APPEND-ONLY LEDGER</span>
+        </div>
+
+        {corrections.length === 0 ? (
+          <StateView state={{ kind: "empty", reason: "No late source corrections recorded for this tenant." }} />
+        ) : (
+          <div style={{ display: "grid", gap: "0.75rem" }}>
+            {corrections.map((c) => (
+              <div key={c.id}>
+                <CorrectionBanner
+                  revisionNumber={c.revision}
+                  supersededAt={c.recordedAt}
+                  reason={`Source record ${c.sourceRecordId} affected ${c.impactedReleases.length} release(s) and superseded ${c.impactedPackages.length} evidence package(s). Status: ${c.status}${c.reviewerNotes ? ` — ${c.reviewerNotes}` : ""}`}
+                  auditRef={`correction/${c.id}`}
+                />
+                {c.status === "STALE_MARKED" && (
+                  <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", marginTop: "0.35rem", flexWrap: "wrap" }}>
+                    <label htmlFor={`ack-note-${c.id}`} className="context-label">Reviewer Note</label>
+                    <input
+                      id={`ack-note-${c.id}`}
+                      className="text-control"
+                      style={{ flex: 1, minWidth: 220 }}
+                      value={ackNotes[c.id] || ""}
+                      onChange={(e) => setAckNotes((prev) => ({ ...prev, [c.id]: e.target.value }))}
+                      placeholder="Document follow-up review or superseding release reference"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={busy || !token || (ackNotes[c.id] || "").trim().length < 3}
+                      onClick={() => {
+                        if (!token) return;
+                        setBusy(true);
+                        void acknowledgeCorrectionApi(c.id, (ackNotes[c.id] || "").trim(), newKey(), token)
+                          .then(async () => {
+                            setFeedback({ kind: "success", title: "Correction acknowledged", message: `Recorded reviewer follow-up for correction ${c.id.slice(0, 8)}...` });
+                            await load();
+                          })
+                          .catch((err) => {
+                            setFeedback({ kind: "error", title: "Acknowledgement refused", message: formatRetentionError(err) });
+                          })
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      Acknowledge Correction
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         )}
       </div>

@@ -13,6 +13,9 @@ export interface ToolSender {
     params: Record<string, any>,
     options: { idempotencyKey: string; timeoutMs: number }
   ): Promise<{ messageId: string; status: string }>;
+  lookupReceipt?(
+    idempotencyKey: string
+  ): Promise<{ messageId: string; status: "DELIVERED" | "NOT_FOUND" } | null>;
 }
 
 export const toolProviders: Record<string, ToolSender> = {
@@ -301,4 +304,57 @@ export async function dispatchAction(args: {
   });
 
   return dispatchAttempt(args.who.tenantId, attempt.id, input.params);
+}
+
+/**
+ * Reconciles an UNKNOWN_OUTCOME action attempt against the external provider's receipt ledger
+ * BEFORE any retry is permitted (Phase 6 §3 Step 9). If the provider accepted the original
+ * idempotencyKey before the network timeout, transitions to SUCCEEDED with zero duplicate send.
+ */
+export async function reconcileUnknownOutcome(
+  tenantId: string,
+  attemptId: string
+): Promise<DispatchResult> {
+  const attempt = await withTenant(tenantId, async (tx) =>
+    (await tx.q("SELECT * FROM action_attempt WHERE id = $1", [attemptId])).rows.find((a: any) => a.id === attemptId)
+  );
+  if (!attempt) {
+    throw new AppError("NOT_FOUND", "Action attempt not found.");
+  }
+  if (attempt.state !== "UNKNOWN_OUTCOME") {
+    throw new AppError("CONFLICT", `Action attempt is in state '${attempt.state}', not UNKNOWN_OUTCOME.`);
+  }
+
+  const fencingToken = Number(attempt.fencing_token);
+  const sender = toolProviders[attempt.tool];
+  if (!sender?.lookupReceipt) {
+    return {
+      state: "UNKNOWN_OUTCOME",
+      fencingToken,
+      error: "Provider does not expose receipt lookup; held for human investigation."
+    };
+  }
+
+  const receipt = await sender.lookupReceipt(attempt.effect_key);
+  if (!receipt) {
+    return {
+      state: "UNKNOWN_OUTCOME",
+      fencingToken,
+      error: "Provider receipt indeterminate; held for human investigation."
+    };
+  }
+
+  if (receipt.status === "DELIVERED") {
+    await recordOutcome(tenantId, attemptId, fencingToken, "SUCCEEDED", {
+      ...receipt,
+      reconciled: true
+    });
+    return { state: "SUCCEEDED", fencingToken, receipt: { ...receipt, reconciled: true } };
+  }
+
+  await recordOutcome(tenantId, attemptId, fencingToken, "FAILED", {
+    ...receipt,
+    reconciled: true
+  });
+  return { state: "FAILED", fencingToken, error: "Provider confirmed effect was not executed; safe to re-propose." };
 }

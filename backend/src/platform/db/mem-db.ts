@@ -104,6 +104,12 @@ class MemoryDatabase {
   public tenantEntitlements: Map<string, any> = new Map();
   public tenantInvitations: Map<string, any> = new Map();
 
+  // Auth sessions, single-use bootstrap invites & demo intake (0095_auth_sessions_invites_demo_intake.sql)
+  public demoRequests: Map<string, any> = new Map();
+  public platformTenantInvites: Map<string, any> = new Map();
+  public authSessions: Map<string, any> = new Map();
+  public adminSessions: Map<string, any> = new Map();
+
   constructor() {
     this.seedDefaults();
   }
@@ -747,6 +753,9 @@ export class MemoryClient {
       } else if (params.length > 0) {
         if (upper.includes("TENANT_ID = $1")) {
           rows = rows.filter((p) => p.tenant_id === params[0]);
+          if (upper.includes("EXTERNAL_SUBJECT = $2") && params.length > 1) {
+            rows = rows.filter((p) => p.external_subject === params[1]);
+          }
         } else if (upper.includes("ID = $1")) {
           rows = rows.filter((p) => p.id === params[0]);
         }
@@ -2907,6 +2916,7 @@ export class MemoryClient {
       const existing = memDb.tenants.get(id);
       if (!existing) return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
       if (upper.includes("OFFBOARD_REQUESTED_AT")) {
+        existing.state = "OFFBOARDING";
         existing.offboard_requested_at = new Date().toISOString();
         existing.offboard_reason = params[0];
         existing.version = Number(existing.version || 1) + 1;
@@ -3132,9 +3142,9 @@ export class MemoryClient {
       return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
     }
 
-    // Tenant Admin OIDC Invitations (0094, strictly tenant RLS isolated)
+    // Tenant Admin OIDC Invitations (0094 / 0095, strictly tenant RLS isolated)
     if (upper.includes("INSERT INTO TENANT_INVITATION")) {
-      const [id, tId, orgId, maskedEmail, emailHash, externalSubject, domainRole, validFrom, validTo, invitedBy, reason, expiresAt] = params;
+      const [id, tId, orgId, maskedEmail, emailHash, externalSubject, domainRole, validFrom, validTo, invitedBy, reason, expiresAt, tokenHash] = params;
       if (!this.tenantContext || tId !== this.tenantContext) {
         throw new Error("RLS WITH CHECK violation: cross-tenant tenant_invitation write rejected");
       }
@@ -3144,6 +3154,7 @@ export class MemoryClient {
         organization_id: orgId,
         masked_email: maskedEmail,
         email_hash: emailHash,
+        token_hash: tokenHash ?? null,
         external_subject: externalSubject ?? null,
         domain_role: domainRole,
         valid_from: validFrom || new Date().toISOString(),
@@ -3162,15 +3173,32 @@ export class MemoryClient {
     }
 
     if (upper.includes("UPDATE TENANT_INVITATION SET")) {
+      if (!this.tenantContext) {
+        return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
+      }
+      if (upper.includes("WHERE EMAIL_HASH = $2")) {
+        const [status, emailHash] = params;
+        let count = 0;
+        for (const inv of memDb.tenantInvitations.values()) {
+          if (inv.tenant_id === this.tenantContext && inv.email_hash === emailHash && inv.status === "PENDING") {
+            inv.status = status;
+            if (status === "REVOKED") inv.revoked_at = new Date().toISOString();
+            inv.version = Number(inv.version || 1) + 1;
+            count++;
+          }
+        }
+        return { rows: [], rowCount: count, command: "UPDATE", oid: 0, fields: [] };
+      }
       const id = params[params.length - 1];
       const existing = memDb.tenantInvitations.get(id);
-      if (!existing || !this.tenantContext || existing.tenant_id !== this.tenantContext) {
+      if (!existing || existing.tenant_id !== this.tenantContext) {
         return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
       }
       const status = params[0];
       existing.status = status;
       if (status === "REVOKED") existing.revoked_at = new Date().toISOString();
       if (status === "ACCEPTED") existing.accepted_at = new Date().toISOString();
+      if (status === "EXPIRED") existing.revoked_at = new Date().toISOString();
       existing.version = Number(existing.version || 1) + 1;
       return { rows: [existing], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
     }
@@ -3182,8 +3210,256 @@ export class MemoryClient {
       let rows = Array.from(memDb.tenantInvitations.values()).filter((i) => i.tenant_id === this.tenantContext);
       if (upper.includes("WHERE ID = $1") && params.length > 0) {
         rows = rows.filter((i) => i.id === params[0]);
+      } else if (upper.includes("WHERE TOKEN_HASH = $1") && params.length > 0) {
+        rows = rows.filter((i) => i.token_hash === params[0]);
       }
       rows.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
+    }
+
+    // Demo Request Intake (0095)
+    if (upper.includes("INSERT INTO DEMO_REQUEST")) {
+      const [id, email, fullName, orgName, region, areaOfInterest, consentGiven, noEmpConfirmed] = params;
+      const rec = {
+        id,
+        email,
+        full_name: fullName,
+        organization_name: orgName,
+        region,
+        area_of_interest: areaOfInterest,
+        consent_given: Boolean(consentGiven),
+        no_employee_data_confirmed: Boolean(noEmpConfirmed),
+        status: "PENDING",
+        provisioned_tenant_id: null,
+        notes: null,
+        created_at: new Date().toISOString(),
+        reviewed_by: null,
+        reviewed_at: null
+      };
+      memDb.demoRequests.set(id, rec);
+      return { rows: [rec], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("UPDATE DEMO_REQUEST SET")) {
+      const id = params[params.length - 1];
+      const existing = memDb.demoRequests.get(id);
+      if (!existing) return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
+      const [status, provisionedTenantId, notes, reviewedBy] = params;
+      existing.status = status;
+      if (provisionedTenantId !== undefined) existing.provisioned_tenant_id = provisionedTenantId;
+      if (notes !== undefined) existing.notes = notes;
+      existing.reviewed_by = reviewedBy ?? existing.reviewed_by;
+      existing.reviewed_at = new Date().toISOString();
+      return { rows: [existing], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("FROM DEMO_REQUEST")) {
+      let rows = Array.from(memDb.demoRequests.values());
+      if (upper.includes("WHERE ID = $1") && params.length > 0) {
+        rows = rows.filter((r) => r.id === params[0]);
+      }
+      rows.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
+    }
+
+    // Platform Admin First-Tenant-Admin Bootstrap Invites (0095)
+    if (upper.includes("INSERT INTO PLATFORM_TENANT_INVITE")) {
+      const [id, tId, orgId, maskedEmail, emailHash, tokenHash, invitedBy, reason, expiresAt] = params;
+      const rec = {
+        id,
+        tenant_id: tId,
+        organization_id: orgId,
+        masked_email: maskedEmail,
+        email_hash: emailHash,
+        token_hash: tokenHash,
+        domain_role: "EMPLOYER_ADMIN",
+        status: "PENDING",
+        invited_by: invitedBy,
+        reason: reason ?? null,
+        created_at: new Date().toISOString(),
+        expires_at: expiresAt,
+        accepted_at: null,
+        revoked_at: null,
+        version: 1
+      };
+      memDb.platformTenantInvites.set(id, rec);
+      return { rows: [rec], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("UPDATE PLATFORM_TENANT_INVITE SET")) {
+      if (upper.includes("WHERE TENANT_ID = $2 AND EMAIL_HASH = $3")) {
+        const [status, tId, emailHash] = params;
+        let count = 0;
+        for (const inv of memDb.platformTenantInvites.values()) {
+          if (inv.tenant_id === tId && inv.email_hash === emailHash && inv.status === "PENDING") {
+            inv.status = status;
+            if (status === "REVOKED") inv.revoked_at = new Date().toISOString();
+            inv.version = Number(inv.version || 1) + 1;
+            count++;
+          }
+        }
+        return { rows: [], rowCount: count, command: "UPDATE", oid: 0, fields: [] };
+      }
+      const id = params[params.length - 1];
+      const existing = memDb.platformTenantInvites.get(id);
+      if (!existing) return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
+      const status = params[0];
+      existing.status = status;
+      if (status === "ACCEPTED") existing.accepted_at = new Date().toISOString();
+      if (status === "REVOKED" || status === "EXPIRED") existing.revoked_at = new Date().toISOString();
+      existing.version = Number(existing.version || 1) + 1;
+      return { rows: [existing], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("FROM PLATFORM_TENANT_INVITE")) {
+      let rows = Array.from(memDb.platformTenantInvites.values());
+      if (this.tenantContext) {
+        rows = rows.filter((i) => i.tenant_id === this.tenantContext);
+      }
+      if (upper.includes("WHERE ID = $1") && params.length > 0) {
+        rows = rows.filter((i) => i.id === params[0]);
+      } else if (upper.includes("WHERE TENANT_ID = $1") && params.length > 0) {
+        rows = rows.filter((i) => i.tenant_id === params[0]);
+      } else if (upper.includes("WHERE TOKEN_HASH = $1") && params.length > 0) {
+        rows = rows.filter((i) => i.token_hash === params[0]);
+      }
+      rows.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
+    }
+
+    // Server-side Tenant Auth Sessions (0095)
+    if (upper.includes("INSERT INTO AUTH_SESSION")) {
+      const [id, tId, principalId, subject, role, authMethod, mfaVerified, refreshTokenHash, createdAt, idleExpiresAt, absoluteExpiresAt] = params;
+      if (this.tenantContext && tId !== this.tenantContext) {
+        throw new Error("RLS WITH CHECK violation: cross-tenant auth_session write rejected");
+      }
+      const rec = {
+        id,
+        tenant_id: tId,
+        principal_id: principalId,
+        subject,
+        role,
+        auth_method: authMethod,
+        mfa_verified: Boolean(mfaVerified),
+        refresh_token_hash: refreshTokenHash ?? null,
+        created_at: createdAt || new Date().toISOString(),
+        last_seen_at: createdAt || new Date().toISOString(),
+        idle_expires_at: idleExpiresAt,
+        absolute_expires_at: absoluteExpiresAt,
+        revoked_at: null,
+        revoked_reason: null
+      };
+      memDb.authSessions.set(id, rec);
+      return { rows: [rec], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("UPDATE AUTH_SESSION SET")) {
+      if (upper.includes("SET LAST_SEEN_AT = $1, IDLE_EXPIRES_AT = $2 WHERE ID = $3")) {
+        const [lastSeenAt, idleExpiresAt, id] = params;
+        const existing = memDb.authSessions.get(id);
+        if (!existing || (this.tenantContext && existing.tenant_id !== this.tenantContext)) {
+          return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
+        }
+        existing.last_seen_at = lastSeenAt;
+        existing.idle_expires_at = idleExpiresAt;
+        return { rows: [existing], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+      }
+      if (upper.includes("WHERE TENANT_ID = $3 AND PRINCIPAL_ID = $4")) {
+        const [revokedAt, revokedReason, tId, principalId] = params;
+        let count = 0;
+        for (const s of memDb.authSessions.values()) {
+          if (s.tenant_id === tId && s.principal_id === principalId && !s.revoked_at) {
+            s.revoked_at = revokedAt;
+            s.revoked_reason = revokedReason;
+            s.refresh_token_hash = null;
+            count++;
+          }
+        }
+        return { rows: [], rowCount: count, command: "UPDATE", oid: 0, fields: [] };
+      }
+      if (upper.includes("WHERE TENANT_ID = $3 AND SUBJECT = $4")) {
+        const [revokedAt, revokedReason, tId, subject] = params;
+        let count = 0;
+        for (const s of memDb.authSessions.values()) {
+          if (s.tenant_id === tId && s.subject === subject && !s.revoked_at) {
+            s.revoked_at = revokedAt;
+            s.revoked_reason = revokedReason;
+            s.refresh_token_hash = null;
+            count++;
+          }
+        }
+        return { rows: [], rowCount: count, command: "UPDATE", oid: 0, fields: [] };
+      }
+      if (upper.includes("WHERE TENANT_ID = $3 AND REVOKED_AT IS NULL")) {
+        const [revokedAt, revokedReason, tId] = params;
+        let count = 0;
+        for (const s of memDb.authSessions.values()) {
+          if (s.tenant_id === tId && !s.revoked_at) {
+            s.revoked_at = revokedAt;
+            s.revoked_reason = revokedReason;
+            s.refresh_token_hash = null;
+            count++;
+          }
+        }
+        return { rows: [], rowCount: count, command: "UPDATE", oid: 0, fields: [] };
+      }
+      const [revokedAt, revokedReason, id] = params;
+      const existing = memDb.authSessions.get(id);
+      if (!existing || (this.tenantContext && existing.tenant_id !== this.tenantContext) || existing.revoked_at) {
+        return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
+      }
+      existing.revoked_at = revokedAt;
+      existing.revoked_reason = revokedReason;
+      existing.refresh_token_hash = null;
+      return { rows: [existing], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("FROM AUTH_SESSION")) {
+      let rows = Array.from(memDb.authSessions.values());
+      if (this.tenantContext) {
+        rows = rows.filter((s) => s.tenant_id === this.tenantContext);
+      }
+      if (upper.includes("WHERE ID = $1") && params.length > 0) {
+        rows = rows.filter((s) => s.id === params[0]);
+      } else if (upper.includes("WHERE TENANT_ID = $1 AND PRINCIPAL_ID = $2")) {
+        rows = rows.filter((s) => s.tenant_id === params[0] && s.principal_id === params[1]);
+      }
+      return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
+    }
+
+    // Server-side Platform Admin Sessions (0095)
+    if (upper.includes("INSERT INTO ADMIN_SESSION")) {
+      const [id, operator, authMethod, expiresAt] = params;
+      if (!memDb.adminSessions.has(id)) {
+        memDb.adminSessions.set(id, {
+          id,
+          operator,
+          auth_method: authMethod,
+          created_at: new Date().toISOString(),
+          expires_at: expiresAt,
+          revoked_at: null,
+          revoked_reason: null
+        });
+      }
+      return { rows: [memDb.adminSessions.get(id)], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("UPDATE ADMIN_SESSION SET")) {
+      const [revokedAt, revokedReason, id] = params;
+      const existing = memDb.adminSessions.get(id);
+      if (!existing || existing.revoked_at) {
+        return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
+      }
+      existing.revoked_at = revokedAt;
+      existing.revoked_reason = revokedReason;
+      return { rows: [existing], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("FROM ADMIN_SESSION")) {
+      let rows = Array.from(memDb.adminSessions.values());
+      if (upper.includes("WHERE ID = $1") && params.length > 0) {
+        rows = rows.filter((s) => s.id === params[0]);
+      }
       return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
     }
 
