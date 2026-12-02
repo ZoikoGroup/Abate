@@ -6,16 +6,20 @@ import { withTenant } from "../../platform/db/with-tenant";
 import { Actor } from "../../platform/command";
 import {
   extractTenantClaimsFromOidc,
+  hasOidcMfaClaim,
   OIDC_ASYMMETRIC_ALGS,
   verifyOidcJwt,
   verifySessionCookieToken
 } from "../../platform/oidc";
+import { validateAndTouchAuthSession } from "../../platform/session-store";
 
 export interface AuthenticatedIdentity {
   tenantId: string;
   subject: string;
   purpose: string;
   role: string;
+  sessionId?: string;
+  mfaVerified?: boolean;
 }
 
 /**
@@ -59,11 +63,16 @@ export async function authenticate(authHeader: string | null | undefined): Promi
   const cfg = loadConfig();
   if (authHeader.startsWith("CookieSession ")) {
     const session = verifySessionCookieToken(authHeader.slice("CookieSession ".length), cfg);
+    if (session.sessionId) {
+      await validateAndTouchAuthSession(session.tenantId, session.sessionId, new Date(), cfg);
+    }
     return {
       tenantId: session.tenantId,
       subject: session.subject,
       purpose: "WORKPLACE_RISK_ASSESSMENT",
-      role: session.role
+      role: session.role,
+      sessionId: session.sessionId,
+      mfaVerified: session.mfaVerified
     };
   }
 
@@ -82,7 +91,8 @@ export async function authenticate(authHeader: string | null | undefined): Promi
       tenantId: identity.tenantId,
       subject: identity.subject,
       purpose: (typeof claims.purpose === "string" && claims.purpose) || "WORKPLACE_RISK_ASSESSMENT",
-      role: identity.role
+      role: identity.role,
+      mfaVerified: hasOidcMfaClaim(claims)
     };
   }
 

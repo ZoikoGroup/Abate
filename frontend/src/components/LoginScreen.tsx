@@ -14,6 +14,8 @@ interface LoginScreenProps {
   onExchangeOidcJwt: (jwt: string) => Promise<void>;
   onExchangeSuperAdminJwt?: (jwt: string) => Promise<void>;
   onOpenDemo?: () => void;
+  onOpenAcceptInvite?: () => void;
+  onOpenRequestDemo?: () => void;
 }
 
 export function LoginScreen({
@@ -27,7 +29,9 @@ export function LoginScreen({
   onStartPkceLogin,
   onExchangeOidcJwt,
   onExchangeSuperAdminJwt,
-  onOpenDemo
+  onOpenDemo,
+  onOpenAcceptInvite,
+  onOpenRequestDemo
 }: LoginScreenProps) {
   const [loginMode, setLoginMode] = useState<"TENANT" | "SUPER_ADMIN">("TENANT");
   const [selectedTenantId, setSelectedTenantId] = useState(PRESET_TENANTS[0].id);
@@ -247,6 +251,37 @@ export function LoginScreen({
                 {loading ? "Verifying..." : loginMode === "SUPER_ADMIN" ? "Sign In as Super Admin" : "Exchange OIDC JWT for Session Cookie"}
               </button>
             </form>
+          </div>
+        )}
+
+        {(onOpenAcceptInvite || onOpenRequestDemo) && (
+          <div
+            style={{
+              marginTop: "1.25rem",
+              paddingTop: "1rem",
+              borderTop: "1px solid #D9D2DD",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: "0.75rem"
+            }}
+          >
+            <span style={{ fontSize: "0.875rem", color: "#2F343A" }}>
+              Pilot onboarding is invitation-only.
+            </span>
+            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+              {onOpenAcceptInvite && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenAcceptInvite}>
+                  Accept Invitation Link
+                </button>
+              )}
+              {onOpenRequestDemo && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenRequestDemo}>
+                  Request a Pilot Demo
+                </button>
+              )}
+            </div>
           </div>
         )}
       </section>

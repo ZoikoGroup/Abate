@@ -1,6 +1,7 @@
 // backend/src/domains/control/verify.ts
 import { ReleaseView } from "../../contracts/release";
 import { VerificationOutcome } from "../../contracts/control";
+import { AppError } from "../../platform/errors";
 
 export interface VerificationPlan {
   direction?: "DECREASE" | "INCREASE";
@@ -98,4 +99,36 @@ export function evaluateSuggestion(
     flag: false,
     transferOfRiskFlag: false
   };
+}
+
+/**
+ * assertVerificationConcludable: Enforces Phase 4 exit-proof guards on verification conclusion:
+ *  - Tasks completed without post-period outcome evidence leave verification pending (cannot conclude as EFFECTIVE/PARTIALLY_EFFECTIVE/NOT_EFFECTIVE).
+ *  - Series breaks block EFFECTIVE closure (must be INCONCLUSIVE + next evidence action).
+ *  - Transferred risk to an adjacent cohort blocks automatic EFFECTIVE closure.
+ */
+export function assertVerificationConcludable(args: {
+  outcome: VerificationOutcome;
+  postReleaseId: string | null | undefined;
+  seriesBreak?: boolean;
+  transferOfRisk?: boolean;
+}): void {
+  if (!args.postReleaseId && args.outcome !== "INCONCLUSIVE") {
+    throw new AppError(
+      "CONFLICT",
+      "Tasks completed without post-period outcome evidence leave verification pending. Attach a released post-period result or record INCONCLUSIVE."
+    );
+  }
+  if (args.seriesBreak && args.outcome === "EFFECTIVE") {
+    throw new AppError(
+      "CONFLICT",
+      "Series break detected between baseline and post periods: EFFECTIVE closure is blocked. Record INCONCLUSIVE and schedule a next evidence action."
+    );
+  }
+  if (args.transferOfRisk && args.outcome === "EFFECTIVE") {
+    throw new AppError(
+      "CONFLICT",
+      "Transfer of risk detected in an adjacent cohort: automatic EFFECTIVE closure is blocked. Record PARTIALLY_EFFECTIVE or NOT_EFFECTIVE with residual risk."
+    );
+  }
 }

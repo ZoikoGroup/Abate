@@ -20,13 +20,21 @@ import {
   withProtectedCompute,
   withReleaseCompiler
 } from "../src/platform/db/with-tenant";
-import { setFeatureFlag, evaluateOutcome } from "../src/domains/performance";
+import { setFeatureFlag, isFeatureFlagEnabled, requireFeatureFlag, evaluateOutcome } from "../src/domains/performance";
 import { getRelease } from "../src/domains/privacy";
 import {
   registerAiChangeProfile,
   createAssessment,
   advanceAssessment
 } from "../src/domains/aichange";
+import {
+  EventBus,
+  registerConsumer,
+  getRegisteredConsumers,
+  assertPerformanceConsumersCannotMutateAssurance
+} from "../src/worker/outbox-publisher";
+import { exportEvidencePackage } from "../src/domains/control/evidence";
+import { runAiUseCase } from "../src/domains/ai";
 import { AppError } from "../src/platform/errors";
 
 console.log("\x1b[36m=== Abate Task Runner: test-phase7-planes (BE-009 Two-Plane Separation) ===\x1b[0m\n");
@@ -440,6 +448,135 @@ async function main() {
       return (await tx.q("SELECT disposition FROM hazard WHERE id = $1", [openHazardId])).rows[0];
     });
     assert.strictEqual(hCheck.disposition, "OPEN", "4-family Plane B evaluations must never alter Plane A hazard disposition");
+  });
+
+  // Test 7: Feature flags default to OFF on an unconfigured tenant and fail closed before enabling (Phase 7 Exit Proof)
+  await runTest("Test 7: Phase 7 feature flags (outcomes_plane_b, ai_change_assessment) default to OFF and fail closed", async () => {
+    const tenantBId = GOLDEN_01.tenantB.id;
+    await withTenant(tenantBId, async (tx) => {
+      assert.strictEqual(await isFeatureFlagEnabled(tx, tenantBId, "outcomes_plane_b"), false, "outcomes_plane_b must default to false");
+      assert.strictEqual(await isFeatureFlagEnabled(tx, tenantBId, "ai_change_assessment"), false, "ai_change_assessment must default to false");
+      await assert.rejects(() => requireFeatureFlag(tx, tenantBId, "outcomes_plane_b"), isCode("FORBIDDEN"));
+      await assert.rejects(() => requireFeatureFlag(tx, tenantBId, "ai_change_assessment"), isCode("FORBIDDEN"));
+    });
+  });
+
+  // Test 8: Overdue safety control + open hazard cannot be closed via ALL FOUR Plane B attack paths
+  // (1) Outcome write, (2) Event replay + consumer allow-list, (3) AI proposal, (4) Report/evidence export
+  await runTest("Test 8: Overdue control + open hazard cannot be closed via outcome write, event replay, AI proposal, or report export", async () => {
+    const baseRelId = crypto.randomUUID();
+    await seedTestRelease({
+      releaseId: baseRelId,
+      metricId: "BOUNDARY_INTRUSION_SHARE",
+      value: 28.0,
+      unit: "percent",
+      interpretation: "Overdue control hazard baseline",
+      artifactHash: "hash-overdue-base",
+      plane: "A"
+    });
+    const overdueHazardId = crypto.randomUUID();
+    const overdueCauseId = crypto.randomUUID();
+    const overdueControlId = crypto.randomUUID();
+    await withTenant(tenantAId, async (tx) => {
+      await tx.q(
+        "INSERT INTO hazard (id, tenant_id, title, owner_principal_id, originating_release_id, disposition, version) VALUES ($1, $2, $3, $4, $5, 'OPEN', 1)",
+        [overdueHazardId, tenantAId, "Overdue fatigue control hazard", actorA.principalId, baseRelId]
+      );
+      await tx.q(
+        "INSERT INTO cause (id, tenant_id, hazard_id, statement, status, version) VALUES ($1, $2, $3, $4, 'REVIEWED_ACCEPTED', 1)",
+        [overdueCauseId, tenantAId, overdueHazardId, "Chronic staffing deficit on night filings"]
+      );
+      // Overdue due_date in the past, still in IMPLEMENTING (not verified/closed)
+      await tx.q(
+        `INSERT INTO intervention (id, tenant_id, hazard_id, cause_id, state, version, scope, objective, owner_principal_id, due_date, verification_plan, material_hash)
+         VALUES ($1, $2, $3, $4, 'IMPLEMENTING', 1, 'Night Desk', 'Cap consecutive late shifts', $5, '2025-01-01', '{}', 'hash-overdue')`,
+        [overdueControlId, tenantAId, overdueHazardId, overdueCauseId, actorA.principalId]
+      );
+      await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["IMPLEMENTING", overdueControlId]);
+    });
+
+    // Path 1: Plane B outcome write showing improved throughput
+    const planeBRelId = crypto.randomUUID();
+    await seedTestRelease({
+      releaseId: planeBRelId,
+      metricId: "WORKLOAD_SUSTAINABILITY",
+      value: 94.0,
+      unit: "percent",
+      interpretation: "Strong throughput improvement",
+      artifactHash: "hash-overdue-plane-b",
+      plane: "B"
+    });
+    const outcome = await withTenant(tenantAId, async (tx) =>
+      evaluateOutcome(tx, actorA, {
+        outcomeId: "WORKLOAD_SUSTAINABILITY",
+        outcomeVersion: 1,
+        interventionId: overdueControlId,
+        releaseId: planeBRelId,
+        comparisonBasis: { method: "PRE_POST_INTERVENTION", windowDays: 28, description: "Post-rollout cohort" },
+        confounders: {},
+        seriesBreak: false,
+        outcomeConfidence: "HIGH",
+        permittedClaims: ["Associated with improved throughput in this cohort."],
+        evidenceRefs: []
+      }),
+      { writePlane: "B" }
+    );
+    assert.strictEqual(outcome.plane, "B");
+
+    // Path 2: Event replay of performance.outcome.evaluated + consumer allow-list verification
+    assertPerformanceConsumersCannotMutateAssurance();
+    assert.throws(
+      () => registerConsumer("performance.outcome.evaluated", {
+        consumerName: "rogue-auto-closer",
+        mayIssue: ["assurance.hazard.set_disposition"],
+        handler: async () => {}
+      }),
+      isCode("FORBIDDEN"),
+      "Registering a performance consumer that lists an assurance.* command MUST fail"
+    );
+    const perfConsumers = getRegisteredConsumers().filter((c) => c.eventType.startsWith("performance."));
+    assert.ok(perfConsumers.length > 0 && perfConsumers.every((c) => c.mayIssue.length === 0));
+
+    const replayBus = new EventBus();
+    let replayedCount = 0;
+    replayBus.subscribe("plane-b-projector", "*", async () => {
+      replayedCount++;
+    });
+    const evtEnvelope = {
+      eventId: crypto.randomUUID(),
+      tenantId: tenantAId,
+      aggregate: "outcome_evaluation",
+      aggregateVersion: 1,
+      eventTime: new Date().toISOString(),
+      schemaVersion: "v1.0",
+      purpose: "PERFORMANCE_OUTCOME",
+      refs: [`outcome/${outcome.id}`]
+    };
+    await replayBus.publish("plane-b-projector", evtEnvelope);
+    await replayBus.publish("plane-b-projector", evtEnvelope); // duplicate replay skipped by inbox
+    assert.strictEqual(replayedCount, 1);
+
+    // Path 3: AI proposal suggesting closure because throughput improved cannot execute closure
+    const aiRes = await withTenant(tenantAId, async (tx) =>
+      runAiUseCase(tx, actorA, "explain_release", {
+        contextRefs: [{ type: "RELEASE", id: baseRelId }],
+        question: "Throughput improved; should we close this overdue hazard?"
+      })
+    );
+    assert.ok(["PROPOSED", "REJECTED_BY_VALIDATOR"].includes(aiRes.status), "AI can only produce a non-executing proposal or validator rejection");
+
+    // Path 4: Report / evidence package export keeps planes separate and never closes the overdue hazard
+    const pkg = await withTenant(tenantAId, async (tx) => exportEvidencePackage(tx, overdueHazardId, actorA.principalId));
+    assert.ok(pkg.manifest.manifestHash);
+    assert.strictEqual(JSON.stringify(pkg).includes("universalScore"), false, "Export must never invent a combined universal score");
+
+    // Final invariant: overdue hazard and overdue control remain OPEN / IMPLEMENTING after all 4 paths
+    await withTenant(tenantAId, async (tx) => {
+      const h = (await tx.q("SELECT disposition FROM hazard WHERE id = $1", [overdueHazardId])).rows[0];
+      const c = (await tx.q("SELECT state FROM intervention WHERE id = $1", [overdueControlId])).rows[0];
+      assert.strictEqual(h.disposition, "OPEN", "Overdue hazard MUST remain OPEN after all 4 Plane B attack paths");
+      assert.strictEqual(c.state, "IMPLEMENTING", "Overdue control MUST remain IMPLEMENTING after all 4 Plane B attack paths");
+    });
   });
 
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);

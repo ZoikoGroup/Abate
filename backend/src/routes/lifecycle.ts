@@ -268,6 +268,36 @@ export function registerLifecycleRoutes(app: Express): void {
     }
   });
 
+  // List Late Corrections for Tenant
+  app.get("/api/v2/corrections", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const rows = await withTenant(who.tenantId, async (tx) => {
+        const q = await tx.q("SELECT * FROM correction ORDER BY recorded_at DESC", []);
+        return q.rows.map((r: any) => ({
+          id: r.id,
+          tenantId: r.tenant_id,
+          connectionId: r.connection_id,
+          sourceRecordId: r.source_record_id,
+          revision: Number(r.revision || 1),
+          affectedStart: r.affected_start,
+          affectedEnd: r.affected_end,
+          impactedReleases: typeof r.impacted_releases === "string" ? JSON.parse(r.impacted_releases) : (r.impacted_releases ?? []),
+          impactedPackages: typeof r.impacted_packages === "string" ? JSON.parse(r.impacted_packages) : (r.impacted_packages ?? []),
+          status: r.status,
+          recordedAt: r.recorded_at,
+          acknowledgedBy: r.acknowledged_by ?? null,
+          acknowledgedAt: r.acknowledged_at ?? null,
+          reviewerNotes: r.reviewer_notes ?? null
+        }));
+      });
+      res.status(200).json({ items: rows });
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
   // Ingest Targeted Source Correction (Marking Downstream Releases STALE)
   app.post("/api/v2/corrections/ingest", async (req: Request, res: Response) => {
     try {

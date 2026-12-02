@@ -44,9 +44,14 @@ export interface AppConfig {
   oidcPublicKeyPem: string;
   oidcAuthorizationEndpoint: string;
   oidcTokenEndpoint: string;
+  oidcEndSessionEndpoint: string;
   oidcClientId: string;
   oidcTenantClaim: string;
   oidcRoleClaim: string;
+  oidcMfaPolicy: "admins" | "all";
+  postLogoutRedirectAllowlist: string[];
+  sessionIdleTimeoutSeconds: number;
+  sessionAbsoluteTimeoutSeconds: number;
   structuredLogs: boolean;
   metricsAuthToken: string;
   alertWebhookUrl: string;
@@ -199,9 +204,17 @@ export function buildConfig(inputEnv: NodeJS.ProcessEnv): AppConfig {
     oidcPublicKeyPem: normalizePem(env.OIDC_PUBLIC_KEY_PEM),
     oidcAuthorizationEndpoint: env.OIDC_AUTHORIZATION_ENDPOINT || "",
     oidcTokenEndpoint: env.OIDC_TOKEN_ENDPOINT || "",
+    oidcEndSessionEndpoint: env.OIDC_END_SESSION_ENDPOINT || "",
     oidcClientId: env.OIDC_CLIENT_ID || "",
     oidcTenantClaim: env.OIDC_TENANT_CLAIM || "tenant_id",
     oidcRoleClaim: env.OIDC_ROLE_CLAIM || "role",
+    oidcMfaPolicy: (env.OIDC_MFA_POLICY || "").toLowerCase() === "all" ? "all" : "admins",
+    postLogoutRedirectAllowlist: (env.POST_LOGOUT_REDIRECT_ALLOWLIST || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+    sessionIdleTimeoutSeconds: Math.max(60, Math.min(86400, parseInt(env.SESSION_IDLE_TIMEOUT_SECONDS || "1800", 10) || 1800)),
+    sessionAbsoluteTimeoutSeconds: Math.max(300, Math.min(86400, parseInt(env.SESSION_ABSOLUTE_TIMEOUT_SECONDS || "28800", 10) || 28800)),
     structuredLogs:
       env.ABATE_STRUCTURED_LOGS === "1" ||
       env.ABATE_STRUCTURED_LOGS === "true" ||
@@ -348,7 +361,12 @@ export function loadConfig(): AppConfig {
     process.env.OIDC_PUBLIC_KEY_PEM || "",
     process.env.OIDC_AUTHORIZATION_ENDPOINT || "",
     process.env.OIDC_TOKEN_ENDPOINT || "",
+    process.env.OIDC_END_SESSION_ENDPOINT || "",
     process.env.OIDC_CLIENT_ID || "",
+    process.env.OIDC_MFA_POLICY || "",
+    process.env.POST_LOGOUT_REDIRECT_ALLOWLIST || "",
+    process.env.SESSION_IDLE_TIMEOUT_SECONDS || "",
+    process.env.SESSION_ABSOLUTE_TIMEOUT_SECONDS || "",
     process.env.AUTH_ISSUER || "",
     process.env.AUTH_AUDIENCE || "",
     process.env.CLIENT_URL || "",

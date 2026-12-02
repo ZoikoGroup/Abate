@@ -18,7 +18,7 @@ import {
   SetDispositionInput,
   type ControlDetailView
 } from "../contracts/control";
-import { materialHash, computeAllowedActions, exportEvidencePackage } from "../domains/control";
+import { materialHash, computeAllowedActions, exportEvidencePackage, evaluateSuggestion, assertVerificationConcludable } from "../domains/control";
 import { getReleaseTx } from "../domains/privacy";
 import { resolvePolicy, recordDecisionEnvelope } from "../domains/lifecycle";
 import { getHeader, parseLimit } from "./helpers";
@@ -562,7 +562,16 @@ export function registerControlRoutes(app: Express): void {
         const evalId = crypto.randomUUID();
         await tx.q(
           "INSERT INTO evaluation (id, tenant_id, intervention_id, plan, baseline_release_id, post_release_id, adjacent_release_ids, series_break) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-          [evalId, who.tenantId, control.id, input, input.baselineReleaseId, input.postReleaseId || null, input.adjacentReleaseIds, input.seriesBreak]
+          [
+            evalId,
+            who.tenantId,
+            control.id,
+            JSON.stringify(input),
+            input.baselineReleaseId,
+            input.postReleaseId || null,
+            JSON.stringify(input.adjacentReleaseIds ?? []),
+            input.seriesBreak
+          ]
         );
 
         await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["VERIFYING", control.id]);
@@ -602,6 +611,46 @@ export function registerControlRoutes(app: Express): void {
           throw new AppError("CONFLICT", "No verification plan found. Must pin plan before concluding.");
         }
         const evaluation = eRes.rows[0];
+        const effectivePostReleaseId = input.postReleaseId || evaluation.post_release_id || null;
+        const planObj = typeof evaluation.plan === "string"
+          ? (() => { try { return JSON.parse(evaluation.plan); } catch { return {}; } })()
+          : (evaluation.plan || {});
+        const adjacentIds: string[] = Array.isArray(evaluation.adjacent_release_ids)
+          ? evaluation.adjacent_release_ids
+          : (typeof evaluation.adjacent_release_ids === "string"
+            ? (() => { try { return JSON.parse(evaluation.adjacent_release_ids); } catch { return []; } })()
+            : []);
+
+        let transferOfRisk = false;
+        if (evaluation.baseline_release_id && effectivePostReleaseId && adjacentIds.length > 0) {
+          const baseArt = await getReleaseTx(tx, evaluation.baseline_release_id);
+          const postArt = await getReleaseTx(tx, effectivePostReleaseId);
+          const adjRaw = await Promise.all(adjacentIds.map((id) => getReleaseTx(tx, id)));
+          const adjArts = adjRaw
+            .filter((a): a is NonNullable<typeof a> => Boolean(a))
+            .map((a) => ({ status: String(a.status || "RELEASED"), value: a.status === "RELEASED" && a.value !== null && a.value !== undefined ? Number(a.value) : null }));
+          if (baseArt && postArt && adjArts.length > 0) {
+            const suggestion = evaluateSuggestion(
+              {
+                direction: planObj.direction || "DECREASE",
+                criteria: typeof planObj.criteria === "number" ? planObj.criteria : 0,
+                adjacentTolerance: typeof planObj.adjacentTolerance === "number" ? planObj.adjacentTolerance : 5.0,
+                seriesBreak: Boolean(evaluation.series_break)
+              },
+              { status: String(baseArt.status || "RELEASED"), value: baseArt.status === "RELEASED" && baseArt.value !== null && baseArt.value !== undefined ? Number(baseArt.value) : null },
+              { status: String(postArt.status || "RELEASED"), value: postArt.status === "RELEASED" && postArt.value !== null && postArt.value !== undefined ? Number(postArt.value) : null },
+              adjArts
+            );
+            transferOfRisk = Boolean(suggestion.transferOfRiskFlag);
+          }
+        }
+
+        assertVerificationConcludable({
+          outcome: input.outcome,
+          postReleaseId: effectivePostReleaseId,
+          seriesBreak: Boolean(evaluation.series_break),
+          transferOfRisk
+        });
 
         const now = new Date().toISOString();
         await tx.q(

@@ -31,6 +31,7 @@ import {
 } from "../../api/client";
 import { getSectorUi, getSectorVocabulary, isSectorPackActive, labelFor } from "../../utils/vocabulary";
 import { StateView } from "../StateView";
+import { CorrectionBanner } from "../CorrectionBanner";
 import { HazardWorkspaceCard } from "./hazards/HazardWorkspaceCard";
 import { HazardCausesCard } from "./hazards/HazardCausesCard";
 import { HazardControlLifecycleCard } from "./hazards/HazardControlLifecycleCard";
@@ -936,6 +937,15 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
               }
             }}
           />
+
+          {hazardDetail?.originatingRelease?.status === "STALE" && (
+            <CorrectionBanner
+              revisionNumber={2}
+              supersededAt={hazardDetail.originatingRelease.supersededAt || hazardDetail.originatingRelease.asOf || "2026-01-01T00:00:00.000Z"}
+              reason={hazardDetail.originatingRelease.reason || "The originating release for this hazard was marked STALE by a late ledger correction. Prior evidence packages remain preserved and superseded; re-verify with a fresh release."}
+              auditRef={`release/${hazardDetail.originatingRelease.releaseId}`}
+            />
+          )}
 
           <HazardCausesCard
             causes={hazardDetail?.causes || []}

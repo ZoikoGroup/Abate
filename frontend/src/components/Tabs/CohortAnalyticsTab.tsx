@@ -15,6 +15,7 @@ import {
 } from "../../api/client";
 import { getSectorVocabulary } from "../../utils/vocabulary";
 import { StateView } from "../StateView";
+import { CorrectionBanner } from "../CorrectionBanner";
 
 interface CohortAnalyticsTabProps {
   currentTenant: typeof PRESET_TENANTS[0];
@@ -554,6 +555,15 @@ export function CohortAnalyticsTab({ currentTenant, token, sectorProfile }: Coho
               )}
             </div>
           </div>
+
+          {activeRelease.status === "STALE" && (
+            <CorrectionBanner
+              revisionNumber={2}
+              supersededAt={activeRelease.supersededAt || activeRelease.asOf || "2026-01-01T00:00:00.000Z"}
+              reason={activeRelease.reason || "A late source correction overlapped this measurement window. Historical release artifacts remain preserved; review or issue a superseding release."}
+              auditRef={`release/${activeRelease.releaseId}`}
+            />
+          )}
 
           {activeRelease.status === "RELEASED" ? (
             <div className="release-grid">
