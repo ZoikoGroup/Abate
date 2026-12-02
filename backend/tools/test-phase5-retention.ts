@@ -18,9 +18,13 @@ import crypto from "node:crypto";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
 import { seedTwoTenants } from "../src/fixtures/seed";
 import { createDevToken, authenticate, resolveActor } from "../src/domains/tenant/auth";
-import { checkPgHealth, withMigrator, withTenant } from "../src/platform/db/with-tenant";
+import { checkPgHealth, withMigrator, withTenant, withProtectedCompute, withReleaseCompiler } from "../src/platform/db/with-tenant";
 import { publishPackVersion } from "../src/domains/lifecycle/jurisdiction";
 import { resolveEffectivePack } from "../src/domains/lifecycle/policy";
+import { resolvePolicy } from "../src/domains/lifecycle/resolve";
+import { issuePackage } from "../src/domains/lifecycle/evidence-pack";
+import { recordCorrection, acknowledgeCorrection } from "../src/domains/lifecycle/corrections";
+import { validateSectorPack } from "../src/domains/lifecycle/sector-pack";
 import {
   setRetentionClass,
   placeLegalHold,
@@ -433,6 +437,190 @@ async function main() {
     const policyBlocked = featureAllowed("analytics.query", baseEnt, restrictedPolicy);
     assert.strictEqual(policyBlocked.allowed, false);
     assert.strictEqual(policyBlocked.reason, "POLICY_RESTRICTED");
+  });
+
+  // Test 11: Expired pack blocks new compliance-specific claim while unaffected generic workflows continue (Phase 5 Exit Proof)
+  await runTest("Test 11: Expired jurisdiction pack blocks new compliance-specific claim while unaffected generic workflows continue", async () => {
+    const expPackKey = `expired-compliance-pack-${crypto.randomUUID().slice(0, 8)}`;
+    await withMigrator(async (tx) => {
+      await publishPackVersion(tx, {
+        ...packMeta,
+        packKey: expPackKey,
+        version: 1,
+        effectiveFrom: "2024-01-01T00:00:00.000Z",
+        content: packContent(90)
+      });
+      // Close out v1 effective window strictly in the past -> EXPIRED
+      await tx.q(
+        `UPDATE policy_pack SET effective_to = $1 WHERE pack_key = $2 AND version = $3`,
+        ["2025-01-01T00:00:00.000Z", expPackKey, 1]
+      );
+    });
+    await withTenant(tenantAId, async (tx) => {
+      await tx.q(
+        `INSERT INTO tenant_policy_binding (tenant_id, pack_key, pack_version, applies_to, bound_from, bound_to)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [tenantAId, expPackKey, 1, JSON.stringify({ feature: [expPackKey] }), "2024-01-01T00:00:00.000Z", null]
+      );
+
+      const resolved = await resolvePolicy(tx, {
+        tenantId: tenantAId,
+        feature: expPackKey,
+        at: new Date("2026-06-01T00:00:00.000Z")
+      });
+      assert.ok(resolved.restricted.includes(expPackKey), "Expired pack must appear in restricted list");
+      assert.strictEqual(resolved.applied.some((p) => p.key === expPackKey), false, "Expired pack must not be applied");
+
+      const ent = getDefaultEntitlements(tenantAId);
+      const claimDecision = featureAllowed(expPackKey, { ...ent, features: [...ent.features, expPackKey] }, resolved);
+      assert.strictEqual(claimDecision.allowed, false, "Compliance claim tied to expired pack must be blocked");
+      assert.strictEqual(claimDecision.reason, "POLICY_RESTRICTED");
+
+      // Unaffected generic workflow (e.g. evidence.export / lifecycle.retention) continues
+      const genericDecision = featureAllowed("evidence.export", ent, resolved);
+      assert.strictEqual(genericDecision.allowed, true, "Unaffected generic workflow must continue when an unrelated pack expires");
+    });
+  });
+
+  // Test 12: Late correction after closure supersedes cleanly, preserves original cutoff, and records reviewer follow-up (Phase 5 Exit Proof)
+  await runTest("Test 12: Late correction after closure supersedes evidence package cleanly, preserves original cutoff, and records reviewer follow-up", async () => {
+    const corrRecordId = `late-corr-${crypto.randomUUID().slice(0, 8)}`;
+    const releaseId = crypto.randomUUID();
+    const pStart = daysAgo(20, 0);
+    const pEnd = daysAgo(1, 23);
+
+    // 1. Ingest rev 1 inside window
+    await ingestBatch({
+      who: whoA,
+      actor: actorA,
+      batch: {
+        connectionId: connAId,
+        batchId: `batch-corr-r1-${crypto.randomUUID()}`,
+        items: [workItem(corrRecordId, 10)]
+      }
+    });
+
+    // 2. Seed released artifact overlapping rev 1 via least-privilege roles, a closed hazard referencing it, and issue evidence package
+    const hazardId = crypto.randomUUID();
+    const snapId = crypto.randomUUID();
+    const decId = crypto.randomUUID();
+    await withProtectedCompute(tenantAId, async (tx) => {
+      await tx.q(
+        `INSERT INTO metric_snapshot (
+           id, tenant_id, metric_id, metric_version, cohort_ref, period_start, period_end,
+           source_cutoff, code_digest, membership_version, value, quality, contributor_count, lineage
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+        [
+          snapId, tenantAId, "BOUNDARY_INTRUSION_SHARE", 1, "cohort:p5-late-corr", pStart, pEnd,
+          pEnd, "sha256-p5-corr", "1", 21.5, "VALID", 16, JSON.stringify({})
+        ]
+      );
+    });
+    await withReleaseCompiler(tenantAId, async (tx) => {
+      await tx.q(
+        `INSERT INTO privacy_decision (id, tenant_id, semantic_query_hash, outcome, reason_code, policy_version)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [decId, tenantAId, `p5-corr-${releaseId}`, "RELEASED", "APPROVED", "v1.0"]
+      );
+      await tx.q(
+        `INSERT INTO privacy_release (id, tenant_id, decision_id, snapshot_id, metric_id, metric_version, release_class, status, plane)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [releaseId, tenantAId, decId, snapId, "BOUNDARY_INTRUSION_SHARE", 1, "CLASS_B", "RELEASED", "A"]
+      );
+      await tx.q(
+        `INSERT INTO released_artifact (release_id, tenant_id, metric_id, metric_version, value, unit, period_start, period_end, quality, interpretation, status, artifact_hash, plane)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+        [releaseId, tenantAId, "BOUNDARY_INTRUSION_SHARE", 1, 21.5, "percent", pStart, pEnd, "VALID", "Closed cycle artifact", "RELEASED", `hash-${releaseId}`, "A"]
+      );
+    });
+    await withTenant(tenantAId, async (tx) => {
+      await tx.q(
+        `INSERT INTO hazard (id, tenant_id, title, owner_principal_id, originating_release_id, disposition, version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [hazardId, tenantAId, "Closed cycle hazard for late-correction proof", actorA.principalId, releaseId, "CONTROLLED", 1]
+      );
+    });
+
+    const issued = await withTenant(tenantAId, async (tx) =>
+      issuePackage(tx, {
+        hazardId,
+        classification: "CONFIDENTIAL",
+        issuerPrincipalId: actorA.principalId
+      })
+    );
+    const originalCutoff = issued.cutoff;
+    const originalManifestHash = issued.manifestHash;
+
+    // 3. Ingest late correction rev 2 after closure
+    await ingestBatch({
+      who: whoA,
+      actor: actorA,
+      batch: {
+        connectionId: connAId,
+        batchId: `batch-corr-r2-${crypto.randomUUID()}`,
+        items: [{ ...workItem(corrRecordId, 10), revision: 2, endUtc: daysAgo(10, 12) }]
+      }
+    });
+
+    const corr = await recordCorrection({
+      who: whoA,
+      actor: actorA,
+      idempotencyKey: `idem-corr-${crypto.randomUUID()}`,
+      input: { connectionId: connAId, sourceRecordId: corrRecordId, revision: 2 }
+    });
+    assert.strictEqual(corr.body.status, "STALE_MARKED");
+    assert.ok(corr.body.impactedReleases.includes(releaseId), "Overlapping release must be marked STALE");
+    assert.ok(corr.body.impactedPackages.includes(issued.id), "Issued package containing release must be SUPERSEDED");
+
+    // Verify original package cutoff & manifest hash are preserved (history never rewritten)
+    const pkgRow = await withTenant(tenantAId, async (tx) =>
+      (await tx.q("SELECT * FROM evidence_package WHERE id = $1", [issued.id])).rows[0]
+    );
+    assert.strictEqual(pkgRow.state, "SUPERSEDED");
+    assert.strictEqual(new Date(pkgRow.cutoff).toISOString(), new Date(originalCutoff).toISOString(), "Original export cutoff must be preserved");
+    assert.strictEqual(pkgRow.manifest_hash, originalManifestHash, "Original manifest hash must remain intact");
+
+    // 4. Reviewer follow-up acknowledges late correction; duplicate ack fails with CONFLICT
+    const ack = await acknowledgeCorrection({
+      who: whoA,
+      actor: actorA,
+      correctionId: corr.body.id,
+      idempotencyKey: `idem-ack-${crypto.randomUUID()}`,
+      input: { reviewerNotes: "Reviewed post-closure revision; superseding release queued" }
+    });
+    assert.strictEqual(ack.body.status, "ACKNOWLEDGED");
+    await assert.rejects(
+      () => acknowledgeCorrection({
+        who: whoA,
+        actor: actorA,
+        correctionId: corr.body.id,
+        idempotencyKey: `idem-ack-dup-${crypto.randomUUID()}`,
+        input: { reviewerNotes: "Duplicate acknowledgement" }
+      }),
+      isCode("CONFLICT")
+    );
+  });
+
+  // Test 13: Sector pack cannot lower privacy floor or expand AI authority (Phase 5 §2/§7 Lab)
+  await runTest("Test 13: Sector pack attempting to lower privacy floor (n < 10) or expand AI authority is rejected at validation time", () => {
+    assert.throws(
+      () => validateSectorPack({
+        sector: "CUSTOM_BAD",
+        packKey: "sector-custom-bad",
+        displayName: "Invalid Pack",
+        status: "PREVIEW",
+        workItemNoun: "Case",
+        workItemNounPlural: "Cases",
+        unitNoun: "Group",
+        demandWindows: ["PEAK"],
+        forbidden: [],
+        cannotOverride: [],
+        claimScope: [],
+        privacyFloor: 5
+      } as any),
+      /privacy|floor|cannotOverride/i,
+      "Sector pack lowering privacy floor must be rejected"
+    );
   });
 
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);

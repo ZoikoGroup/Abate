@@ -29,10 +29,11 @@ import { validateOutput } from "../src/domains/ai/validate";
 import { DEFAULT_AI_USE_CASES } from "../src/domains/ai/run";
 import type { ContextItem } from "../src/domains/ai/retrieve";
 import { mintGrant, verifyGrant, paramHashOf } from "../src/domains/actions/grant";
-import { createActionAttempt, dispatchAttempt } from "../src/domains/actions/dispatch";
+import { createActionAttempt, dispatchAttempt, reconcileUnknownOutcome, toolProviders } from "../src/domains/actions/dispatch";
 import { setKillSwitch } from "../src/domains/ai/kill-switch";
 import { AppError } from "../src/platform/errors";
 import { app } from "../src/index";
+import { expressCall } from "./simulate-30d-http";
 
 console.log("\x1b[36m=== Abate Task Runner: test-phase6-ai (BE-008 Bounded AI Assistance & Safety Interventions) ===\x1b[0m\n");
 
@@ -563,6 +564,191 @@ async function main() {
       "Provider in disallowed region must fail closed with UNAVAILABLE"
     );
     assert.strictEqual(generateInvoked, false, "Wrong-region provider generate() must never be invoked");
+  });
+
+  // Test 16: Timeout after provider acceptance -> UNKNOWN_OUTCOME -> reconcile via receipt with zero duplicate effect (Phase 6 Exit Proof)
+  await runTest("Test 16: Timeout after provider acceptance records UNKNOWN_OUTCOME, blocks blind retry, and reconciles with providerSendCount === 1", async () => {
+    let providerSendCount = 0;
+    const providerReceipts = new Map<string, { messageId: string; status: "DELIVERED" | "NOT_FOUND" }>();
+    const toolName = "timeout_then_reconcile_tool";
+    toolProviders[toolName] = {
+      async send(_params, options) {
+        providerSendCount++;
+        // Provider ACCEPTS and records the effect, then network times out before caller receives HTTP response
+        providerReceipts.set(options.idempotencyKey, { messageId: "rcpt-accepted-001", status: "DELIVERED" });
+        throw new Error("ETIMEDOUT: socket hung up after provider accepted payload");
+      },
+      async lookupReceipt(idempotencyKey) {
+        return providerReceipts.get(idempotencyKey) ?? { messageId: "", status: "NOT_FOUND" };
+      }
+    };
+
+    try {
+      const hz = await expressCall("POST", "/api/v2/hazards", {
+        token: tokenA,
+        body: { title: "Reconcile timeout test hazard", originatingReleaseId: "00000000-0000-4000-a003-000000000001" }
+      });
+      const cause = await expressCall("POST", `/api/v2/hazards/${hz.body.id}/causes`, {
+        token: tokenA,
+        body: { statement: "Timeout test organizational cause" }
+      });
+      await expressCall("POST", `/api/v2/hazards/${hz.body.id}/causes/${cause.body.id}/review`, {
+        token: tokenA,
+        body: { status: "REVIEWED_ACCEPTED" }
+      });
+      const ctrl = await expressCall("POST", "/api/v2/controls", {
+        token: tokenA,
+        body: {
+          hazardId: hz.body.id,
+          causeId: cause.body.id,
+          scope: "Reconcile Scope",
+          objective: "Reconcile Objective",
+          dueDate: "2026-07-01",
+          verificationPlan: { direction: "DECREASE", criteria: 10, adjacentTolerance: 5 }
+        }
+      });
+      await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/approve`, {
+        token: tokenA,
+        headers: { "if-match": "1" },
+        body: {}
+      });
+      const approvalRow = await withTenant(tenantAId, async (tx) =>
+        (await tx.q("SELECT id FROM approval WHERE intervention_id = $1 ORDER BY approved_at DESC LIMIT 1", [ctrl.body.id])).rows[0]
+      );
+      const approvalId = approvalRow.id;
+
+      const params = { message: "Notify risk owner once" };
+      const attempt = await withTenant(tenantAId, async (tx) =>
+        createActionAttempt(tx, { tool: toolName, target: "risk-team", params, resourceVersion: 1, approvalRef: approvalId })
+      );
+
+      // 1. Dispatch hits timeout AFTER provider accepted -> state UNKNOWN_OUTCOME
+      const res1 = await dispatchAttempt(tenantAId, attempt.id, params);
+      assert.strictEqual(res1.state, "UNKNOWN_OUTCOME");
+      assert.strictEqual(providerSendCount, 1);
+
+      // 2. Blind re-dispatch is strictly blocked with CONFLICT (no duplicate send!)
+      await assert.rejects(() => dispatchAttempt(tenantAId, attempt.id, params), isCode("CONFLICT"));
+      assert.strictEqual(providerSendCount, 1, "Blind retry must NEVER invoke provider a second time");
+
+      // 3. Reconcile against provider receipt -> settles to SUCCEEDED with providerSendCount STILL === 1
+      const reconciled = await reconcileUnknownOutcome(tenantAId, attempt.id);
+      assert.strictEqual(reconciled.state, "SUCCEEDED");
+      assert.strictEqual(reconciled.receipt?.messageId, "rcpt-accepted-001");
+      assert.strictEqual(reconciled.receipt?.reconciled, true);
+      assert.strictEqual(providerSendCount, 1, "Reconciliation must cause zero duplicate external effects");
+    } finally {
+      delete toolProviders[toolName];
+    }
+  });
+
+  // Test 17: Full manual control cycle completes end-to-end with AI kill switch active & provider completely disabled (Phase 6 Exit Proof)
+  await runTest("Test 17: Full manual control cycle completes end-to-end with AI provider disabled and all_ai kill switch active", async () => {
+    await withTenant(tenantAId, async (tx) => {
+      await setKillSwitch(tx, "all_ai", true, "ops.test", "Prove deterministic manual cycle works with AI off");
+    });
+
+    try {
+      // Confirm AI is genuinely disabled
+      await assert.rejects(
+        () => withTenant(tenantAId, async (tx) =>
+          runAiUseCase(tx, actorA, "explain_release", {
+            contextRefs: [{ type: "RELEASE", id: "00000000-0000-4000-a003-000000000001" }],
+            question: "Explain this cohort release."
+          })
+        ),
+        isCode("UNAVAILABLE")
+      );
+
+      // Walk the entire manual control cycle via HTTP endpoints with AI completely OFF
+      const hz = await expressCall("POST", "/api/v2/hazards", {
+        token: tokenA,
+        body: { title: "Manual cycle with AI disabled", originatingReleaseId: "00000000-0000-4000-a003-000000000001" }
+      });
+      assert.strictEqual(hz.status, 201);
+
+      const cause = await expressCall("POST", `/api/v2/hazards/${hz.body.id}/causes`, {
+        token: tokenA,
+        body: { statement: "Manual organizational cause identified without AI" }
+      });
+      assert.strictEqual(cause.status, 201);
+
+      const reviewed = await expressCall("POST", `/api/v2/hazards/${hz.body.id}/causes/${cause.body.id}/review`, {
+        token: tokenA,
+        body: { status: "REVIEWED_ACCEPTED" }
+      });
+      assert.strictEqual(reviewed.status, 200);
+
+      const ctrl = await expressCall("POST", "/api/v2/controls", {
+        token: tokenA,
+        body: {
+          hazardId: hz.body.id,
+          causeId: cause.body.id,
+          scope: "Litigation Practice",
+          objective: "Manual rota rebalance",
+          dueDate: "2026-08-01",
+          verificationPlan: { direction: "DECREASE", criteria: 10, adjacentTolerance: 5 }
+        }
+      });
+      assert.strictEqual(ctrl.status, 201);
+
+      const approved = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/approve`, {
+        token: tokenA,
+        headers: { "if-match": "1" },
+        body: {}
+      });
+      assert.strictEqual(approved.status, 200);
+      assert.strictEqual(approved.body.state, "APPROVED");
+
+      const impl = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/implementation`, {
+        token: tokenA,
+        body: { kind: "MANUAL", completedOn: "2026-06-20", evidenceRefs: ["manual://rota-sheet-v1"] }
+      });
+      assert.strictEqual(impl.status, 201);
+      assert.strictEqual(impl.body.state, "IMPLEMENTED");
+
+      const pin = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/verification/pin`, {
+        token: tokenA,
+        body: {
+          baselineReleaseId: "00000000-0000-4000-a003-000000000001",
+          postReleaseId: "00000000-0000-4000-a003-000000000001",
+          adjacentReleaseIds: [],
+          direction: "DECREASE",
+          criteria: 10,
+          adjacentTolerance: 5,
+          seriesBreak: false
+        }
+      });
+      assert.strictEqual(pin.status, 201);
+
+      const concluded = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/verification/conclude`, {
+        token: tokenA,
+        body: {
+          outcome: "EFFECTIVE",
+          residualRisk: "Verified manually with AI off",
+          postReleaseId: "00000000-0000-4000-a003-000000000001"
+        }
+      });
+      assert.strictEqual(concluded.status, 200);
+      assert.strictEqual(concluded.body.state, "CLOSED");
+
+      const disp = await expressCall("POST", `/api/v2/hazards/${hz.body.id}/disposition`, {
+        token: tokenA,
+        body: { disposition: "VERIFIED_CLOSURE", rationale: "Manual cycle complete", residualRisk: "Low", reviewDate: "2026-09-01" }
+      });
+      assert.strictEqual(disp.status, 200);
+
+      const exported = await expressCall("POST", `/api/v2/hazards/${hz.body.id}/evidence-package`, {
+        token: tokenA,
+        body: {}
+      });
+      assert.strictEqual(exported.status, 200);
+      assert.ok(exported.body.manifest?.manifestHash, "Evidence package must seal cleanly with AI disabled");
+    } finally {
+      await withTenant(tenantAId, async (tx) => {
+        await setKillSwitch(tx, "all_ai", false, "ops.test", "Reset all_ai kill switch after Test 17");
+      });
+    }
   });
 
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);

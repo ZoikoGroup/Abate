@@ -7,14 +7,19 @@ import {
   fetchOidcConfig,
   fetchCurrentPrincipal,
   fetchTenants,
+  fetchAuthTenants,
+  selectAuthTenant,
   fetchTenantSectorProfile,
   exchangeOidcAuth,
   logoutSession,
+  logoutAllSessions,
   createPkceAuthorizationParams,
   requestSuperAdminToken,
   COOKIE_SESSION_TOKEN,
   PRESET_TENANTS,
   type OidcConfig,
+  type AuthTenantChoice,
+  type AcceptInvitationResult,
   type TenantSectorProfile,
   type TenantWorkspaceItem,
   type SystemHealth,
@@ -25,6 +30,10 @@ import {
 } from "./api/client";
 import { Navbar } from "./components/Navbar";
 import { LoginScreen } from "./components/LoginScreen";
+import { TenantSelectScreen } from "./components/TenantSelectScreen";
+import { AccessDeniedScreen } from "./components/AccessDeniedScreen";
+import { AcceptInviteScreen } from "./components/AcceptInviteScreen";
+import { DemoRequestScreen } from "./components/DemoRequestScreen";
 import { StateView } from "./components/StateView";
 import { OrganizationsTab } from "./components/Tabs/OrganizationsTab";
 import { getSectorUi, isSectorPackActive } from "./utils/vocabulary";
@@ -78,7 +87,35 @@ function parseTabFromHash(): TabKey | null {
   return VALID_TAB_KEYS.includes(candidate) ? candidate : null;
 }
 
+type AuthViewMode = "workspace" | "select_tenant" | "access_denied" | "accept_invite" | "request_demo";
+
+function detectInitialAuthView(): { mode: AuthViewMode; inviteToken: string } {
+  if (typeof window === "undefined") return { mode: "workspace", inviteToken: "" };
+  const params = new URLSearchParams(window.location.search);
+  const inviteParam = params.get("invite") || params.get("token") || "";
+  const p = window.location.pathname;
+  const h = window.location.hash;
+  if (p === "/accept-invite" || h === "#accept-invite" || inviteParam) {
+    return { mode: "accept_invite", inviteToken: inviteParam };
+  }
+  if (p === "/request-demo" || h === "#request-demo") {
+    return { mode: "request_demo", inviteToken: "" };
+  }
+  if (p === "/access-denied" || h === "#access-denied") {
+    return { mode: "access_denied", inviteToken: "" };
+  }
+  if (p === "/select-tenant" || h === "#select-tenant") {
+    return { mode: "select_tenant", inviteToken: "" };
+  }
+  return { mode: "workspace", inviteToken: "" };
+}
+
 export default function App() {
+  const initialAuth = detectInitialAuthView();
+  const [authView, setAuthView] = useState<AuthViewMode>(initialAuth.mode);
+  const [initialInviteToken, setInitialInviteToken] = useState<string>(initialAuth.inviteToken);
+  const [authTenantChoices, setAuthTenantChoices] = useState<AuthTenantChoice[]>([]);
+  const [accessDeniedReason, setAccessDeniedReason] = useState<string | null>(null);
   const [activeTenantId, setActiveTenantId] = useState(PRESET_TENANTS[0].id);
   const [activeRole, setActiveRole] = useState("RISK_OWNER");
   const [activeTab, setActiveTabState] = useState<TabKey>(() => parseTabFromHash() || "organizations");
@@ -118,6 +155,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const oidcConfigRef = useRef<OidcConfig | null>(null);
+  const cookieSessionActiveRef = useRef(false);
 
   const devTokenEnabled = oidcConfig ? oidcConfig.devTokenEnabled : true;
   const isNavAllowed = (navKey: string): boolean => !allowedNav || allowedNav.includes(navKey);
@@ -141,17 +179,39 @@ export default function App() {
 
   useEffect(() => {
     const onPopState = () => {
+      if (sessionStorage.getItem("abate_logged_out") === "1") {
+        setToken(null);
+        setAuthenticatedSubject(null);
+        setTenantInfo(null);
+        setOrganizations([]);
+        setAuditEvents([]);
+        setExplicitLoginScreen(true);
+        setRequiresOidcLogin(true);
+        return;
+      }
       setShowDemoConsole(
         window.location.pathname.startsWith("/demo") || window.location.hash === "#demo"
       );
+      const next = detectInitialAuthView();
+      if (next.mode !== "workspace") {
+        setAuthView(next.mode);
+        if (next.inviteToken) setInitialInviteToken(next.inviteToken);
+      }
       const fromHash = parseTabFromHash();
       if (fromHash) setActiveTabState(fromHash);
     };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted && sessionStorage.getItem("abate_logged_out") === "1") {
+        window.location.replace("/login");
+      }
+    };
     window.addEventListener("popstate", onPopState);
     window.addEventListener("hashchange", onPopState);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       window.removeEventListener("popstate", onPopState);
       window.removeEventListener("hashchange", onPopState);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }, []);
 
@@ -278,11 +338,12 @@ export default function App() {
 
   // Initial load & persona change refresh (in OIDC mode, role/tenant selection comes from the IdP claim)
   useEffect(() => {
+    if (cookieSessionActiveRef.current) return;
     let cancelled = false;
     void Promise.resolve().then(async () => {
       if (cancelled) return;
       const authCfg = await fetchSystemMetadata();
-      if (cancelled) return;
+      if (cancelled || cookieSessionActiveRef.current) return;
       await fetchTenantData(activeTenantId, activeRole, authCfg);
     });
     return () => {
@@ -291,10 +352,12 @@ export default function App() {
   }, [fetchSystemMetadata, fetchTenantData, activeTenantId, activeRole]);
 
   const handleSelectTenant = (tenantId: string) => {
+    cookieSessionActiveRef.current = false;
     setActiveTenantId(tenantId);
   };
 
   const handleSelectRole = (role: string) => {
+    cookieSessionActiveRef.current = false;
     setActiveRole(role);
   };
 
@@ -327,13 +390,81 @@ export default function App() {
     setOidcLoginError(null);
     try {
       await exchangeOidcAuth({ idToken: raw });
+      sessionStorage.removeItem("abate_logged_out");
       setExplicitLoginScreen(false);
+      // Check how many tenants this subject has active memberships in:
+      // 0 -> safe access-denied, 1 -> auto-skip into workspace, >1 -> tenant chooser
+      const tenantCheck = await fetchAuthTenants(COOKIE_SESSION_TOKEN).catch(() => null);
+      if (tenantCheck) {
+        if (tenantCheck.tenants.length === 0) {
+          setAccessDeniedReason("Your identity is authenticated, but you have no active workspace memberships.");
+          setAuthView("access_denied");
+          setRequiresOidcLogin(false);
+          return;
+        }
+        if (tenantCheck.tenants.length > 1 && !tenantCheck.autoSkip) {
+          setAuthenticatedSubject(tenantCheck.subject);
+          setToken(COOKIE_SESSION_TOKEN);
+          setAuthTenantChoices(tenantCheck.tenants);
+          setAuthView("select_tenant");
+          setRequiresOidcLogin(false);
+          return;
+        }
+      }
+      setAuthView("workspace");
       await fetchTenantData(activeTenantId, activeRole, oidcConfig);
     } catch (err: any) {
-      setOidcLoginError(err?.message || "OIDC verification failed.");
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+        setAccessDeniedReason(err.message);
+        setAuthView("access_denied");
+      } else {
+        setOidcLoginError(err?.message || "OIDC verification failed.");
+      }
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleChooseAuthTenant = async (chosenTenantId: string) => {
+    setLoading(true);
+    setOidcLoginError(null);
+    try {
+      const selected = await selectAuthTenant(chosenTenantId, token);
+      sessionStorage.removeItem("abate_logged_out");
+      cookieSessionActiveRef.current = true;
+      setActiveTenantId(selected.tenantId);
+      setActiveRole(selected.role);
+      setAuthView("workspace");
+      setExplicitLoginScreen(false);
+      setRequiresOidcLogin(false);
+      await loadTenantWorkspace(COOKIE_SESSION_TOKEN);
+    } catch (err: any) {
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+        setAccessDeniedReason(err.message);
+        setAuthView("access_denied");
+      } else {
+        setOidcLoginError(err?.message || "Could not switch tenant workspace.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleInviteAccepted = async (res: AcceptInvitationResult) => {
+    sessionStorage.removeItem("abate_logged_out");
+    cookieSessionActiveRef.current = true;
+    setActiveTenantId(res.tenantId);
+    setActiveRole(res.domainRole);
+    setAuthenticatedSubject(res.subject);
+    setToken(COOKIE_SESSION_TOKEN);
+    setAuthView("workspace");
+    setExplicitLoginScreen(false);
+    setRequiresOidcLogin(false);
+    setOidcLoginError(null);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", "/");
+    }
+    await loadTenantWorkspace(COOKIE_SESSION_TOKEN);
   };
 
   const handleTenantSignIn = async (tenantId: string, role: string, subject?: string) => {
@@ -342,12 +473,14 @@ export default function App() {
     try {
       const preset = PRESET_TENANTS.find((t) => t.id === tenantId) || PRESET_TENANTS[0];
       const tokenResp = await requestToken(tenantId, subject || preset.subject, role);
+      sessionStorage.removeItem("abate_logged_out");
       setActiveTenantId(tenantId);
       setActiveRole(role);
       setToken(tokenResp.token);
       setAuthenticatedSubject(tokenResp.subject);
       setSuperAdminToken(null);
       setSuperAdminOperator(null);
+      setAuthView("workspace");
       setExplicitLoginScreen(false);
       setRequiresOidcLogin(false);
       await loadTenantWorkspace(tokenResp.token);
@@ -363,10 +496,12 @@ export default function App() {
     setOidcLoginError(null);
     try {
       const resp = await requestSuperAdminToken(operator);
+      sessionStorage.removeItem("abate_logged_out");
       setSuperAdminToken(resp.token);
       setSuperAdminOperator(resp.operator);
       setToken(null);
       setAuthenticatedSubject(null);
+      setAuthView("workspace");
       setExplicitLoginScreen(false);
     } catch (err: any) {
       setOidcLoginError(err?.message || "Super Admin sign-in failed.");
@@ -376,24 +511,49 @@ export default function App() {
   };
 
   const handleExchangeSuperAdminJwt = async (jwt: string) => {
+    sessionStorage.removeItem("abate_logged_out");
     setSuperAdminToken(jwt.trim());
     setSuperAdminOperator("oidc-super-admin");
     setToken(null);
     setAuthenticatedSubject(null);
+    setAuthView("workspace");
     setExplicitLoginScreen(false);
   };
 
-  const handleSignOut = async () => {
-    await logoutSession();
+  const clearProtectedClientState = () => {
+    sessionStorage.setItem("abate_logged_out", "1");
+    cookieSessionActiveRef.current = false;
     setToken(null);
     setAuthenticatedSubject(null);
     setSuperAdminToken(null);
     setSuperAdminOperator(null);
     setTenantInfo(null);
+    setAvailableTenants([]);
+    setAuthTenantChoices([]);
+    setSectorProfile(null);
+    setAllowedNav(null);
+    setAllowedActions(undefined);
     setOrganizations([]);
     setAuditEvents([]);
+    setAuthView("workspace");
     setRequiresOidcLogin(true);
     setExplicitLoginScreen(true);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", "/login");
+    }
+  };
+
+  const handleSignOut = async () => {
+    const res = await logoutSession({ rpInitiated: !devTokenEnabled }).catch(() => ({ loggedOut: true, endSessionUrl: null }));
+    clearProtectedClientState();
+    if (res.endSessionUrl && typeof window !== "undefined") {
+      window.location.assign(res.endSessionUrl);
+    }
+  };
+
+  const handleSignOutEverywhere = async () => {
+    await logoutAllSessions(token).catch(() => null);
+    clearProtectedClientState();
   };
 
   if (showDemoConsole && devTokenEnabled) {
@@ -438,11 +598,51 @@ export default function App() {
         devTokenEnabled={devTokenEnabled}
         authenticatedSubject={authenticatedSubject}
         onSignOut={() => void handleSignOut()}
+        onSignOutEverywhere={() => void handleSignOutEverywhere()}
         availableTenants={availableTenants}
         activeTenantName={tenantInfo?.name || null}
       />
 
-      {explicitLoginScreen || (!devTokenEnabled && requiresOidcLogin) ? (
+      {authView === "request_demo" ? (
+        <DemoRequestScreen
+          onBackToSignIn={() => {
+            setAuthView("workspace");
+            setExplicitLoginScreen(true);
+            if (typeof window !== "undefined") window.history.replaceState(null, "", "/login");
+          }}
+        />
+      ) : authView === "accept_invite" ? (
+        <AcceptInviteScreen
+          initialToken={initialInviteToken}
+          devTokenEnabled={devTokenEnabled}
+          onAccepted={handleInviteAccepted}
+          onBackToSignIn={() => {
+            setAuthView("workspace");
+            setExplicitLoginScreen(true);
+            if (typeof window !== "undefined") window.history.replaceState(null, "", "/login");
+          }}
+        />
+      ) : authView === "access_denied" ? (
+        <AccessDeniedScreen
+          reason={accessDeniedReason}
+          onReturnToSignIn={() => {
+            setAccessDeniedReason(null);
+            setAuthView("workspace");
+            setExplicitLoginScreen(true);
+          }}
+          onRequestDemo={() => setAuthView("request_demo")}
+        />
+      ) : authView === "select_tenant" ? (
+        <TenantSelectScreen
+          subject={authenticatedSubject}
+          tenants={authTenantChoices}
+          currentTenantId={activeTenantId}
+          loading={loading}
+          error={oidcLoginError}
+          onSelectTenant={handleChooseAuthTenant}
+          onSignOut={() => void handleSignOut()}
+        />
+      ) : explicitLoginScreen || (!devTokenEnabled && requiresOidcLogin) ? (
         <LoginScreen
           devTokenEnabled={devTokenEnabled}
           oidcConfig={oidcConfig}
@@ -455,6 +655,8 @@ export default function App() {
           onExchangeOidcJwt={handleOidcJwtExchange}
           onExchangeSuperAdminJwt={handleExchangeSuperAdminJwt}
           onOpenDemo={devTokenEnabled ? () => handleToggleDemo(true) : undefined}
+          onOpenAcceptInvite={() => setAuthView("accept_invite")}
+          onOpenRequestDemo={() => setAuthView("request_demo")}
         />
       ) : (
         <>
@@ -624,144 +826,144 @@ export default function App() {
             )}
 
             <Suspense fallback={<StateView state={{ kind: "loading", message: "Loading workspace view..." }} />}>
-            {activeTab === "dashboard" && (
-              <DashboardTab
-                health={health}
-                info={info}
-                tenantInfo={tenantInfo}
-                sectorProfile={sectorProfile}
-                allowedNav={allowedNav}
-                organizationCount={organizations.length}
-                auditCount={auditEvents.length}
-                loading={loading}
-                errorMsg={errorMsg}
-                devTokenEnabled={devTokenEnabled}
-                onNavigate={(next) => setActiveTab(next as TabKey)}
-              />
-            )}
+              {activeTab === "dashboard" && (
+                <DashboardTab
+                  health={health}
+                  info={info}
+                  tenantInfo={tenantInfo}
+                  sectorProfile={sectorProfile}
+                  allowedNav={allowedNav}
+                  organizationCount={organizations.length}
+                  auditCount={auditEvents.length}
+                  loading={loading}
+                  errorMsg={errorMsg}
+                  devTokenEnabled={devTokenEnabled}
+                  onNavigate={(next) => setActiveTab(next as TabKey)}
+                />
+              )}
 
-            {activeTab === "constitutional" && (
-              <ConstitutionalTab health={health} info={info} />
-            )}
+              {activeTab === "constitutional" && (
+                <ConstitutionalTab health={health} info={info} />
+              )}
 
-            {activeTab === "isolation" && (
-              <IsolationTab
-                currentTenant={currentTenant}
-                token={token}
-                tenantInfo={tenantInfo}
-                organizations={organizations}
-              />
-            )}
+              {activeTab === "isolation" && (
+                <IsolationTab
+                  currentTenant={currentTenant}
+                  token={token}
+                  tenantInfo={tenantInfo}
+                  organizations={organizations}
+                />
+              )}
 
-            {activeTab === "organizations" && (
-              <OrganizationsTab
-                currentTenant={currentTenant}
-                token={token}
-                organizations={organizations}
-                sectorProfile={sectorProfile}
-                onSectorProfileChange={setSectorProfile}
-                onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
-              />
-            )}
+              {activeTab === "organizations" && (
+                <OrganizationsTab
+                  currentTenant={currentTenant}
+                  token={token}
+                  organizations={organizations}
+                  sectorProfile={sectorProfile}
+                  onSectorProfileChange={setSectorProfile}
+                  onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
+                />
+              )}
 
-            {activeTab === "tenant_admin" && (
-              <TenantAdminTab
-                currentTenant={currentTenant}
-                token={token}
-                organizations={organizations}
-                sectorProfile={sectorProfile}
-                allowedActions={allowedActions}
-                onSectorProfileChange={setSectorProfile}
-                onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
-              />
-            )}
+              {activeTab === "tenant_admin" && (
+                <TenantAdminTab
+                  currentTenant={currentTenant}
+                  token={token}
+                  organizations={organizations}
+                  sectorProfile={sectorProfile}
+                  allowedActions={allowedActions}
+                  onSectorProfileChange={setSectorProfile}
+                  onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
+                />
+              )}
 
-            {activeTab === "ingestion" && (
-              <IngestionTab
-                currentTenant={currentTenant}
-                token={token}
-                sectorProfile={sectorProfile}
-                onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
-              />
-            )}
+              {activeTab === "ingestion" && (
+                <IngestionTab
+                  currentTenant={currentTenant}
+                  token={token}
+                  sectorProfile={sectorProfile}
+                  onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
+                />
+              )}
 
-            {activeTab === "analytics" && (
-              <CohortAnalyticsTab
-                currentTenant={currentTenant}
-                token={token}
-                sectorProfile={sectorProfile}
-              />
-            )}
+              {activeTab === "analytics" && (
+                <CohortAnalyticsTab
+                  currentTenant={currentTenant}
+                  token={token}
+                  sectorProfile={sectorProfile}
+                />
+              )}
 
-            {activeTab === "hazards" && (
-              <HazardControlTab
-                currentTenant={currentTenant}
-                token={token}
-                sectorProfile={sectorProfile}
-              />
-            )}
+              {activeTab === "hazards" && (
+                <HazardControlTab
+                  currentTenant={currentTenant}
+                  token={token}
+                  sectorProfile={sectorProfile}
+                />
+              )}
 
-            {activeTab === "retention" && (
-              <RetentionTab
-                currentTenant={currentTenant}
-                token={token}
-              />
-            )}
+              {activeTab === "retention" && (
+                <RetentionTab
+                  currentTenant={currentTenant}
+                  token={token}
+                />
+              )}
 
-            {activeTab === "ai" && (
-              <BoundedAiTab
-                currentTenant={currentTenant}
-                token={token}
-                devTokenEnabled={devTokenEnabled}
-              />
-            )}
+              {activeTab === "ai" && (
+                <BoundedAiTab
+                  currentTenant={currentTenant}
+                  token={token}
+                  devTokenEnabled={devTokenEnabled}
+                />
+              )}
 
-            {activeTab === "outcomes" && (
-              <OutcomesAiChangeTab
-                currentTenant={currentTenant}
-                token={token}
-              />
-            )}
+              {activeTab === "outcomes" && (
+                <OutcomesAiChangeTab
+                  currentTenant={currentTenant}
+                  token={token}
+                />
+              )}
 
-            {activeTab === "sector" && sectorProfile && isSectorPackActive(sectorProfile) && (
-              <SectorPackTab
-                key={sectorProfile.sectorKey}
-                currentTenant={currentTenant}
-                token={token}
-                sectorProfile={sectorProfile}
-              />
-            )}
+              {activeTab === "sector" && sectorProfile && isSectorPackActive(sectorProfile) && (
+                <SectorPackTab
+                  key={sectorProfile.sectorKey}
+                  currentTenant={currentTenant}
+                  token={token}
+                  sectorProfile={sectorProfile}
+                />
+              )}
 
-            {activeTab === "operations" && (
-              <OperationsTab
-                currentTenant={currentTenant}
-                token={token}
-                devTokenEnabled={devTokenEnabled}
-              />
-            )}
+              {activeTab === "operations" && (
+                <OperationsTab
+                  currentTenant={currentTenant}
+                  token={token}
+                  devTokenEnabled={devTokenEnabled}
+                />
+              )}
 
-            {activeTab === "outbox" && (
-              <OutboxTab
-                token={token}
-                currentTenant={currentTenant}
-                onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
-              />
-            )}
+              {activeTab === "outbox" && (
+                <OutboxTab
+                  token={token}
+                  currentTenant={currentTenant}
+                  onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
+                />
+              )}
 
-            {activeTab === "audit" && (
-              <AuditTab
-                currentTenant={currentTenant}
-                auditEvents={auditEvents}
-                onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
-              />
-            )}
+              {activeTab === "audit" && (
+                <AuditTab
+                  currentTenant={currentTenant}
+                  auditEvents={auditEvents}
+                  onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
+                />
+              )}
 
-            {activeTab === "verifier" && (
-              <AuditVerifierTab
-                currentTenant={currentTenant}
-                token={token}
-              />
-            )}
+              {activeTab === "verifier" && (
+                <AuditVerifierTab
+                  currentTenant={currentTenant}
+                  token={token}
+                />
+              )}
             </Suspense>
           </main>
         </>

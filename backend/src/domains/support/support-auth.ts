@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 import { AppConfig, isDevTokenEnabled, loadConfig } from "../../platform/config";
 import { AppError } from "../../platform/errors";
 import { OIDC_ASYMMETRIC_ALGS, readCookieFromHeader, verifyOidcJwt } from "../../platform/oidc";
+import { isAdminSessionRevoked } from "../../platform/session-store";
 
 const initialCfg = loadConfig();
 
@@ -27,6 +28,7 @@ export interface SupportIdentity {
   authMethod: "bearer" | "admin_cookie" | "oidc";
   mfaVerified: boolean;
   stepUpAt: number | null;
+  sessionId?: string | null;
   iat: number | null;
   exp: number | null;
 }
@@ -46,6 +48,7 @@ export function createSuperAdminToken(payload: {
   stepUpAt?: number | null;
   mfaVerified?: boolean;
   ttlSeconds?: number;
+  sessionId?: string;
 }): string {
   const cfg = loadConfig();
   const ttl = Math.max(60, Math.min(payload.ttlSeconds ?? cfg.adminSessionTtlSeconds, 3600));
@@ -53,7 +56,8 @@ export function createSuperAdminToken(payload: {
     sub: payload.operator,
     scope: SUPER_ADMIN_SCOPE,
     role: "SUPER_ADMIN",
-    mfa: payload.mfaVerified !== false
+    mfa: payload.mfaVerified !== false,
+    jti: payload.sessionId || crypto.randomUUID()
   };
   if (typeof payload.stepUpAt === "number" && Number.isFinite(payload.stepUpAt)) {
     claims.step_up_at = Math.floor(payload.stepUpAt);
@@ -126,7 +130,7 @@ function deriveAdminSessionCookieKey(cfg: AppConfig): Buffer {
 }
 
 export function createAdminOidcSessionCookieToken(
-  payload: { operator: string; stepUpAt: number | null; mfaVerified: boolean },
+  payload: { operator: string; stepUpAt: number | null; mfaVerified: boolean; sessionId?: string },
   ttlSeconds?: number,
   cfg: AppConfig = loadConfig()
 ): string {
@@ -137,7 +141,8 @@ export function createAdminOidcSessionCookieToken(
     role: "SUPER_ADMIN",
     typ: ADMIN_OIDC_SESSION_TYP,
     auth_method: "oidc",
-    mfa: payload.mfaVerified
+    mfa: payload.mfaVerified,
+    jti: payload.sessionId || crypto.randomUUID()
   };
   if (typeof payload.stepUpAt === "number" && Number.isFinite(payload.stepUpAt)) {
     claims.auth_time = Math.floor(payload.stepUpAt);
@@ -182,6 +187,7 @@ export function verifyAdminOidcSessionCookieToken(token: string, cfg: AppConfig 
     authMethod: "oidc",
     mfaVerified: true,
     stepUpAt: typeof decoded.auth_time === "number" ? decoded.auth_time : null,
+    sessionId: typeof decoded.jti === "string" ? decoded.jti : null,
     iat: typeof decoded.iat === "number" ? decoded.iat : null,
     exp: typeof decoded.exp === "number" ? decoded.exp : null
   };
@@ -240,6 +246,7 @@ function validateSupportClaims(
     authMethod,
     mfaVerified,
     stepUpAt: rawStepUp,
+    sessionId: typeof decoded.jti === "string" ? decoded.jti : null,
     iat: typeof decoded.iat === "number" ? decoded.iat : null,
     exp: typeof decoded.exp === "number" ? decoded.exp : null
   };
@@ -273,7 +280,11 @@ export async function authenticateSuperAdminRequest(req: Request): Promise<Suppo
 
   const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : null;
   if (authHeader && authHeader.startsWith("Bearer ")) {
-    return authenticatePlatformOperator(authHeader, true, "bearer");
+    const identity = await authenticatePlatformOperator(authHeader, true, "bearer");
+    if (await isAdminSessionRevoked(identity.sessionId)) {
+      throw new AppError("UNAUTHENTICATED", "Platform operator session has been revoked.");
+    }
+    return identity;
   }
 
   const cookieHeader = typeof req.headers.cookie === "string" ? req.headers.cookie : undefined;
@@ -293,10 +304,17 @@ export async function authenticateSuperAdminRequest(req: Request): Promise<Suppo
 
   const oidcCookieIdentity = verifyAdminOidcSessionCookieToken(cookieToken, cfg);
   if (oidcCookieIdentity) {
+    if (await isAdminSessionRevoked(oidcCookieIdentity.sessionId)) {
+      throw new AppError("UNAUTHENTICATED", "Platform operator session has been revoked.");
+    }
     return oidcCookieIdentity;
   }
 
-  return authenticatePlatformOperator(`Bearer ${cookieToken}`, true, "admin_cookie");
+  const identity = await authenticatePlatformOperator(`Bearer ${cookieToken}`, true, "admin_cookie");
+  if (await isAdminSessionRevoked(identity.sessionId)) {
+    throw new AppError("UNAUTHENTICATED", "Platform operator session has been revoked.");
+  }
+  return identity;
 }
 
 /**

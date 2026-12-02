@@ -14,6 +14,7 @@ interface NavbarProps {
   devTokenEnabled?: boolean;
   authenticatedSubject?: string | null;
   onSignOut?: () => void;
+  onSignOutEverywhere?: () => void;
   availableTenants?: TenantWorkspaceItem[];
   activeTenantName?: string | null;
 }
@@ -31,6 +32,7 @@ export function Navbar({
   devTokenEnabled = true,
   authenticatedSubject = null,
   onSignOut,
+  onSignOutEverywhere,
   availableTenants = [],
   activeTenantName = null
 }: NavbarProps) {
@@ -86,6 +88,16 @@ export function Navbar({
               aria-label={devTokenEnabled ? "Sign out of session" : "Sign out of OIDC session"}
             >
               Sign Out
+            </button>
+          )}
+          {authenticatedSubject && onSignOutEverywhere && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={onSignOutEverywhere}
+              aria-label="End all active sessions across devices"
+            >
+              End All Sessions
             </button>
           )}
           <div className={`health-indicator ${health ? "online" : "offline"}`}>
