@@ -612,7 +612,7 @@ async function main() {
         token: tokenA,
         body: { kind: "MANUAL", completedOn: "2026-06-15", evidenceRefs: ["receipt://team-a-cap"] }
       });
-      await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/verification/pin`, {
+      const pinRes = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/verification/pin`, {
         token: tokenA,
         body: {
           baselineReleaseId: baseRelId,
@@ -624,6 +624,7 @@ async function main() {
           seriesBreak: false
         }
       });
+      assert.strictEqual(pinRes.status, 201, `Pinning verification with adjacent cohort must succeed (got ${pinRes.status})`);
 
       // Concluding EFFECTIVE MUST be blocked (409) because adjacent cohort worsened
       const blockedEffective = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/verification/conclude`, {

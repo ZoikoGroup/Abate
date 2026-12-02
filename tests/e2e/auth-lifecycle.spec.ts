@@ -27,7 +27,7 @@ test.describe("Tenant Registration, Invite, Login, Logout & Accessibility E2E", 
 
     await page.getByRole("button", { name: "Request a Pilot Demo" }).click();
     await expect(page.getByRole("heading", { name: "Request a Zoiko Abate Demo" })).toBeVisible();
-    await expect(page.getByText(/no employee names/i)).toBeVisible();
+    await expect(page.getByText(/Do not include employee names/i)).toBeVisible();
 
     // Fill demo request form (keyboard accessible labelled fields)
     await page.getByLabel("Work Email").fill(adminEmail);
@@ -36,7 +36,7 @@ test.describe("Tenant Registration, Invite, Login, Logout & Accessibility E2E", 
     await page.getByLabel(/I consent to Zoiko Abate/i).check();
     await page.getByLabel(/contains no employee/i).check();
     await page.getByRole("button", { name: "Submit Demo Request" }).click();
-    await expect(page.getByText(/Demo Request Recorded/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("Demo Request Recorded (PENDING)")).toBeVisible({ timeout: 10_000 });
 
     const demoAxe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
     expect(demoAxe.violations).toEqual([]);
@@ -85,10 +85,14 @@ test.describe("Tenant Registration, Invite, Login, Logout & Accessibility E2E", 
     await page.getByRole("button", { name: "Accept Invitation & Sign In" }).click();
     await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
+    // Record a protected history entry before logging out so Back navigates within the app history
+    await page.evaluate(() => window.history.pushState(null, "", "/#tab=audit"));
+
     // 4. Sign Out and assert Back button does not show protected workspace data
     await page.getByRole("button", { name: /Sign out/i }).click();
     await expect(page.getByRole("heading", { name: /Sign in/i })).toBeVisible({ timeout: 10_000 });
-    await page.goBack().catch(() => {});
+    await page.goBack();
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: /Sign in/i })).toBeVisible();
   });
 

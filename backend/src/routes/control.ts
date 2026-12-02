@@ -562,7 +562,16 @@ export function registerControlRoutes(app: Express): void {
         const evalId = crypto.randomUUID();
         await tx.q(
           "INSERT INTO evaluation (id, tenant_id, intervention_id, plan, baseline_release_id, post_release_id, adjacent_release_ids, series_break) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-          [evalId, who.tenantId, control.id, input, input.baselineReleaseId, input.postReleaseId || null, input.adjacentReleaseIds, input.seriesBreak]
+          [
+            evalId,
+            who.tenantId,
+            control.id,
+            JSON.stringify(input),
+            input.baselineReleaseId,
+            input.postReleaseId || null,
+            JSON.stringify(input.adjacentReleaseIds ?? []),
+            input.seriesBreak
+          ]
         );
 
         await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["VERIFYING", control.id]);

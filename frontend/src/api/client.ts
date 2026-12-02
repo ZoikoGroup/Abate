@@ -130,6 +130,7 @@ export interface OidcConfig {
   devTokenEnabled: boolean;
   oidcConfigured: boolean;
   authorizationEndpoint: string | null;
+  endSessionEndpoint?: string | null;
   clientId: string | null;
   issuer: string;
   audience: string;
