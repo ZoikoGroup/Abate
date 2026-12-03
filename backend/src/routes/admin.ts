@@ -44,7 +44,7 @@ import { buildSloReport } from "../platform/slo";
 import { telemetry } from "../platform/telemetry";
 import { evaluateOperationalAlerts } from "../platform/monitoring";
 import { getObjectStore } from "../platform/object-store";
-import { listAvailableSectors, getSectorMapping } from "../domains/lifecycle/sector-registry";
+import { listAvailableSectors, getSectorMapping, BASELINE_SECTOR_KEY } from "../domains/lifecycle/sector-registry";
 import { SECTOR_KEY_PATTERN } from "../domains/lifecycle/sector-pack";
 import { getHeader, checkPgHealthSafe, parseLimit } from "./helpers";
 
@@ -73,7 +73,7 @@ const AdminOidcExchangeBody = z.object({
 const CreateTenantBody = z.object({
   name: z.string().trim().min(2).max(120),
   region: z.string().trim().min(2).max(40).default("eu-west-2"),
-  sectorKey: z.string().regex(SECTOR_KEY_PATTERN).default("LEGAL"),
+  sectorKey: z.string().regex(SECTOR_KEY_PATTERN).default(BASELINE_SECTOR_KEY),
   jurisdictionConfigRef: z.string().trim().max(120).optional(),
   firstAdminEmail: z.string().trim().email().max(180).optional(),
   inviteExpiresInHours: z.number().int().min(24).max(72).optional(),
@@ -900,8 +900,8 @@ export function registerAdminRoutes(app: Express): void {
             state: t.state || "ACTIVE",
             version: Number(t.version || 1),
             jurisdictionConfigRef: t.jurisdiction_config_ref ?? null,
-            sectorKey: sec?.sector_key || "LEGAL",
-            packKey: sec?.pack_key || getSectorMapping("LEGAL")?.packKey || "generic",
+            sectorKey: sec?.sector_key || BASELINE_SECTOR_KEY,
+            packKey: sec?.pack_key || getSectorMapping(BASELINE_SECTOR_KEY)?.packKey || "generic",
             offboardRequestedAt: t.offboard_requested_at ?? null,
             offboardReason: t.offboard_reason ?? null,
             createdAt: t.created_at
@@ -936,8 +936,8 @@ export function registerAdminRoutes(app: Express): void {
           state: t.state || "ACTIVE",
           version: Number(t.version || 1),
           jurisdictionConfigRef: t.jurisdiction_config_ref ?? null,
-          sectorKey: sec?.sector_key || "LEGAL",
-          packKey: sec?.pack_key || getSectorMapping("LEGAL")?.packKey || "generic",
+          sectorKey: sec?.sector_key || BASELINE_SECTOR_KEY,
+          packKey: sec?.pack_key || getSectorMapping(BASELINE_SECTOR_KEY)?.packKey || "generic",
           offboardRequestedAt: t.offboard_requested_at ?? null,
           offboardReason: t.offboard_reason ?? null,
           createdAt: t.created_at
