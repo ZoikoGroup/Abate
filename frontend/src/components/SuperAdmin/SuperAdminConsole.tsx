@@ -155,7 +155,7 @@ export function SuperAdminConsole({
   const [tenantSearch, setTenantSearch] = useState("");
   const [newTenantName, setNewTenantName] = useState("");
   const [newTenantRegion, setNewTenantRegion] = useState("eu-west-2");
-  const [newTenantSector, setNewTenantSector] = useState("LEGAL");
+  const [newTenantSector, setNewTenantSector] = useState("GENERIC");
   const [newTenantJurisdiction, setNewTenantJurisdiction] = useState("UK-GDPR-HSE");
   const [newTenantAdminEmail, setNewTenantAdminEmail] = useState("");
   const [newTenantInviteHours, setNewTenantInviteHours] = useState("48");
@@ -991,8 +991,8 @@ export function SuperAdminConsole({
                     <div>
                       <label htmlFor="admin-new-tenant-sector" className="context-label">Sector Pack</label>
                       <select id="admin-new-tenant-sector" className="select-control" style={{ width: "100%" }} value={newTenantSector} onChange={(e) => setNewTenantSector(e.target.value)}>
+                        <option value="GENERIC">Generic (Neutral Core, any profession)</option>
                         <option value="LEGAL">Legal (Launched)</option>
-                        <option value="GENERIC">Generic (Neutral Core)</option>
                       </select>
                     </div>
                     <div>

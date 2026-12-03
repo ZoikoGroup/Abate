@@ -19,7 +19,7 @@ test.describe("Organizations & Tenant Isolation E2E", () => {
     await page.getByRole("button", { name: /Organizations & Idempotency/i }).click();
 
     const testOrgName = `Litigation Practice ${Date.now()}`;
-    await page.getByLabel(/Organization \/ Practice Name/i).fill(testOrgName);
+    await page.getByLabel(/Organization \/ Team Name/i).fill(testOrgName);
 
     const createBtn = page.getByRole("button", { name: /Create Organization via runCommand/i });
     await expect(createBtn).toBeEnabled({ timeout: 10_000 });
