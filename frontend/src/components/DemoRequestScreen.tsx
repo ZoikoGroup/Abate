@@ -145,7 +145,7 @@ export function DemoRequestScreen({ onBackToSignIn }: DemoRequestScreenProps) {
                   style={{ width: "100%" }}
                   value={organization}
                   onChange={(e) => setOrganization(e.target.value)}
-                  placeholder="Acme Legal LLP"
+                  placeholder="Your organization name"
                   required
                 />
               </div>
