@@ -110,6 +110,8 @@ function normaliseQuestion(question: string): string {
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
+    // "r a n k" / "r.a.n.k": three or more single letters in a row are joined back into one word
+    .replace(/(?<![\p{L}\p{N}])(?:\p{L} ){2,}\p{L}(?![\p{L}\p{N}])/gu, m => m.replace(/ /g, ""))
     .trim();
 }
 
@@ -128,8 +130,18 @@ const PERSON_NOUNS = [
   "accountant", "auditor", "bookkeeper", "analyst", "advisor", "adviser", "consultant",
   // software and IT
   "engineer", "developer", "programmer", "tester", "sysadmin", "devops",
-  // education
-  "teacher", "lecturer", "tutor",
+  // education and research
+  "teacher", "lecturer", "tutor", "professor", "instructor", "researcher", "scientist", "academic",
+  // design, engineering and trades
+  "architect", "designer", "surveyor", "inspector", "mechanic", "electrician", "plumber", "tradesperson", "tradespeople",
+  // sales, banking, insurance, recruitment
+  "salesperson", "salespeople", "salesman", "salesmen", "sales rep", "rep", "recruiter", "banker", "trader", "broker",
+  "underwriter", "actuary", "actuaries", "cpa", "receptionist", "secretary", "secretaries", "deputy", "deputies",
+  // public service, care and transport
+  "caseworker", "social worker", "police officer", "paramedic", "dentist", "psychologist", "counsellor", "counselor",
+  "pilot", "driver",
+  // peers
+  "teammate", "coworker", "co worker",
   // Hinglish
   "banda", "bande", "log", "karmchari"
 ];

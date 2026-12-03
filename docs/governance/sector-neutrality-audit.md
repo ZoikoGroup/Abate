@@ -39,7 +39,8 @@
 2. **Backend Isolation**: calling `GET /api/v2/sector/work-items`, `POST /api/v2/sector/work-items/map`, or `POST /api/v2/sector/work-items/fatigue-check` as a `GENERIC` tenant returns `403 FORBIDDEN`. The legal-named aliases do the same.
 3. **Vocabulary**: the UI renders `Work Item`, `Unit / Team`, `Demand Window`, and `Accountable Reviewer` from `GET /api/v2/tenant/sector-profile`.
 4. **Portability Proof**: `backend/tools/test-sector-registry.ts` registers a synthetic sector at runtime and shows it resolves, validates and renders with no resolver, route or screen change. `backend/tools/test-sector-work.ts` switches a tenant through Healthcare and Software & IT over the same routes. `validateSectorPack()` rejects any pack attempting `privacyFloor < 10` or `aiAuthority: "EXPANDED"`.
-5. **Retention**: a tenant with no approved jurisdiction pack for its sector has no retention policy, and nothing is deleted until one is configured.
+5. **Defaults**: a tenant created without an explicit `sectorKey` (API or Organizations form) is `GENERIC`. The super-admin tenant list and detail report `GENERIC` for a tenant with no stored sector setting, matching what that tenant's own sector profile resolves. Verified by `backend/tools/test-super-admin.ts`.
+6. **Retention**: a tenant with no approved jurisdiction pack for its sector has no retention policy, and nothing is deleted until one is configured.
 
 ---
 

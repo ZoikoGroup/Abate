@@ -155,7 +155,7 @@ export function OrganizationsTab({
           className="form-grid"
         >
           <div className="form-group">
-            <label htmlFor="org-name" className="form-label">Organization / Practice Name:</label>
+            <label htmlFor="org-name" className="form-label">Organization / Team Name:</label>
             <input
               id="org-name"
               type="text"
