@@ -59,6 +59,12 @@ export interface AppConfig {
   adminSessionTtlSeconds: number;
   adminStepUpWindowSeconds: number;
   adminIpAllowlist: string[];
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  smtpUser: string;
+  smtpPass: string;
+  smtpFrom: string;
 }
 
 // Development-only fallbacks. These exact values are refused outside local and test.
@@ -224,6 +230,12 @@ export function buildConfig(inputEnv: NodeJS.ProcessEnv): AppConfig {
     cookieSecure: clientUrl.startsWith("https://") || appEnv === "production",
     adminSessionTtlSeconds: Math.max(300, Math.min(3600, parseInt(env.ADMIN_SESSION_TTL_SECONDS || "900", 10) || 900)),
     adminStepUpWindowSeconds: Math.max(60, Math.min(900, parseInt(env.ADMIN_STEP_UP_WINDOW_SECONDS || "300", 10) || 300)),
+    smtpHost: env.SMTP_HOST || "",
+    smtpPort: parseInt(env.SMTP_PORT || "465", 10) || 465,
+    smtpSecure: (env.SMTP_SECURE ?? "true").toLowerCase() !== "false",
+    smtpUser: env.SMTP_USER || "",
+    smtpPass: env.SMTP_PASS || "",
+    smtpFrom: env.SMTP_FROM || env.SMTP_USER || "",
     adminIpAllowlist: (env.ADMIN_IP_ALLOWLIST || "")
       .split(",")
       .map((s) => s.trim())

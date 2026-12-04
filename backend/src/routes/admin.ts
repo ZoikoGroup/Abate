@@ -13,6 +13,7 @@ import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
 import { loadConfig, isDevTokenEnabled } from "../platform/config";
+import { sendInviteEmail } from "../platform/mailer";
 import { toErrorResponse, AppError } from "../platform/errors";
 import {
   authenticateSuperAdminRequest,
@@ -1063,6 +1064,16 @@ export function registerAdminRoutes(app: Express): void {
         };
       });
 
+      if (created.bootstrapInvite && body.firstAdminEmail) {
+        void sendInviteEmail({
+          to: body.firstAdminEmail,
+          inviteToken: created.bootstrapInvite.inviteToken,
+          expiresAt: created.bootstrapInvite.expiresAt,
+          kind: "first-admin",
+          tenantName: created.name
+        });
+      }
+
       res.setHeader("ETag", `"1"`);
       res.status(201).json(created);
     } catch (err) {
@@ -1186,6 +1197,13 @@ export function registerAdminRoutes(app: Express): void {
           inviteToken,
           version: 1
         };
+      });
+
+      void sendInviteEmail({
+        to: body.email,
+        inviteToken: created.inviteToken,
+        expiresAt: created.expiresAt,
+        kind: "first-admin"
       });
 
       res.status(201).json(created);
