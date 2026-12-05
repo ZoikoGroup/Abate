@@ -110,6 +110,50 @@ interface ConfirmDialogSpec {
 const fmt = (iso: string | null | undefined) =>
   iso ? new Date(iso).toISOString().slice(0, 19).replace("T", " ") + " UTC" : "—";
 
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through to legacy path */
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function CopyField({ label, value }: { label: string; value: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const onCopy = async () => {
+    const ok = await copyToClipboard(value);
+    setState(ok ? "copied" : "failed");
+    window.setTimeout(() => setState("idle"), 2000);
+  };
+  return (
+    <div className="copy-field">
+      <span className="copy-field__label">{label}</span>
+      <code className="copy-field__value" tabIndex={0}>{value}</code>
+      <button type="button" className="btn btn-secondary btn-sm copy-field__btn" onClick={() => void onCopy()} aria-label={`Copy ${label}`}>
+        {state === "copied" ? "Copied ✓" : state === "failed" ? "Copy failed" : "Copy"}
+      </button>
+      <span className="sr-only" role="status" aria-live="polite">{state === "copied" ? `${label} copied to clipboard` : ""}</span>
+    </div>
+  );
+}
+
 export function SuperAdminConsole({
   adminToken,
   operator,
@@ -1019,14 +1063,17 @@ export function SuperAdminConsole({
               )}
 
               {lastBootstrapInvite && (
-                <div className="success-banner" role="status" style={{ marginBottom: "1rem", display: "grid", gap: "0.35rem" }}>
+                <div className="success-banner invite-banner" role="status">
                   <strong>Single-Use First Tenant Admin Invite Issued ({lastBootstrapInvite.maskedEmail})</strong>
-                  <div>Expires: {fmt(lastBootstrapInvite.expiresAt)} &bull; Path: <code>{lastBootstrapInvite.invitePath || `/accept-invite?invite=${lastBootstrapInvite.inviteToken || ""}`}</code></div>
+                  <div>Expires: {fmt(lastBootstrapInvite.expiresAt)}</div>
+                  {(() => {
+                    const path = lastBootstrapInvite.invitePath || (lastBootstrapInvite.inviteToken ? `/accept-invite?invite=${lastBootstrapInvite.inviteToken}` : "");
+                    return path ? <CopyField label="Invite link" value={`${window.location.origin}${path}`} /> : null;
+                  })()}
                   {lastBootstrapInvite.inviteToken && (
-                    <div style={{ wordBreak: "break-all", fontSize: "0.8rem", fontFamily: "monospace" }}>
-                      Token: {lastBootstrapInvite.inviteToken}
-                    </div>
+                    <CopyField label="Token" value={lastBootstrapInvite.inviteToken} />
                   )}
+                  <small>Shown once. Copy it now and send it to the first Tenant Admin.</small>
                 </div>
               )}
 

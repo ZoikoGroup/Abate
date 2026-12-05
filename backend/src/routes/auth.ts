@@ -3,6 +3,7 @@ import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
 import { loadConfig, isDevTokenEnabled, isHardenedEnv } from "../platform/config";
+import { sendDemoRequestAck } from "../platform/mailer";
 import {
   verifyOidcJwt,
   extractTenantClaimsFromOidc,
@@ -131,6 +132,8 @@ export function registerAuthRoutes(app: Express): void {
           ]
         );
       });
+
+      void sendDemoRequestAck({ to: input.email, fullName: input.fullName, organizationName: input.organizationName });
 
       res.status(201).json({
         id,
