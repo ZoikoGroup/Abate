@@ -40,6 +40,13 @@ export function Navbar({
   const tenantOptions = availableTenants.length > 0
     ? availableTenants.map((t) => ({ id: t.id, name: t.name, region: t.region }))
     : PRESET_TENANTS.map((t) => ({ id: t.id, name: t.name, region: t.region }));
+  // A tenant created through onboarding is not one of the demo presets. Without an entry for it the <select>
+  // silently falls back to its first option and shows the wrong tenant, so add the active tenant explicitly.
+  if (currentTenantId && !tenantOptions.some((t) => t.id === currentTenantId)) {
+    tenantOptions.unshift({ id: currentTenantId, name: activeTenantName || currentTenantId, region: "" });
+  }
+  const isPresetTenant = PRESET_TENANTS.some((t) => t.id === currentTenantId);
+  const principalLabel = authenticatedSubject || (isPresetTenant ? currentTenant.subject : "Not signed in");
 
   return (
     <header className="app-header">
@@ -129,7 +136,7 @@ export function Navbar({
               >
                 {tenantOptions.map(t => (
                   <option key={t.id} value={t.id}>
-                    {t.name} [{t.region}]
+                    {t.region ? `${t.name} [${t.region}]` : t.name}
                   </option>
                 ))}
               </select>
@@ -152,7 +159,7 @@ export function Navbar({
 
             <div className="context-item context-info">
               <span className="context-label">Principal Identity:</span>
-              <span className="monospace-badge">{currentTenant.subject}</span>
+              <span className="monospace-badge">{principalLabel}</span>
             </div>
           </>
         ) : (
