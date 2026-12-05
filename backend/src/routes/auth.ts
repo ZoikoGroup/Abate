@@ -3,7 +3,7 @@ import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
 import { loadConfig, isDevTokenEnabled, isHardenedEnv } from "../platform/config";
-import { sendDemoRequestAck } from "../platform/mailer";
+import { sendDemoRequestAck, sendWelcomeEmail } from "../platform/mailer";
 import {
   verifyOidcJwt,
   extractTenantClaimsFromOidc,
@@ -301,6 +301,7 @@ export function registerAuthRoutes(app: Express): void {
           formatSessionCookie(bootCookieJwt, 3600, cfg),
           formatCsrfCookie(bootCsrf, 3600, cfg)
         ]);
+        void sendWelcomeEmail({ to: input.email, roleLabel: String(accepted.domainRole).replace(/_/g, " ").toLowerCase() });
         res.status(200).json({ ...accepted, sessionId: bootSession.id, csrfToken: bootCsrf });
         return;
       }
@@ -412,6 +413,7 @@ export function registerAuthRoutes(app: Express): void {
         formatSessionCookie(sessionJwt, 3600, cfg),
         formatCsrfCookie(csrfToken, 3600, cfg)
       ]);
+      void sendWelcomeEmail({ to: input.email, roleLabel: String(accepted.domainRole).replace(/_/g, " ").toLowerCase() });
       res.status(200).json({ ...accepted, csrfToken });
     } catch (err) {
       toErrorResponse(err, res);

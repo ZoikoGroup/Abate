@@ -13,7 +13,7 @@ import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
 import { loadConfig, isDevTokenEnabled } from "../platform/config";
-import { sendInviteEmail } from "../platform/mailer";
+import { sendInviteEmail, sendDemoRequestUpdate } from "../platform/mailer";
 import { toErrorResponse, AppError } from "../platform/errors";
 import {
   authenticateSuperAdminRequest,
@@ -1252,9 +1252,11 @@ export function registerAdminRoutes(app: Express): void {
       const body = ReviewDemoRequestBody.parse(req.body);
       const requestId = String(res.locals.requestId || "");
 
+      let requester = null as { email: string; fullName: string; organizationName: string } | null;
       const updated = await withPlatformAdmin(async (tx) => {
-        const cur = await tx.q(`SELECT id FROM demo_request WHERE id = $1`, [id]);
+        const cur = await tx.q(`SELECT id, email, full_name, organization_name FROM demo_request WHERE id = $1`, [id]);
         if (!cur.rowCount || cur.rowCount === 0) throw new AppError("NOT_FOUND", "Demo request not found.");
+        requester = { email: String(cur.rows[0].email), fullName: String(cur.rows[0].full_name), organizationName: String(cur.rows[0].organization_name) };
         await tx.q(
           `UPDATE demo_request SET status = $1, provisioned_tenant_id = $2, notes = $3, reviewed_by = $4, reviewed_at = now() WHERE id = $5`,
           [body.status, body.provisionedTenantId ?? null, body.notes ?? null, admin.operator, id]
@@ -1272,6 +1274,9 @@ export function registerAdminRoutes(app: Express): void {
         });
         return { id, status: body.status, provisionedTenantId: body.provisionedTenantId ?? null, reviewedBy: admin.operator };
       });
+      if (requester) {
+        void sendDemoRequestUpdate({ to: requester.email, fullName: requester.fullName, organizationName: requester.organizationName, status: body.status });
+      }
       res.status(200).json(updated);
     } catch (err) {
       toErrorResponse(err, res);
