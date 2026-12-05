@@ -60,8 +60,10 @@ test.describe("Tenant Registration, Invite, Login, Logout & Accessibility E2E", 
 
     await page.getByRole("button", { name: "Create Tenant" }).click();
     await expect(page.getByText(/Single-Use First Tenant Admin Invite Issued/i)).toBeVisible({ timeout: 10_000 });
-    const tokenLine = await page.getByText(/^Token:/).textContent();
-    const inviteToken = (tokenLine || "").replace(/^Token:\s*/, "").trim();
+    const tokenField = page
+      .locator(".copy-field")
+      .filter({ has: page.locator(".copy-field__label", { hasText: /^Token$/ }) });
+    const inviteToken = ((await tokenField.locator(".copy-field__value").textContent()) || "").trim();
     expect(inviteToken.length).toBeGreaterThan(20);
 
     // 3. Sign out of Super Admin and accept invite with MFA
