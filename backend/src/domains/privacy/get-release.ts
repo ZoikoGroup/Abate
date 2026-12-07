@@ -21,7 +21,7 @@ export async function getRelease(actor: Actor, releaseId: string, expectedPlane?
 export async function getReleaseTx(tx: Tx, releaseId: string, expectedPlane?: "A" | "B"): Promise<ReleaseView> {
   {
     const res = await tx.q(
-      `SELECT a.*, r.status AS rstatus, COALESCE(r.plane, a.plane, 'A') AS plane FROM released_artifact a
+      `SELECT a.*, r.status AS rstatus, r.released_at AS release_published_at, COALESCE(r.plane, a.plane, 'A') AS plane FROM released_artifact a
        JOIN privacy_release r ON r.id = a.release_id
        WHERE a.release_id = $1`,
       [releaseId]
@@ -51,20 +51,28 @@ export async function getReleaseTx(tx: Tx, releaseId: string, expectedPlane?: "A
       };
     }
 
+    const defaultMetricName =
+      row.metric_id === "BOUNDARY_INTRUSION_SHARE"
+        ? "Boundary Intrusion Share"
+        : String(row.metric_id || "Cohort Metric")
+            .split("_")
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+            .join(" ");
+
     return {
       status: "RELEASED",
       releaseId: row.release_id,
       plane,
       metricId: row.metric_id,
-      metricName: row.metric_name || "Boundary Intrusion Share",
+      metricName: row.metric_name || defaultMetricName,
       version: row.metric_version,
       value: Number(row.value),
       unit: row.unit || "percent",
-      cohortRef: row.cohort_set_hash ? `cohort:${row.cohort_set_hash.slice(0, 12)}` : "org:00000000-0000-4000-a001-000000000001",
+      cohortRef: row.cohort_set_hash ? `cohort:${row.cohort_set_hash.slice(0, 12)}` : "cohort:tenant-scoped",
       periodStart: row.period_start,
       periodEnd: row.period_end,
       quality: row.quality || "VALID",
-      releasedAt: row.released_at || new Date().toISOString(),
+      releasedAt: row.release_published_at || row.released_at || row.period_end,
       freshness: (row.rstatus === "RELEASED" ? "FRESH" : row.rstatus) || "FRESH",
       interpretation: row.interpretation || "Boundary Intrusion Share evaluates time worked outside agreed schedule blocks.",
       limits: "Cohort work-pattern condition. NOT an individual risk score, NOT a legal threshold.",

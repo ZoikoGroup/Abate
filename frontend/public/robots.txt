@@ -1,0 +1,20 @@
+User-agent: *
+Allow: /
+Disallow: /app/
+Disallow: /auth/
+Disallow: /invite/
+Disallow: /accept-invite
+Disallow: /select-tenant
+Disallow: /login
+Disallow: /forgot-password
+Disallow: /reset-password
+Disallow: /participate
+Disallow: /api/
+Disallow: /docs
+Disallow: /swagger
+Disallow: /api-docs
+Disallow: /metrics
+Disallow: /demo
+Disallow: /pricing
+
+Sitemap: https://zoikoabate.com/sitemap.xml

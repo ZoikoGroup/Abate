@@ -1,6 +1,7 @@
 // backend/src/domains/control/evidence.ts
 import crypto from "node:crypto";
 import { Tx } from "../../platform/db/with-tenant";
+import { AppError } from "../../platform/errors";
 import { buildMerkleTree, MerkleLeafProof } from "../../platform/merkle";
 import { stableStringify } from "./material";
 
@@ -52,7 +53,7 @@ export async function exportEvidencePackage(
   // 1. Hazard
   const hRes = await tx.q("SELECT * FROM hazard WHERE id = $1 AND tenant_id = $2", [hazardId, tx.tenantId]);
   if (!hRes.rowCount || hRes.rowCount === 0) {
-    throw new Error("Hazard not found");
+    throw new AppError("NOT_FOUND", "Not found.");
   }
   const hazard = hRes.rows[0];
   const hStr = stableStringify(hazard);

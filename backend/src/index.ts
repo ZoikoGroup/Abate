@@ -286,7 +286,54 @@ const swaggerHtml = `<!DOCTYPE html>
 
 app.get(["/docs", "/swagger", "/api-docs"], (_req: Request, res: Response) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
   res.status(200).send(swaggerHtml);
+});
+
+// ZAB-WEB-URL-001 Section 17: Technical, Discovery, Security & Canonical Redirect Routes
+app.get("/platform/overview", (_req: Request, res: Response) => {
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  res.redirect(301, "/platform");
+});
+
+app.get("/robots.txt", (_req: Request, res: Response) => {
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("X-Robots-Tag", "noindex");
+  res.status(200).send([
+    "User-agent: *",
+    "Allow: /",
+    "Disallow: /app/",
+    "Disallow: /auth/",
+    "Disallow: /invite/",
+    "Disallow: /accept-invite",
+    "Disallow: /select-tenant",
+    "Disallow: /login",
+    "Disallow: /forgot-password",
+    "Disallow: /reset-password",
+    "Disallow: /participate",
+    "Disallow: /api/",
+    "Disallow: /docs",
+    "Disallow: /swagger",
+    "Disallow: /api-docs",
+    "Disallow: /metrics",
+    "Disallow: /demo",
+    "Sitemap: https://zoikoabate.com/sitemap.xml",
+    ""
+  ].join("\n"));
+});
+
+app.get("/.well-known/security.txt", (_req: Request, res: Response) => {
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("X-Robots-Tag", "noindex");
+  res.status(200).send([
+    "Contact: mailto:security@zoikoabate.com",
+    "Contact: https://zoikoabate.com/security/disclosure",
+    "Policy: https://zoikoabate.com/security/disclosure",
+    "Canonical: https://zoikoabate.com/.well-known/security.txt",
+    "Preferred-Languages: en",
+    "Expires: 2027-12-31T23:59:59.000Z",
+    ""
+  ].join("\n"));
 });
 
 
@@ -654,13 +701,13 @@ app.get("/api/v2/releases/:id", async (req: Request, res: Response) => {
   }
 });
 
-// CSV Export of released value
+// CSV Export of released value (Plane A enforced to match GET /api/v2/releases/:id)
 app.get("/api/v2/releases/:id/export.csv", async (req: Request, res: Response) => {
   try {
     const who = await authenticate(getHeader(req, "authorization"));
     const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
 
-    const release = await getRelease(actor, String(req.params.id));
+    const release = await getRelease(actor, String(req.params.id), "A");
     if (release.status !== "RELEASED") {
       throw new AppError("NOT_FOUND", "No approved release found to export.");
     }

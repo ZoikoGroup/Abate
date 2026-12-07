@@ -252,8 +252,10 @@ jobs:
         run: |
           npm --prefix backend run lint:wording
           npm --prefix backend run lint:sector-neutrality
+          npm --prefix backend run lint:boundaries
           npm --prefix backend run generate:openapi -- --check
           npm --prefix backend run build
+          npm --prefix backend run typecheck:tools
 
       - name: Run Phase 1-9 and Worker constitutional suites
         env:

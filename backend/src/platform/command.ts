@@ -115,6 +115,10 @@ export async function runCommand<T>(args: {
         throw new AppError("CONFLICT", "Idempotency key reused with different request payload. Reload or generate a new key.", undefined, undefined, ["Idempotency-Key"]);
       }
 
+      if (prev.status !== "DONE") {
+        throw new AppError("CONFLICT", "A request with this Idempotency-Key is currently in progress. Retry shortly.", undefined, undefined, ["Idempotency-Key"]);
+      }
+
       // Exact replay: return saved result without executing domain body or emitting duplicate events
       return {
         status: prev.response_status || 200,

@@ -58,11 +58,31 @@ function mentionsIndividualOrMedical(text: string): boolean {
   return PROHIBITED_PATTERNS.some(re => re.test(lower));
 }
 
+export const APPROVED_PROVIDER_REGIONS = new Set([
+  "eu-west-2",
+  "eu-west-1",
+  "eu-central-1",
+  "uk-london",
+  "us-east-1"
+]);
+
 export function validateOutput(
   rawJson: unknown,
-  _uc: UseCaseConfig,
+  uc: UseCaseConfig,
   ctx: ContextItem[]
 ): { ok: boolean; value?: AiProposal; report: ValidatorReport } {
+  // 0. Region/Provider Allowlist Validation (Phase 6 Validator #6)
+  if (!uc?.providerRegion || !APPROVED_PROVIDER_REGIONS.has(uc.providerRegion)) {
+    return {
+      ok: false,
+      report: {
+        ok: false,
+        failureCode: "REGION_PROVIDER",
+        details: `Provider region '${uc?.providerRegion || "unknown"}' is not in the approved region allowlist.`
+      }
+    };
+  }
+
   // 1. Schema Validation (strict Zod)
   const parsed = AiProposalSchema.safeParse(rawJson);
   if (!parsed.success) {

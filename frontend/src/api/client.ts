@@ -601,6 +601,8 @@ export type ReleaseView =
   | {
     status: "RELEASED";
     releaseId: string;
+    plane?: "A" | "B";
+    version?: number;
     metricId: string;
     metricName: string;
     value: number | null;

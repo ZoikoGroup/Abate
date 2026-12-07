@@ -18,7 +18,6 @@ export const approvedKnowledgeBase = new Map<string, { id: string; tenantId: str
 
 export function seedApprovedKnowledge(item: { id: string; tenantId: string; title: string; text: string }): void {
   approvedKnowledgeBase.set(`${item.tenantId}:${item.id}`, item);
-  approvedKnowledgeBase.set(item.id, item);
 }
 
 function renderReleaseForModel(r: ReleaseView & { status: "RELEASED" }): string {
@@ -58,8 +57,9 @@ export async function retrieveContext(actor: Actor, refs: ContextRef[], tx?: Tx)
         continue;
       }
     } else if (r.type === "KNOWLEDGE") {
-      const kb = approvedKnowledgeBase.get(`${actor.tenantId}:${r.id}`) || approvedKnowledgeBase.get(r.id);
-      if (kb) {
+      // Strict tenant scoping: never fall back to another tenant's knowledge item by bare ID
+      const kb = approvedKnowledgeBase.get(`${actor.tenantId}:${r.id}`) || approvedKnowledgeBase.get(`*:${r.id}`);
+      if (kb && (kb.tenantId === actor.tenantId || kb.tenantId === "*")) {
         items.push({
           id: `knowledge:${r.id}`,
           kind: "KNOWLEDGE",

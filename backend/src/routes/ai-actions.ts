@@ -16,7 +16,7 @@ import {
   getKillSwitches,
   getAiQuotaStatus
 } from "../domains/ai";
-import { proposeAction, dispatchAction } from "../domains/actions";
+import { proposeAction, dispatchAction, reconcileUnknownOutcome } from "../domains/actions";
 import { withTenant, withOps } from "../platform/db/with-tenant";
 import { getHeader, parseLimit } from "./helpers";
 
@@ -256,6 +256,34 @@ export function registerAiActionRoutes(app: Express): void {
         attemptId: String(req.params.id),
         input: { params: req.body?.params ?? {}, grantToken: getHeader(req, "x-action-grant") || req.body?.grantToken }
       });
+      res.status(200).json(out);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // List Action Attempts for caller's tenant (Domain S09)
+  app.get("/api/v2/actions", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const limit = parseLimit(req, 100, 500);
+      const items = await withTenant(who.tenantId, async (tx) => {
+        const r = await tx.q("SELECT * FROM action_attempt ORDER BY id DESC LIMIT $1", [limit]);
+        return r.rows;
+      });
+      res.status(200).json({ items });
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // Reconcile UNKNOWN_OUTCOME Action Attempt against provider receipt before any retry (Phase 6 Step 9)
+  app.post("/api/v2/actions/:id/reconcile", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const out = await reconcileUnknownOutcome(who.tenantId, String(req.params.id));
       res.status(200).json(out);
     } catch (err) {
       toErrorResponse(err, res);

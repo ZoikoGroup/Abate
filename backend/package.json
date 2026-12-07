@@ -9,6 +9,8 @@
     "db:audit": "tsx tools/db-audit.ts",
     "lint:wording": "tsx tools/wording-lint.ts",
     "lint:sector-neutrality": "tsx tools/lint-sector-neutrality.ts",
+    "lint:boundaries": "tsx tools/lint-boundaries.ts",
+    "typecheck:tools": "tsc -p tools/tsconfig.json --noEmit",
     "generate:openapi": "tsx tools/generate-openapi.ts",
     "generate:sbom": "tsx tools/generate-sbom.ts",
     "test-ai-evals": "tsx tools/test-ai-evals.ts",
