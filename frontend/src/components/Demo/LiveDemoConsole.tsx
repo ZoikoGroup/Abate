@@ -87,7 +87,11 @@ const STEPS: StepConfig[] = [
     badge: "GET /api/v2/organizations (RLS)",
     whatShowing: "Tenant B (Beacon Chambers) cannot see, read, or query any of Tenant A's (Apex Legal Partners) organizations.",
     whatYouSay: "“Isolation is enforced in the database.”",
+<<<<<<< HEAD
     whyUsed: "Even if application code had a query bug, PostgreSQL Forced Row-Level Security (set_config('app.tenant_id', ..., true)) enforces firm-to-firm isolation inside storage under a non-owner runtime role.",
+=======
+    whyUsed: "Even if application code had a query bug, PostgreSQL Forced Row-Level Security (set_config('app.tenant_id', ..., true)) enforces organization-to-organization isolation inside storage under a non-owner runtime role.",
+>>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
     buttonLabel: "Switch to Tenant B"
   },
   {
@@ -112,7 +116,11 @@ const STEPS: StepConfig[] = [
     id: 11,
     title: "Create Secondary Division",
     badge: "POST /api/v2/organizations (Extra)",
+<<<<<<< HEAD
     whatShowing: "Creates a secondary practice division with a fresh idempotency key through the atomic runCommand pipeline.",
+=======
+    whatShowing: "Creates a secondary organizational division with a fresh idempotency key through the atomic runCommand pipeline.",
+>>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
     whatYouSay: "“Each distinct business unit receives its own atomic transaction and fresh key.”",
     whyUsed: "Proves idempotency only blocks repeated retries of the same intent while letting distinct cohorts/divisions be modeled separately for cohort-level (n >= 10) risk analysis.",
     buttonLabel: "Create secondary division"
@@ -872,7 +880,11 @@ export const LiveDemoConsole: React.FC<LiveDemoConsoleProps> = ({ onClose }) => 
             <strong>What Abate Is:</strong> Workplace psychosocial-risk and work-design infrastructure (&ldquo;Change the work. Not the worker.&rdquo;) built across Phases 0&ndash;8.
           </p>
           <p>
+<<<<<<< HEAD
             <strong>Why We Use It:</strong> Regulated knowledge-work organizations (starting with the UK Legal Sector Pack) need to reduce burnout and workload risk without turning into individual worker surveillance (&ldquo;bossware&rdquo;). Abate enforces firm-to-firm PostgreSQL RLS isolation (Phase 1), allowlisted ingestion without keystrokes/screenshots (Phase 2), privacy-safe cohort releases where n &ge; 10 with zero individual scores (Phase 3), version-bound control approvals and verification (Phase 4), legal holds and tamper-evident evidence packages (Phase 5), proposal-only AI with 5 kill switches (Phase 6), separated performance outcomes (Phase 7), and verifiable SLO/restore evidence dossiers (Phase 8).
+=======
+            <strong>Why We Use It:</strong> Regulated knowledge-work organizations in any profession (the UK Legal Sector Pack is the first launched pack) need to reduce burnout and workload risk without turning into individual worker surveillance (&ldquo;bossware&rdquo;). Abate enforces organization-to-organization PostgreSQL RLS isolation (Phase 1), allowlisted ingestion without keystrokes/screenshots (Phase 2), privacy-safe cohort releases where n &ge; 10 with zero individual scores (Phase 3), version-bound control approvals and verification (Phase 4), legal holds and tamper-evident evidence packages (Phase 5), proposal-only AI with 5 kill switches (Phase 6), separated performance outcomes (Phase 7), and verifiable SLO/restore evidence dossiers (Phase 8).
+>>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
           </p>
         </div>
       </details>
