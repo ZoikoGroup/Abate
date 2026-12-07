@@ -814,7 +814,7 @@ export function registerAuthRoutes(app: Express): void {
                   JSON.stringify(["revoked:server_session", `rp_initiated:${Boolean(endSessionUrl)}`])
                 ]
               );
-            }).catch(() => {});
+            }).catch(() => { });
           }
         } catch {
           // Expired/invalid cookie still gets cleared

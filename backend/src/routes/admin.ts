@@ -606,7 +606,7 @@ export function registerAdminRoutes(app: Express): void {
             requestId,
             stepUpVerified: false
           });
-        }).catch(() => {});
+        }).catch(() => { });
       }
     } catch {
       // always clear cookies even if token was already expired
