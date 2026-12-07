@@ -199,8 +199,6 @@ async function main() {
     assert.strictEqual(detail.status, 200);
     assert.strictEqual(detail.body.version, 1);
 
-<<<<<<< HEAD
-=======
     // Sector-neutral default: a tenant created without a sectorKey is GENERIC, never LEGAL
     const defaulted = await req("POST", "/api/v2/admin/tenants", {
       token: admin1Token,
@@ -211,7 +209,6 @@ async function main() {
     const defaultedDetail = await req("GET", `/api/v2/admin/tenants/${defaulted.body.id}`, { token: admin1Token });
     assert.strictEqual(defaultedDetail.body.sectorKey, "GENERIC");
 
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
     const stalePatch = await req("PATCH", `/api/v2/admin/tenants/${createdTenantId}`, {
       token: admin1Token,
       headers: { "if-match": '"999"' },

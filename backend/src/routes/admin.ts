@@ -13,10 +13,7 @@ import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
 import { loadConfig, isDevTokenEnabled } from "../platform/config";
-<<<<<<< HEAD
-=======
 import { sendInviteEmail } from "../platform/mailer";
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
 import { toErrorResponse, AppError } from "../platform/errors";
 import {
   authenticateSuperAdminRequest,
@@ -48,11 +45,7 @@ import { buildSloReport } from "../platform/slo";
 import { telemetry } from "../platform/telemetry";
 import { evaluateOperationalAlerts } from "../platform/monitoring";
 import { getObjectStore } from "../platform/object-store";
-<<<<<<< HEAD
-import { listAvailableSectors, getSectorMapping } from "../domains/lifecycle/sector-registry";
-=======
 import { listAvailableSectors, getSectorMapping, BASELINE_SECTOR_KEY } from "../domains/lifecycle/sector-registry";
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
 import { SECTOR_KEY_PATTERN } from "../domains/lifecycle/sector-pack";
 import { getHeader, checkPgHealthSafe, parseLimit } from "./helpers";
 
@@ -81,11 +74,7 @@ const AdminOidcExchangeBody = z.object({
 const CreateTenantBody = z.object({
   name: z.string().trim().min(2).max(120),
   region: z.string().trim().min(2).max(40).default("eu-west-2"),
-<<<<<<< HEAD
-  sectorKey: z.string().regex(SECTOR_KEY_PATTERN).default("LEGAL"),
-=======
   sectorKey: z.string().regex(SECTOR_KEY_PATTERN).default(BASELINE_SECTOR_KEY),
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
   jurisdictionConfigRef: z.string().trim().max(120).optional(),
   firstAdminEmail: z.string().trim().email().max(180).optional(),
   inviteExpiresInHours: z.number().int().min(24).max(72).optional(),
@@ -912,13 +901,8 @@ export function registerAdminRoutes(app: Express): void {
             state: t.state || "ACTIVE",
             version: Number(t.version || 1),
             jurisdictionConfigRef: t.jurisdiction_config_ref ?? null,
-<<<<<<< HEAD
-            sectorKey: sec?.sector_key || "LEGAL",
-            packKey: sec?.pack_key || getSectorMapping("LEGAL")?.packKey || "generic",
-=======
             sectorKey: sec?.sector_key || BASELINE_SECTOR_KEY,
             packKey: sec?.pack_key || getSectorMapping(BASELINE_SECTOR_KEY)?.packKey || "generic",
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
             offboardRequestedAt: t.offboard_requested_at ?? null,
             offboardReason: t.offboard_reason ?? null,
             createdAt: t.created_at
@@ -953,13 +937,8 @@ export function registerAdminRoutes(app: Express): void {
           state: t.state || "ACTIVE",
           version: Number(t.version || 1),
           jurisdictionConfigRef: t.jurisdiction_config_ref ?? null,
-<<<<<<< HEAD
-          sectorKey: sec?.sector_key || "LEGAL",
-          packKey: sec?.pack_key || getSectorMapping("LEGAL")?.packKey || "generic",
-=======
           sectorKey: sec?.sector_key || BASELINE_SECTOR_KEY,
           packKey: sec?.pack_key || getSectorMapping(BASELINE_SECTOR_KEY)?.packKey || "generic",
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
           offboardRequestedAt: t.offboard_requested_at ?? null,
           offboardReason: t.offboard_reason ?? null,
           createdAt: t.created_at
@@ -1085,8 +1064,6 @@ export function registerAdminRoutes(app: Express): void {
         };
       });
 
-<<<<<<< HEAD
-=======
       if (created.bootstrapInvite && body.firstAdminEmail) {
         void sendInviteEmail({
           to: body.firstAdminEmail,
@@ -1097,7 +1074,6 @@ export function registerAdminRoutes(app: Express): void {
         });
       }
 
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
       res.setHeader("ETag", `"1"`);
       res.status(201).json(created);
     } catch (err) {
@@ -1223,8 +1199,6 @@ export function registerAdminRoutes(app: Express): void {
         };
       });
 
-<<<<<<< HEAD
-=======
       void sendInviteEmail({
         to: body.email,
         inviteToken: created.inviteToken,
@@ -1232,7 +1206,6 @@ export function registerAdminRoutes(app: Express): void {
         kind: "first-admin"
       });
 
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
       res.status(201).json(created);
     } catch (err) {
       toErrorResponse(err, res);

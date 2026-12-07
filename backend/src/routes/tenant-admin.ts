@@ -25,10 +25,7 @@ import {
   revokeAllPrincipalSessionsTx
 } from "../platform/session-store";
 import { getHeader, parseLimit } from "./helpers";
-<<<<<<< HEAD
-=======
 import { sendInviteEmail } from "../platform/mailer";
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -687,10 +684,7 @@ export function registerTenantAdminRoutes(app: Express): void {
       authorizeTenantAdmin(actor, "tenant.invitations.manage", who.role, who.purpose);
       const idempotencyKey = requireIdempotencyKey(req);
       const input = CreateInvitationBody.parse(req.body);
-<<<<<<< HEAD
-=======
       let freshInvite = false;
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
 
       const callerSub = who.subject.trim().toLowerCase();
       const callerEmailPart = callerSub.includes("|") ? callerSub.slice(callerSub.lastIndexOf("|") + 1) : callerSub;
@@ -771,10 +765,7 @@ export function registerTenantAdminRoutes(app: Express): void {
             ]
           );
 
-<<<<<<< HEAD
-=======
           freshInvite = true;
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
           const out = {
             id,
             organizationId: input.organizationId,
@@ -813,8 +804,6 @@ export function registerTenantAdminRoutes(app: Express): void {
         }
       });
 
-<<<<<<< HEAD
-=======
       // Only a freshly issued invite is mailed; an idempotent replay returns the stored body without re-sending.
       if (freshInvite) {
         const issued = result.body as { inviteToken: string; expiresAt: string; domainRole: string };
@@ -827,7 +816,6 @@ export function registerTenantAdminRoutes(app: Express): void {
         });
       }
 
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
       res.setHeader("ETag", `"1"`);
       res.status(result.status === 200 ? 200 : 201).json(result.body);
     } catch (err) {
@@ -909,10 +897,7 @@ export function registerTenantAdminRoutes(app: Express): void {
       const invitationId = String(req.params.invitationId);
       assertUuidOr404(invitationId, "Invitation");
       const input = ResendInvitationBody.parse(req.body);
-<<<<<<< HEAD
-=======
       let freshInvite = false;
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
 
       const result = await runCommand({
         tenantId: who.tenantId,
@@ -978,10 +963,7 @@ export function registerTenantAdminRoutes(app: Express): void {
             ]
           );
 
-<<<<<<< HEAD
-=======
           freshInvite = true;
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
           return {
             result: {
               id: newId,
@@ -1016,8 +998,6 @@ export function registerTenantAdminRoutes(app: Express): void {
         }
       });
 
-<<<<<<< HEAD
-=======
       // Only a freshly issued invite is mailed; an idempotent replay returns the stored body without re-sending.
       if (freshInvite) {
         const issued = result.body as { inviteToken: string; expiresAt: string; domainRole: string };
@@ -1030,7 +1010,6 @@ export function registerTenantAdminRoutes(app: Express): void {
         });
       }
 
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
       res.status(201).json(result.body);
     } catch (err) {
       toErrorResponse(err, res);

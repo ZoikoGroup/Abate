@@ -56,11 +56,7 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     const uniqueName = `Chambers Unit ${Date.now()}`;
 
     await page.getByRole("button", { name: /Generate New Key/i }).click();
-<<<<<<< HEAD
-    await page.getByLabel(/Organization \/ Practice Name/i).fill(uniqueName);
-=======
     await page.getByLabel(/Organization \/ Team Name/i).fill(uniqueName);
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
 
     const createRes = page.waitForResponse(r => r.url().includes("/api/v2/organizations") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Create Organization via runCommand/i }).click();
@@ -80,11 +76,7 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByText(/Request ID:/i)).toBeVisible();
 
     await page.getByLabel(/Inject prohibited field/i).check();
-<<<<<<< HEAD
-    await page.getByLabel(/Organization \/ Practice Name/i).fill("Surveillance Probe Org");
-=======
     await page.getByLabel(/Organization \/ Team Name/i).fill("Surveillance Probe Org");
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
     const decoyRes = page.waitForResponse(r => r.url().includes("/api/v2/organizations") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Create Organization via runCommand/i }).click();
     expect((await decoyRes).status()).toBe(400);

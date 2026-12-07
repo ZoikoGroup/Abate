@@ -1172,9 +1172,6 @@ pre {
   gap: 0.4rem;
   font-size: 0.85rem;
   margin-top: 0.5rem;
-<<<<<<< HEAD
-}
-=======
 }
 /* Invite banner + copy fields (Super Admin tenant creation) */
 .invite-banner {
@@ -1234,4 +1231,3 @@ pre {
   white-space: nowrap;
   border: 0;
 }
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe

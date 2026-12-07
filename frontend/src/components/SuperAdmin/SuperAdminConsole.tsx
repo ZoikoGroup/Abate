@@ -110,8 +110,6 @@ interface ConfirmDialogSpec {
 const fmt = (iso: string | null | undefined) =>
   iso ? new Date(iso).toISOString().slice(0, 19).replace("T", " ") + " UTC" : "—";
 
-<<<<<<< HEAD
-=======
 async function copyToClipboard(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard && window.isSecureContext) {
@@ -156,7 +154,6 @@ function CopyField({ label, value }: { label: string; value: string }) {
   );
 }
 
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
 export function SuperAdminConsole({
   adminToken,
   operator,
@@ -202,11 +199,7 @@ export function SuperAdminConsole({
   const [tenantSearch, setTenantSearch] = useState("");
   const [newTenantName, setNewTenantName] = useState("");
   const [newTenantRegion, setNewTenantRegion] = useState("eu-west-2");
-<<<<<<< HEAD
-  const [newTenantSector, setNewTenantSector] = useState("LEGAL");
-=======
   const [newTenantSector, setNewTenantSector] = useState("GENERIC");
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
   const [newTenantJurisdiction, setNewTenantJurisdiction] = useState("UK-GDPR-HSE");
   const [newTenantAdminEmail, setNewTenantAdminEmail] = useState("");
   const [newTenantInviteHours, setNewTenantInviteHours] = useState("48");
@@ -1042,13 +1035,8 @@ export function SuperAdminConsole({
                     <div>
                       <label htmlFor="admin-new-tenant-sector" className="context-label">Sector Pack</label>
                       <select id="admin-new-tenant-sector" className="select-control" style={{ width: "100%" }} value={newTenantSector} onChange={(e) => setNewTenantSector(e.target.value)}>
-<<<<<<< HEAD
-                        <option value="LEGAL">Legal (Launched)</option>
-                        <option value="GENERIC">Generic (Neutral Core)</option>
-=======
                         <option value="GENERIC">Generic (Neutral Core, any profession)</option>
                         <option value="LEGAL">Legal (Launched)</option>
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
                       </select>
                     </div>
                     <div>
@@ -1075,16 +1063,6 @@ export function SuperAdminConsole({
               )}
 
               {lastBootstrapInvite && (
-<<<<<<< HEAD
-                <div className="success-banner" role="status" style={{ marginBottom: "1rem", display: "grid", gap: "0.35rem" }}>
-                  <strong>Single-Use First Tenant Admin Invite Issued ({lastBootstrapInvite.maskedEmail})</strong>
-                  <div>Expires: {fmt(lastBootstrapInvite.expiresAt)} &bull; Path: <code>{lastBootstrapInvite.invitePath || `/accept-invite?invite=${lastBootstrapInvite.inviteToken || ""}`}</code></div>
-                  {lastBootstrapInvite.inviteToken && (
-                    <div style={{ wordBreak: "break-all", fontSize: "0.8rem", fontFamily: "monospace" }}>
-                      Token: {lastBootstrapInvite.inviteToken}
-                    </div>
-                  )}
-=======
                 <div className="success-banner invite-banner" role="status">
                   <strong>Single-Use First Tenant Admin Invite Issued ({lastBootstrapInvite.maskedEmail})</strong>
                   <div>Expires: {fmt(lastBootstrapInvite.expiresAt)}</div>
@@ -1096,7 +1074,6 @@ export function SuperAdminConsole({
                     <CopyField label="Token" value={lastBootstrapInvite.inviteToken} />
                   )}
                   <small>Shown once. Copy it now and send it to the first Tenant Admin.</small>
->>>>>>> cd0be896883292fd4b311f8946a48a172cc96efe
                 </div>
               )}
 
