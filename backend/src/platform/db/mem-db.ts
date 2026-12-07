@@ -2090,14 +2090,27 @@ export class MemoryClient {
       if (this.writePlane !== "A") {
         throw new AppError("FORBIDDEN", "assurance state may only be written by plane A commands");
       }
-      const [outcome, reviewerId, residualRisk, concludedAt, eId] = params;
-      const rec = memDb.evaluations.get(eId);
-      if (rec && rec.tenant_id === this.tenantContext) {
-        rec.outcome = outcome;
-        rec.reviewer_id = reviewerId;
-        rec.residual_risk = residualRisk;
-        rec.concluded_at = concludedAt;
-        return { rows: [rec], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+      if (upper.includes("POST_RELEASE_ID") && params.length >= 6) {
+        const [outcome, reviewerId, residualRisk, postReleaseId, concludedAt, eId] = params;
+        const rec = memDb.evaluations.get(eId);
+        if (rec && rec.tenant_id === this.tenantContext) {
+          rec.outcome = outcome;
+          rec.reviewer_id = reviewerId;
+          rec.residual_risk = residualRisk;
+          if (postReleaseId !== undefined) rec.post_release_id = postReleaseId;
+          rec.concluded_at = concludedAt;
+          return { rows: [rec], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+        }
+      } else {
+        const [outcome, reviewerId, residualRisk, concludedAt, eId] = params;
+        const rec = memDb.evaluations.get(eId);
+        if (rec && rec.tenant_id === this.tenantContext) {
+          rec.outcome = outcome;
+          rec.reviewer_id = reviewerId;
+          rec.residual_risk = residualRisk;
+          rec.concluded_at = concludedAt;
+          return { rows: [rec], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+        }
       }
     }
 

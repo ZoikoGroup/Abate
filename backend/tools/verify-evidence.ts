@@ -61,18 +61,26 @@ export function verifyEvidenceBundle(pkg: any): VerifyBundleResult {
         itemsVerified++;
       }
     } else if (pkg.artifacts) {
-      const artKey = `${item.type}:${item.id}`;
-      const artifact = pkg.artifacts[artKey];
+      let artifact: any;
+      if (Array.isArray(pkg.artifacts)) {
+        const found = pkg.artifacts.find((a: any) => a && a.type === item.type && a.id === item.id && (a.version === undefined || a.version === item.version));
+        artifact = found ? (found.data !== undefined ? found.data : found) : undefined;
+      } else {
+        const artKey = `${item.type}:${item.id}`;
+        artifact = pkg.artifacts[artKey];
+      }
       if (!artifact) {
-        errors.push(`Missing artifact bytes for ${artKey}`);
+        errors.push(`Missing artifact bytes for ${item.type}:${item.id}`);
       } else {
         const computed = crypto.createHash("sha256").update(stableStringify(artifact)).digest("hex");
         if (computed !== item.sha256) {
-          errors.push(`Artifact hash mismatch for ${artKey}: expected ${item.sha256}, computed ${computed}`);
+          errors.push(`Artifact hash mismatch for ${item.type}:${item.id}: expected ${item.sha256}, computed ${computed}`);
         } else {
           itemsVerified++;
         }
       }
+    } else if (pkg.manifest) {
+      errors.push(`Missing artifact payload store (itemsFiles or artifacts) for ${item.type}:${item.id}`);
     } else {
       itemsVerified++;
     }

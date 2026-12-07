@@ -26,7 +26,8 @@ import {
   createAssessment,
   advanceAssessment,
   getAssessment,
-  listAssessments
+  listAssessments,
+  suggestAiChangeHazards
 } from "../domains/aichange";
 import { getRelease } from "../domains/privacy";
 import { canTenantFeature } from "../domains/lifecycle";
@@ -233,6 +234,26 @@ export function registerPlanesRoutes(app: Express): void {
         return await advanceAssessment(tx, actor, String(req.params.id), input.to, ifMatch, input);
       });
       res.status(200).json(out);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // Phase 7 Step 7: Draft-only AI-Change Assistant (reads released evidence only; output is strictly a proposal)
+  app.post("/api/v2/ai-changes/:id/suggest-hazards", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const assessmentId = String(req.params.id);
+      const baselineReleaseId = typeof req.body?.baselineReleaseId === "string" ? req.body.baselineReleaseId.trim() : "";
+      if (!baselineReleaseId) {
+        throw new AppError("VALIDATION", "Field 'baselineReleaseId' (UUID of a released baseline artifact) is required.");
+      }
+      const out = await withTenant(who.tenantId, async (tx) => {
+        const assessment = await getAssessment(tx, who.tenantId, assessmentId);
+        return await suggestAiChangeHazards(tx, actor, assessment.profileId, baselineReleaseId);
+      });
+      res.status(201).json(out);
     } catch (err) {
       toErrorResponse(err, res);
     }

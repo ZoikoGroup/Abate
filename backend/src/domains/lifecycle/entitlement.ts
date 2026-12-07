@@ -42,7 +42,16 @@ export function featureAllowed(
   }
 
   // 2. Check Legal / Policy Permission
-  const isRestrictedByPolicy = policy.restricted.includes(feature) || policy.ambiguous;
+  const COMPLIANCE_GATED_FEATURES = new Set([
+    "control.approve",
+    "control.verify",
+    "hazard.manage"
+  ]);
+  const isComplianceFeature = COMPLIANCE_GATED_FEATURES.has(feature) || feature.startsWith("compliance.");
+  const isRestrictedByPolicy =
+    policy.restricted.includes(feature) ||
+    policy.ambiguous ||
+    (!isLifecycleEssential && isComplianceFeature && policy.restricted.length > 0);
   if (isRestrictedByPolicy) {
     return { allowed: false, reason: "POLICY_RESTRICTED" };
   }

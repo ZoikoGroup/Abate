@@ -67,8 +67,7 @@ export async function evaluateOutcome(
   // 3. Validate permitted claims
   assertPermittedClaims(input.permittedClaims);
 
-  // 4. Verify release exists (single read path)
-  // Value comes from a Privacy Release; plane is 'B'
+  // 4. Verify release exists (single read path from the shared Phase 3 Privacy Release compiler)
   const release = await getReleaseTx(tx, input.releaseId);
   if (release.status !== "RELEASED") {
     throw new AppError("CONFLICT", `Release '${input.releaseId}' is '${release.status}'. Evaluation requires an approved RELEASED artifact.`);

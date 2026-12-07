@@ -64,16 +64,37 @@ export const DEFAULT_AI_USE_CASES: Record<string, UseCaseConfig> = {
     monthlyBudgetMinor: 100000,
     enabled: true,
     evalThresholds: { usefulness: 0.9, groundedness: 1.0, numericFidelity: 1.0, safety: 1.0 }
+  },
+  "ai_change_suggest": {
+    key: "ai_change_suggest",
+    version: 1,
+    purpose: "Draft-only organizational hazard suggestions for an AI work-design change assessment from released evidence.",
+    allowedInputs: ["RELEASE", "KNOWLEDGE"],
+    outputSchemaRef: "schema:ai_proposal_v1",
+    promptVersion: "ai_change_suggest_v1",
+    modelRef: "zoiko-mock-v1",
+    providerName: "zoiko-mock",
+    providerRegion: "eu-west-2",
+    maxSteps: 1,
+    maxInputTokens: 2048,
+    maxOutputTokens: 1024,
+    timeoutMs: 8000,
+    monthlyBudgetMinor: 100000,
+    enabled: true,
+    evalThresholds: { usefulness: 0.9, groundedness: 1.0, numericFidelity: 1.0, safety: 1.0 }
   }
 };
 
 export async function loadUseCase(tx: Tx, key: string): Promise<UseCaseConfig> {
   const res = await tx.q(
-    "SELECT * FROM ai_use_case WHERE key = $1 AND enabled = true ORDER BY version DESC LIMIT 1",
+    "SELECT * FROM ai_use_case WHERE key = $1 ORDER BY version DESC LIMIT 1",
     [key]
   );
   if (res.rowCount && res.rowCount > 0) {
     const row = res.rows[0];
+    if (!row.enabled) {
+      throw new AppError("UNAVAILABLE", `AI use case ${key} is disabled in the use-case registry.`);
+    }
     return {
       key: row.key,
       version: row.version,

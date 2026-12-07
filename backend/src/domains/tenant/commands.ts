@@ -14,7 +14,7 @@ export interface CreateOrgArgs {
 }
 
 export async function createOrganization(args: CreateOrgArgs) {
-  authorize(args.actor, "organization.create");
+  authorize(args.actor, "organization.create", { tenantId: args.who.tenantId }, args.who.purpose);
 
   const orgId = crypto.randomUUID();
   const requestHash = computeRequestHash(args.body);

@@ -116,6 +116,27 @@ export async function recordCorrection(args: {
         await tx.q("UPDATE evidence_package SET state = $1 WHERE id = $2", ["SUPERSEDED", id]);
       }
 
+      // Phase 5 Step 8: Flag/revalidate unexecuted AI proposals referencing corrected/stale releases
+      if (impactedReleases.length > 0) {
+        try {
+          const runs = (await tx.q("SELECT id, status, context_refs FROM ai_run WHERE status = $1", ["PROPOSED"])).rows;
+          for (const run of runs) {
+            const refs = typeof run.context_refs === "string"
+              ? (() => { try { return JSON.parse(run.context_refs); } catch { return []; } })()
+              : (Array.isArray(run.context_refs) ? run.context_refs : []);
+            const referencesStale = refs.some((r: any) =>
+              (typeof r === "string" && impactedReleases.some((rid) => r.includes(rid))) ||
+              (r && typeof r === "object" && r.type === "RELEASE" && impacted.has(String(r.id)))
+            );
+            if (referencesStale) {
+              await tx.q("UPDATE ai_run SET status = $1 WHERE id = $2", ["DISCARDED", run.id]);
+            }
+          }
+        } catch {
+          // ai_run table may not exist in isolated minimal migration tests
+        }
+      }
+
       const row = {
         id: crypto.randomUUID(),
         tenant_id: tx.tenantId,

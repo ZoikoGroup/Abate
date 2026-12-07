@@ -339,6 +339,10 @@ export function authorize(
     throw new AppError("FORBIDDEN", `Command '${command}' is not registered in the authorization policy.`);
   }
 
+  if (purpose && rule.deniedPurposes?.includes(purpose.toUpperCase())) {
+    throw new AppError("FORBIDDEN", `Purpose '${purpose}' is not permitted for command '${command}'.`);
+  }
+
   const hasValidRole = actor.memberships.some((m) => rule.allowedRoles.includes(m.domain_role));
   if (!hasValidRole) {
     throw new AppError("FORBIDDEN", `Insufficient role privileges to execute '${command}'.`);

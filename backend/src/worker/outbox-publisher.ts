@@ -24,7 +24,9 @@ export function registerConsumer(
   spec: { consumerName?: string; mayIssue: readonly string[]; handler: EventHandler }
 ): RegisteredConsumerSpec {
   if (eventType.startsWith("performance.")) {
-    const illegal = spec.mayIssue.find((cmd) => cmd.startsWith("assurance."));
+    const illegal = spec.mayIssue.find((cmd) =>
+      cmd.startsWith("assurance.") || cmd.startsWith("hazard.") || cmd.startsWith("control.") || cmd.startsWith("verification.")
+    );
     if (illegal) {
       throw new AppError(
         "FORBIDDEN",
@@ -67,13 +69,13 @@ export function assertPerformanceConsumersCannotMutateAssurance(): void {
 registerConsumer("performance.outcome.evaluated", {
   consumerName: "plane-b-read-model-projector",
   mayIssue: [], // strictly read-model updates only; zero assurance commands
-  handler: async () => {}
+  handler: async () => { }
 });
 
 registerConsumer("assurance.control.verified", {
   consumerName: "assurance-reviewer-notifier",
   mayIssue: ["notify.reviewer"], // notifications only, never auto-closure
-  handler: async () => {}
+  handler: async () => { }
 });
 
 export class EventBus {
@@ -316,7 +318,7 @@ export async function drainOnce(opts: DrainOptions = {}): Promise<{ drained: num
   } finally {
     // An aborted batch must not strand its remaining rows in PROCESSING until the lease runs out
     for (const id of unfinished) {
-      await releaseClaim(id).catch(() => {});
+      await releaseClaim(id).catch(() => { });
     }
   }
 

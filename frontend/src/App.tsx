@@ -34,9 +34,12 @@ import { TenantSelectScreen } from "./components/TenantSelectScreen";
 import { AccessDeniedScreen } from "./components/AccessDeniedScreen";
 import { AcceptInviteScreen } from "./components/AcceptInviteScreen";
 import { DemoRequestScreen } from "./components/DemoRequestScreen";
+import { PublicSitePage } from "./components/PublicSitePage";
+import { NotFoundScreen } from "./components/NotFoundScreen";
 import { StateView } from "./components/StateView";
 import { OrganizationsTab } from "./components/Tabs/OrganizationsTab";
 import { getSectorUi, isSectorPackActive } from "./utils/vocabulary";
+import { resolveUrlPath, applyDocumentMetadata } from "./routing/urlArchitecture";
 import "./index.css";
 
 const SuperAdminConsole = lazy(() => import("./components/SuperAdmin/SuperAdminConsole").then((m) => ({ default: m.SuperAdminConsole })));
@@ -93,9 +96,9 @@ function detectInitialAuthView(): { mode: AuthViewMode; inviteToken: string } {
   if (typeof window === "undefined") return { mode: "workspace", inviteToken: "" };
   const params = new URLSearchParams(window.location.search);
   const inviteParam = params.get("invite") || params.get("token") || "";
-  const p = window.location.pathname;
+  const p = window.location.pathname.toLowerCase().replace(/\/+$/, "") || "/";
   const h = window.location.hash;
-  if (p === "/accept-invite" || h === "#accept-invite" || inviteParam) {
+  if (p === "/accept-invite" || p === "/invite/accept" || h === "#accept-invite" || inviteParam) {
     return { mode: "accept_invite", inviteToken: inviteParam };
   }
   if (p === "/request-demo" || h === "#request-demo") {
@@ -104,13 +107,23 @@ function detectInitialAuthView(): { mode: AuthViewMode; inviteToken: string } {
   if (p === "/access-denied" || h === "#access-denied") {
     return { mode: "access_denied", inviteToken: "" };
   }
-  if (p === "/select-tenant" || h === "#select-tenant") {
+  if (p === "/select-tenant" || p === "/app/select-organization" || h === "#select-tenant") {
     return { mode: "select_tenant", inviteToken: "" };
   }
   return { mode: "workspace", inviteToken: "" };
 }
 
 export default function App() {
+  const [currentPathname, setCurrentPathname] = useState<string>(() => {
+    if (typeof window === "undefined") return "/";
+    const initial = resolveUrlPath(window.location.pathname);
+    return initial.kind === "redirect" && initial.redirectTo ? initial.redirectTo : window.location.pathname;
+  });
+  const rawResolvedRoute = resolveUrlPath(currentPathname);
+  const resolvedRoute =
+    rawResolvedRoute.kind === "redirect" && rawResolvedRoute.redirectTo
+      ? resolveUrlPath(rawResolvedRoute.redirectTo)
+      : rawResolvedRoute;
   const initialAuth = detectInitialAuthView();
   const [authView, setAuthView] = useState<AuthViewMode>(initialAuth.mode);
   const [initialInviteToken, setInitialInviteToken] = useState<string>(initialAuth.inviteToken);
@@ -118,7 +131,10 @@ export default function App() {
   const [accessDeniedReason, setAccessDeniedReason] = useState<string | null>(null);
   const [activeTenantId, setActiveTenantId] = useState(PRESET_TENANTS[0].id);
   const [activeRole, setActiveRole] = useState("RISK_OWNER");
-  const [activeTab, setActiveTabState] = useState<TabKey>(() => parseTabFromHash() || "organizations");
+  const [activeTab, setActiveTabState] = useState<TabKey>(() => {
+    const fromRoute = resolveUrlPath(typeof window !== "undefined" ? window.location.pathname : "/").tab;
+    return fromRoute || parseTabFromHash() || "organizations";
+  });
 
   const setActiveTab = useCallback((next: TabKey | ((prev: TabKey) => TabKey)) => {
     setActiveTabState((prev) => {
@@ -138,7 +154,8 @@ export default function App() {
   const [requiresOidcLogin, setRequiresOidcLogin] = useState(false);
   const [explicitLoginScreen, setExplicitLoginScreen] = useState(() => {
     if (typeof window !== "undefined") {
-      return window.location.pathname === "/login" || window.location.hash === "#login";
+      const r = resolveUrlPath(window.location.pathname);
+      return r.kind === "login" || window.location.hash === "#login";
     }
     return false;
   });
@@ -169,17 +186,63 @@ export default function App() {
 
   const handleToggleDemo = (open: boolean) => {
     setShowDemoConsole(open);
+    const newPath = open ? "/demo" : "/";
+    setCurrentPathname(newPath);
     if (typeof window !== "undefined") {
-      const newPath = open ? "/demo" : "/";
       if (window.location.pathname !== newPath) {
         window.history.pushState(null, "", newPath);
       }
     }
   };
 
+  const handleNavigatePath = useCallback((targetPath: string) => {
+    if (typeof window !== "undefined" && window.location.pathname !== targetPath) {
+      window.history.pushState(null, "", targetPath);
+    }
+    setCurrentPathname(targetPath);
+    const nextRoute = resolveUrlPath(targetPath);
+    setShowDemoConsole(nextRoute.kind === "demo_console");
+    if (nextRoute.kind === "login") {
+      setAuthView("workspace");
+      setExplicitLoginScreen(true);
+    } else if (nextRoute.kind === "request_demo") {
+      setAuthView("request_demo");
+      setExplicitLoginScreen(false);
+    } else if (nextRoute.kind === "accept_invite") {
+      setAuthView("accept_invite");
+      setExplicitLoginScreen(false);
+    } else if (nextRoute.kind === "select_tenant") {
+      setAuthView("select_tenant");
+      setExplicitLoginScreen(false);
+    } else if (nextRoute.kind === "access_denied") {
+      setAuthView("access_denied");
+      setExplicitLoginScreen(false);
+    } else if (nextRoute.kind === "app_workspace" || nextRoute.kind === "workspace_root") {
+      setAuthView("workspace");
+      setExplicitLoginScreen(false);
+      if (nextRoute.tab) setActiveTabState(nextRoute.tab);
+    } else {
+      setAuthView("workspace");
+      setExplicitLoginScreen(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.pathname !== resolvedRoute.canonicalPath) {
+      const check = resolveUrlPath(window.location.pathname);
+      if (check.kind === "redirect" && check.redirectTo) {
+        window.history.replaceState(null, "", `${check.redirectTo}${window.location.search}${window.location.hash}`);
+      }
+    }
+    applyDocumentMetadata(resolvedRoute, typeof window !== "undefined" ? window.location.search : "");
+  }, [resolvedRoute]);
+
   useEffect(() => {
     const onPopState = () => {
-      if (sessionStorage.getItem("abate_logged_out") === "1") {
+      const nextPath = window.location.pathname;
+      setCurrentPathname(nextPath);
+      const nextResolved = resolveUrlPath(nextPath);
+      if (sessionStorage.getItem("abate_logged_out") === "1" && (nextResolved.kind === "workspace_root" || nextResolved.kind === "app_workspace")) {
         setToken(null);
         setAuthenticatedSubject(null);
         setTenantInfo(null);
@@ -190,15 +253,22 @@ export default function App() {
         return;
       }
       setShowDemoConsole(
-        window.location.pathname.startsWith("/demo") || window.location.hash === "#demo"
+        nextPath.startsWith("/demo") || window.location.hash === "#demo"
       );
       const next = detectInitialAuthView();
       if (next.mode !== "workspace") {
         setAuthView(next.mode);
         if (next.inviteToken) setInitialInviteToken(next.inviteToken);
+      } else {
+        setAuthView("workspace");
       }
-      const fromHash = parseTabFromHash();
-      if (fromHash) setActiveTabState(fromHash);
+      setExplicitLoginScreen(nextResolved.kind === "login" || window.location.hash === "#login");
+      if (nextResolved.tab) {
+        setActiveTabState(nextResolved.tab);
+      } else {
+        const fromHash = parseTabFromHash();
+        if (fromHash) setActiveTabState(fromHash);
+      }
     };
     const onPageShow = (e: PageTransitionEvent) => {
       if (e.persisted && sessionStorage.getItem("abate_logged_out") === "1") {
@@ -461,6 +531,7 @@ export default function App() {
     setExplicitLoginScreen(false);
     setRequiresOidcLogin(false);
     setOidcLoginError(null);
+    setCurrentPathname("/");
     if (typeof window !== "undefined") {
       window.history.replaceState(null, "", "/");
     }
@@ -538,6 +609,7 @@ export default function App() {
     setAuthView("workspace");
     setRequiresOidcLogin(true);
     setExplicitLoginScreen(true);
+    setCurrentPathname("/login");
     if (typeof window !== "undefined") {
       window.history.replaceState(null, "", "/login");
     }
@@ -556,6 +628,24 @@ export default function App() {
     await logoutAllSessions(token).catch(() => null);
     clearProtectedClientState();
   };
+
+  if (resolvedRoute.kind === "public_page" && resolvedRoute.publicPage) {
+    return (
+      <PublicSitePage
+        page={resolvedRoute.publicPage}
+        onNavigate={handleNavigatePath}
+      />
+    );
+  }
+
+  if (resolvedRoute.kind === "not_found") {
+    return (
+      <NotFoundScreen
+        path={resolvedRoute.canonicalPath}
+        onNavigate={handleNavigatePath}
+      />
+    );
+  }
 
   if (showDemoConsole && devTokenEnabled) {
     return (
@@ -609,6 +699,7 @@ export default function App() {
           onBackToSignIn={() => {
             setAuthView("workspace");
             setExplicitLoginScreen(true);
+            setCurrentPathname("/login");
             if (typeof window !== "undefined") window.history.replaceState(null, "", "/login");
           }}
         />
@@ -620,6 +711,7 @@ export default function App() {
           onBackToSignIn={() => {
             setAuthView("workspace");
             setExplicitLoginScreen(true);
+            setCurrentPathname("/login");
             if (typeof window !== "undefined") window.history.replaceState(null, "", "/login");
           }}
         />

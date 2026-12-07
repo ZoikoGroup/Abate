@@ -112,7 +112,7 @@ export type PinVerificationPlanInput = z.infer<typeof PinVerificationPlanInput>;
 export const ConcludeVerificationInput = z.object({
   outcome: VerificationOutcomeEnum,
   residualRisk: z.string().min(5),
-  postReleaseId: z.string().uuid()
+  postReleaseId: z.string().uuid().optional()
 }).strict();
 export type ConcludeVerificationInput = z.infer<typeof ConcludeVerificationInput>;
 

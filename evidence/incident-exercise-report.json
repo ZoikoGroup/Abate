@@ -1,18 +1,20 @@
 {
   "schema": "abate.incident-exercise.v1",
-  "generatedAt": "2026-11-24T05:30:48.931Z",
+  "generatedAt": "2026-12-07T11:24:34.096Z",
+  "environmentLabel": "local-workstation",
+  "evidenceClassification": "UNCLASSIFIED_LOCAL_PG",
   "incidentLead": "incident.lead.sre",
   "scenario": "Prohibited surveillance decoy transmitted by connector -> scoped kill-switch containment -> forensic check -> recovery",
   "containedScope": "connector:zoikotime",
   "timestamps": {
-    "startedAt": "2026-11-24T05:30:48.857Z",
-    "detectedAt": "2026-11-24T05:30:48.900Z",
-    "containedAt": "2026-11-24T05:30:48.903Z",
-    "recoveredAt": "2026-11-24T05:30:48.931Z"
+    "startedAt": "2026-12-07T11:24:33.310Z",
+    "detectedAt": "2026-12-07T11:24:34.004Z",
+    "containedAt": "2026-12-07T11:24:34.013Z",
+    "recoveredAt": "2026-12-07T11:24:34.096Z"
   },
-  "timeToDetectMs": 43,
-  "timeToContainMs": 3,
-  "timeToRecoverMs": 28,
+  "timeToDetectMs": 694,
+  "timeToContainMs": 9,
+  "timeToRecoverMs": 83,
   "telemetryLeakCount": 0,
   "unaffectedPathStatus": 200,
   "containedPathStatus": 503,

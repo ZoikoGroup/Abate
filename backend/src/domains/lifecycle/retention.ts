@@ -34,12 +34,12 @@ const cfg = loadConfig();
 const DAY_MS = 24 * 3600 * 1000;
 
 // Retention and legal holds change what evidence survives; only accountable owners may set them.
-const RETENTION_ADMIN_ROLES = ["RISK_OWNER", "EMPLOYER_ADMIN"];
+const RETENTION_ADMIN_ROLES = ["RISK_OWNER", "EMPLOYER_ADMIN", "DPO", "PRIVACY_OFFICER"];
 
 export function requireRetentionAdmin(actor: Actor, command: string): void {
   authorize(actor, command);
   if (!actor.memberships.some(m => RETENTION_ADMIN_ROLES.includes(m.domain_role))) {
-    throw new AppError("FORBIDDEN", "Only a Risk Owner or Employer Admin may change retention or legal holds.");
+    throw new AppError("FORBIDDEN", "Only a Risk Owner, Employer Admin, DPO, or Privacy Officer may change retention or legal holds.");
   }
 }
 

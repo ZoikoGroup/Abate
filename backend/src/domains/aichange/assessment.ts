@@ -53,6 +53,9 @@ export async function assertStageGuards(
       if (!rRes.rowCount || rRes.rowCount === 0) {
         throw new AppError("NOT_FOUND", `Baseline release '${rid}' not found.`);
       }
+      if (rRes.rows[0].status !== "RELEASED") {
+        throw new AppError("CONFLICT", `Baseline release '${rid}' is '${rRes.rows[0].status}'. Stage 'DETECT' requires active RELEASED baseline evidence.`);
+      }
     }
   }
 
@@ -103,14 +106,20 @@ export async function assertStageGuards(
   }
 
   if (to === "PERFORMANCE_REVIEW") {
-    // Standard verification plan and reviewer conclusion must exist
+    // Standard verification plan and reviewer conclusion must exist for the linked controls
     if (!mergedVerifications || mergedVerifications.length === 0) {
-      // Also check if any evaluation exists in assurance
-      const evRes = await tx.q(
-        `SELECT id, outcome FROM evaluation WHERE tenant_id = $1`,
-        [tenantId]
-      );
-      if (!evRes.rowCount || evRes.rowCount === 0) {
+      let hasConcludedEval = false;
+      for (const cid of mergedControls) {
+        const evRes = await tx.q(
+          `SELECT id, outcome FROM evaluation WHERE intervention_id = $1 AND tenant_id = $2`,
+          [cid, tenantId]
+        );
+        if (evRes.rowCount && evRes.rows.some((e: any) => Boolean(e.outcome))) {
+          hasConcludedEval = true;
+          break;
+        }
+      }
+      if (!hasConcludedEval) {
         throw new AppError("CONFLICT", "Stage 'PERFORMANCE_REVIEW' requires verification plan and reviewer conclusion (verification_refs).");
       }
     }

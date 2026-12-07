@@ -97,6 +97,16 @@ export async function issuePackage(
 
   // 4. Released Artifact (asserts release is valid and not stale/withdrawn)
   if (hazard.originating_release_id) {
+    const prRes = await tx.q(
+      "SELECT status FROM privacy_release WHERE id = $1 AND tenant_id = $2",
+      [hazard.originating_release_id, tx.tenantId]
+    );
+    if (prRes.rowCount && prRes.rowCount > 0 && prRes.rows[0].status !== "RELEASED") {
+      throw new AppError(
+        "CONFLICT",
+        `Originating release '${hazard.originating_release_id}' is '${prRes.rows[0].status}' and cannot be exported as current evidence.`
+      );
+    }
     const relRes = await tx.q(
       "SELECT * FROM released_artifact WHERE release_id = $1 AND tenant_id = $2",
       [hazard.originating_release_id, tx.tenantId]

@@ -170,7 +170,7 @@ export function registerAuthRoutes(app: Express): void {
         throw new AppError("FORBIDDEN", "Invitation is bound to a different email address.");
       }
 
-      let mfaSatisfied = input.mfaConfirmed;
+      let mfaSatisfied = !isHardenedEnv(cfg.appEnv) && input.mfaConfirmed;
       let resolvedSubject = input.externalSubject || input.email.toLowerCase();
       if (input.idToken) {
         const oidcClaims = await verifyOidcJwt(input.idToken, { cfg });
@@ -903,6 +903,42 @@ export function registerAuthRoutes(app: Express): void {
         redirectUri,
         endSessionUrl
       });
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // ZAB-WEB-URL-001 Section 14: /auth/logout (POST only; GET refused with 405)
+  app.get("/auth/logout", (_req: Request, res: Response) => {
+    res.setHeader("Allow", "POST");
+    res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    res.status(405).json({ code: "VALIDATION", message: "Sign out requires HTTP POST.", requestId: res.locals.requestId || "" });
+  });
+  app.post("/auth/logout", async (req: Request, res: Response) => {
+    try {
+      assertLogoutCsrf(req);
+      const cfg = loadConfig();
+      const sessionCookie = readCookieFromHeader(req.headers.cookie, SESSION_COOKIE_NAME);
+      if (sessionCookie) {
+        const claims = verifySessionCookieToken(sessionCookie, cfg);
+        if (claims?.sessionId) {
+          await revokeAuthSession(claims.sessionId, "user_logout").catch(() => false);
+        }
+      }
+      const adminCookie = readCookieFromHeader(req.headers.cookie, ADMIN_SESSION_COOKIE_NAME);
+      if (adminCookie) {
+        const adminClaims = verifyAdminOidcSessionCookieToken(adminCookie, cfg);
+        if (adminClaims?.sessionId) {
+          await revokeAdminSession(adminClaims.sessionId, "user_logout").catch(() => false);
+        }
+      }
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      res.setHeader("Set-Cookie", [
+        formatClearSessionCookie(cfg),
+        formatClearCsrfCookie(cfg),
+        ...formatClearAdminSessionCookies(cfg)
+      ]);
+      res.status(200).json({ loggedOut: true, scope: "CURRENT_SESSION" });
     } catch (err) {
       toErrorResponse(err, res);
     }

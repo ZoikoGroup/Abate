@@ -307,6 +307,24 @@ export function registerControlRoutes(app: Express): void {
     }
   });
 
+  // List Interventions (Controls) for caller's tenant
+  app.get("/api/v2/controls", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const role = who.role || actor.memberships[0]?.domain_role || "RISK_OWNER";
+      const items = await withTenant(who.tenantId, async (tx) => {
+        const rows = (await tx.q("SELECT * FROM intervention ORDER BY due_date ASC")).rows;
+        return await Promise.all(
+          rows.map((r: any) => buildControlDetailView(tx, r, role, r.owner_principal_id === actor.principalId))
+        );
+      });
+      res.status(200).json(items);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
   // Create Intervention (Control) Draft: Requires Hazard + Accepted Cause
   app.post("/api/v2/controls", async (req: Request, res: Response) => {
     try {
@@ -392,7 +410,8 @@ export function registerControlRoutes(app: Express): void {
         }
         const current = iRes.rows[0];
 
-        if (!ifMatch || Number(ifMatch) !== current.version) {
+        const cleanIfMatch = ifMatch ? ifMatch.replace(/^W\//, "").replace(/^"|"$/g, "").trim() : "";
+        if (!cleanIfMatch || Number(cleanIfMatch) !== current.version) {
           throw new AppError("CONFLICT", `Stale version conflict: Client If-Match (${ifMatch}) does not match current version (${current.version}).`);
         }
 
@@ -514,11 +533,28 @@ export function registerControlRoutes(app: Express): void {
           throw new AppError("CONFLICT", `Cannot record implementation for control in state ${control.state}. Must be APPROVED.`);
         }
 
-        // Verify that current approval matches current version
+        // Verify that current approval matches current version and authority is still valid (Phase 4 Step 4)
         const aRes = await tx.q("SELECT * FROM approval WHERE intervention_id = $1 ORDER BY approved_at DESC LIMIT 1", [control.id]);
         const latest = aRes.rows[0];
         if (!latest || latest.approved_version !== control.version || latest.approved_material_hash !== control.material_hash) {
           throw new AppError("CONFLICT", "Approval does not match current version. Stale or missing approval.");
+        }
+        if (latest.revoked_at || (latest.expires_at && new Date(latest.expires_at).getTime() <= Date.now())) {
+          throw new AppError("FORBIDDEN", "Approval has been revoked or expired; a fresh approval is required before implementation.");
+        }
+        if (latest.approver_principal_id) {
+          const nowIso = new Date().toISOString();
+          const mRes = await tx.q(
+            `SELECT domain_role FROM effective_membership
+             WHERE principal_id = $1 AND valid_from <= $2 AND (valid_to IS NULL OR valid_to > $2)`,
+            [latest.approver_principal_id, nowIso]
+          );
+          if (mRes.rowCount && mRes.rowCount > 0) {
+            const stillAuthorized = mRes.rows.some((m: any) => ["APPROVER", "RISK_OWNER"].includes(String(m.domain_role)));
+            if (!stillAuthorized) {
+              throw new AppError("FORBIDDEN", "Approver authority changed since approval; fresh approval is required.");
+            }
+          }
         }
 
         const receiptId = crypto.randomUUID();
@@ -654,8 +690,8 @@ export function registerControlRoutes(app: Express): void {
 
         const now = new Date().toISOString();
         await tx.q(
-          "UPDATE evaluation SET outcome = $1, reviewer_id = $2, residual_risk = $3, concluded_at = $4 WHERE id = $5",
-          [input.outcome, actor.principalId, input.residualRisk, now, evaluation.id]
+          "UPDATE evaluation SET outcome = $1, reviewer_id = $2, residual_risk = $3, post_release_id = $4, concluded_at = $5 WHERE id = $6",
+          [input.outcome, actor.principalId, input.residualRisk, effectivePostReleaseId, now, evaluation.id]
         );
 
         await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["CLOSED", control.id]);

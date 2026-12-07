@@ -435,7 +435,7 @@ async function main() {
           comparisonBasis: { method: "PRE_POST_INTERVENTION", windowDays: 28, description: "28-day cohort comparison" },
           confounders: { seasonality: "Q1" },
           seriesBreak: false,
-          outcomeConfidence: "MODERATE",
+          outcomeConfidence: "MEDIUM",
           permittedClaims: [fam.claim],
           evidenceRefs: []
         });
