@@ -1,4 +1,5 @@
 // backend/src/routes/planes.ts
+import { z } from "zod";
 import type { Express, Request, Response } from "express";
 import { toErrorResponse, AppError } from "../platform/errors";
 import {
@@ -33,6 +34,10 @@ import { getRelease } from "../domains/privacy";
 import { canTenantFeature } from "../domains/lifecycle";
 import { withTenant, withPerformance } from "../platform/db/with-tenant";
 import { getHeader } from "./helpers";
+
+const SuggestHazardsInput = z.object({
+  baselineReleaseId: z.string().trim().uuid()
+}).strict();
 
 export function registerPlanesRoutes(app: Express): void {
   // -------------------------------------------------------------
@@ -245,10 +250,9 @@ export function registerPlanesRoutes(app: Express): void {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
       const assessmentId = String(req.params.id);
-      const baselineReleaseId = typeof req.body?.baselineReleaseId === "string" ? req.body.baselineReleaseId.trim() : "";
-      if (!baselineReleaseId) {
-        throw new AppError("VALIDATION", "Field 'baselineReleaseId' (UUID of a released baseline artifact) is required.");
-      }
+      // Strict contract like every other route: a UUID is required and unknown fields are refused, so a bad id
+      // fails here with a 400 instead of reaching the database as a malformed uuid.
+      const { baselineReleaseId } = SuggestHazardsInput.parse(req.body ?? {});
       const out = await withTenant(who.tenantId, async (tx) => {
         const assessment = await getAssessment(tx, who.tenantId, assessmentId);
         return await suggestAiChangeHazards(tx, actor, assessment.profileId, baselineReleaseId);

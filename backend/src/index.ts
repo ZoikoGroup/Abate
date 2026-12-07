@@ -317,6 +317,8 @@ app.get("/robots.txt", (_req: Request, res: Response) => {
     "Disallow: /api-docs",
     "Disallow: /metrics",
     "Disallow: /demo",
+    "Disallow: /pricing",
+    "",
     "Sitemap: https://zoikoabate.com/sitemap.xml",
     ""
   ].join("\n"));
