@@ -38,9 +38,9 @@ Every architectural decision in Phase 2 is grounded in constitutional requiremen
 
 ---
 
-## 3. Why Is Everything Built in Next.js / TypeScript Only?
+## 3. Why Is Everything Built in TypeScript Only?
 
-The entire Abate architecture (frontend, backend, contracts, and test runner) is implemented as a unified **TypeScript / Next.js** solution. This design directly reflects **ADR-000** and modern fullstack enterprise principles:
+The entire Abate architecture (frontend, backend, contracts, and test runner) is implemented in **TypeScript**: a React 19 + Vite frontend (`frontend/`) and an Express backend (`backend/`). The engineering specification uses Next.js as its blueprint; this repository does not use Next.js. This design directly reflects **ADR-000** and modern fullstack enterprise principles:
 
 ### 1. End-to-End Type Safety & Shared Zod Contracts
 - By utilizing TypeScript across both frontend and backend, the strict schema definition (`ZoikoTimeIntervalV1`, `ZoikoTimeBatchV1`) is declared once.
@@ -55,13 +55,13 @@ The entire Abate architecture (frontend, backend, contracts, and test runner) is
 - Pseudonym derivation requires running HMAC-SHA256 for hundreds of work intervals per batch.
 - Node.js's built-in `node:crypto` engine executes OpenSSL-accelerated native cryptography in-process, eliminating the network latency and failure modes of third-party external hashing microservices.
 
-### 4. Seamless React 19 & Next.js Architecture
-- The frontend uses React 19 with modular UI components designed to operate seamlessly with Next.js App Router (Server Actions and Route Handlers) or standalone Vite proxy dev environments.
+### 4. React 19 + Vite Frontend
+- The frontend is a React 19 single-page app built with Vite. In development, Vite proxies `/api` to the Express backend on port 5000; in the container, Nginx does the same.
 - The state management uses native React hooks (`useState`, `useCallback`, `useEffect`) and clean universal fetch clients, keeping bundle size minimal without bloated state-management frameworks.
 
 ### 5. Unified Multi-Tenant Security Perimeter
 - Both the backend API middleware and database client execute tenant-context wrapping (`withTenant(pool, tenantId, role)`).
-- Having a single runtime allows PostgreSQL session settings (`SET LOCAL abate.current_tenant_id`) and JWT claims to be asserted without distributed token-exchange handoffs.
+- Having a single runtime allows PostgreSQL session settings (`set_config('app.tenant_id', $1, true)`, transaction-local) and JWT claims to be asserted without distributed token-exchange handoffs.
 
 ---
 
@@ -82,9 +82,10 @@ npm run test-boundaries
 ```
 
 #### Expected Output
-All 11 tests across Phase 0, Phase 1, and Phase 2 will execute and pass:
+The suite has grown to 57 tests. The Phase 0, Phase 1 and Phase 2 checks are among them:
 ```text
 === Abate Task Runner: test-boundaries (Constitutional & Isolation Gates) ===
+  ...
   ✔ Foreign tenant ID returns zero rows (Row-Level Security hides existence)
   ✔ Missing tenant context fails closed (0 rows accessible without tenant context)
   ✔ Pooled connection reuse does not leak tenant context across requests
@@ -96,7 +97,8 @@ All 11 tests across Phase 0, Phase 1, and Phase 2 will execute and pass:
   ✔ Higher revision appends new record without destroying historical revision 1
   ✔ Paused connector refuses ingestion immediately with 403 FORBIDDEN
   ✔ Connection lag > 3x cadence evaluates to STALE health (no data != zero work)
-[SUCCESS] All 11 boundary, isolation, and reliability tests passed.
+  ...
+[SUCCESS] All 57 boundary, isolation, and reliability tests passed.
 ```
 
 ---
@@ -106,8 +108,8 @@ All 11 tests across Phase 0, Phase 1, and Phase 2 will execute and pass:
 1. **Start the Backend Server (Port 5000):**
    ```bash
    cd backend
-   npm start
-   # Server runs at http://127.0.0.1:5000
+   npm run dev
+   # Server runs at http://127.0.0.1:5000 (npm start serves the compiled dist/ build and needs npm run build first)
    ```
 
 2. **Start the Frontend Application (Port 5173):**

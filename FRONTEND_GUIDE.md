@@ -24,7 +24,7 @@ Verified directly from `frontend/package.json` and configuration files:
 | Build & Dev Server | `vite`, `@vitejs/plugin-react` | `^8.3.5`, `^6.1.2` | Fast local HMR, `/api` reverse proxy to `:5000`, production bundler |
 | Linter | `oxlint` | `^1.89.0` | Ultra-fast linting (`0` warnings / `0` errors gate) |
 | Cryptography | Browser Web Crypto (`window.crypto.subtle`) | Built-in Web API | Offline SHA-256 digest & Merkle root verification (`AuditVerifierTab.tsx`) |
-| Container Serving | Nginx (`nginx:1.27.4-alpine` pinned digest) | Unprivileged port `8080` | Static SPA hosting + `/api/` reverse proxy in `frontend/nginx.conf` |
+| Container Serving | Nginx (`nginx:1.28.0-alpine-slim` pinned digest) | Unprivileged port `8080` | Static SPA hosting + `/api/` reverse proxy in `frontend/nginx.conf` |
 | Browser E2E & A11y | `@playwright/test`, `@axe-core/playwright` (in `tests/`) | `^1.52.0`, `^4.10.2` | Automated Chromium E2E flows & WCAG 2.1 AA audits |
 
 ---
@@ -36,9 +36,10 @@ frontend/
 ├── index.html                           # Single-page HTML shell mounting #root
 ├── package.json                         # Frontend scripts (dev, build, lint, preview) and React/Vite deps
 ├── package-lock.json                    # Locked npm dependency tree
-├── vite.config.ts                       # Vite config: /api -> http://127.0.0.1:5000 proxy + release-dossier fallback
+├── vite.config.ts                       # Vite config: /api -> http://127.0.0.1:5000 proxy + backend auto-start
+├── tests/                               # Component unit tests run by `npm test` (tsx, no Vitest)
 ├── nginx.conf                           # Production Nginx config (listen 8080, proxies /api/ to http://backend:5000)
-├── Dockerfile                           # Multi-stage Node 22 builder -> non-root Nginx 1.27 Alpine container
+├── Dockerfile                           # Multi-stage Node 22 builder -> non-root Nginx 1.28 Alpine container
 ├── .dockerignore                        # Excludes node_modules, dist, .env*, logs from Docker context
 ├── tsconfig.json                        # Root TypeScript project references
 ├── tsconfig.app.json                    # Browser TS compiler config
@@ -111,7 +112,7 @@ If you are building the frontend from scratch—or explaining it in order—foll
    - *Backend dependency*: Domains S07, S08, S10, S11, S12, S13 routes in [BACKEND_GUIDE.md](./BACKEND_GUIDE.md).
 7. **Step 7 — Operations, Offline Cryptographic Verifier & Guided Demo (`OperationsTab`, `AuditVerifierTab`, `components/Demo/`)**
    - *Why last*: These tabs pull together evidence packages produced in Phase 4, release dossiers compiled by backend CI runners, zero-impersonation support tokens (`OperationsTab`), and orchestrate all preceding endpoints into the 12-step `/demo` walkthrough.
-   - *Backend dependency*: `/api/v2/support/*`, `/api/v2/evidence-packages*`, `/api/v2/release/dossier`, `public/release-dossier.json`.
+   - *Backend dependency*: `/api/v2/auth/support-token`, `/api/v2/support/diagnostic-receipts`, `/api/v2/evidence-packages*`, `/api/v2/release/dossier`, `public/release-dossier.json`.
 
 ---
 
@@ -137,11 +138,11 @@ User clicks button in React Tab
 | **Ingestion & Minimization** | Lists approved source contracts, registers `ZoikoTime` or `CalendarCadence` connections, toggles `ACTIVE` <-> `PAUSED` <-> `REVOKED`, sends clean interval batches, and lets you fire a surveillance decoy batch that drops before DB storage. | `IngestionTab.tsx` | `GET /api/v2/source-contracts`, `GET/POST /api/v2/connections`, `POST /api/v2/connections/:id/pause\|resume\|revoke`, `POST /api/v2/connectors/zoikotime/batches`, `GET /api/v2/receipts`, `GET /api/v2/work-facts` |
 | **Cohort Privacy Release** | Tests privacy gates: submitting a `9`-person cohort returns safe `UNAVAILABLE` (hiding headcounts and suppression reason); submitting `10+` people releases an aggregate percentage and supports CSV export. | `CohortAnalyticsTab.tsx` | `GET /api/v2/metrics/definitions`, `POST /api/v2/releases/query`, `GET /api/v2/releases/:id/export.csv`, `POST /api/v2/metrics/:id/recalculate` |
 | **Hazards & Control Lifecycle** | Registers hazards anchored to a baseline release ID, proposes/accepts root causes, drafts & edits controls, enforces role-based approval (invalidating prior approvals on edit), records implementation evidence, concludes effectiveness, and exports a signed JSON evidence bundle. | `HazardControlTab.tsx`, `AiPanel.tsx` | `GET/POST /api/v2/hazards`, `POST /api/v2/hazards/:id/causes`, `POST /api/v2/hazards/:id/causes/:causeId/review`, `POST/PATCH /api/v2/controls`, `POST /api/v2/controls/:id/approve\|implementation\|verification/pin\|verification/conclude`, `POST /api/v2/hazards/:id/disposition\|evidence-package` |
-| **Retention & Legal Holds** | Displays active jurisdiction pack (`legal-uk-sra` vs `legal-uk-bar`), validates retention durations inside floor/ceiling bounds, places/releases litigation legal holds, and previews/runs retention purges. | `RetentionTab.tsx` | `GET /api/v2/jurisdiction/coverage`, `GET /api/v2/jurisdiction/versions`, `GET /api/v2/retention/state`, `POST /api/v2/retention/classes`, `GET /api/v2/retention/preview`, `POST /api/v2/retention/run`, `POST /api/v2/retention/legal-holds`, `POST /api/v2/retention/legal-holds/:id/release` |
+| **Retention & Legal Holds** | Displays active jurisdiction pack (`legal-uk-sra` vs `legal-uk-bar`), validates retention durations inside floor/ceiling bounds, places/releases litigation legal holds, and previews/runs retention purges. | `RetentionTab.tsx` | `GET /api/v2/jurisdiction/coverage`, `GET /api/v2/jurisdiction/pack-versions`, `GET /api/v2/retention`, `POST /api/v2/retention/classes`, `GET /api/v2/retention/preview`, `POST /api/v2/retention/runs`, `POST /api/v2/legal-holds`, `POST /api/v2/legal-holds/:id/release` |
 | **Bounded AI & Ephemeral Actions** | Generates AI explanations/drafts strictly marked `PROPOSED` (human click required to accept). Also demos ephemeral signed Action Grants and 6 live emergency kill switches (`all_ai`, `release_path`, connectors, etc.). | `BoundedAiTab.tsx`, `AiPanel.tsx` | `POST /api/v2/ai/explain-release`, `GET /api/v2/ai/runs`, `POST /api/v2/ai/runs/:id/accept\|discard`, `GET/POST /api/v2/ops/kill-switches`, `POST /api/v2/actions/proposals`, `POST /api/v2/actions/:id/dispatch` |
 | **Plane B Outcomes & AI Change** | Feature-flagged workspace separating commercial performance (`Plane B`) from safety obligations (`Plane A`), rejecting prohibited blame/individual claims and advancing 8-stage AI deployment risk reviews. | `OutcomesAiChangeTab.tsx`, `PlaneBadge.tsx`, `PermittedClaims.tsx` | `GET/POST /api/v2/flags`, `GET /api/v2/outcomes/definitions`, `GET/POST /api/v2/outcomes/evaluations`, `GET/POST /api/v2/ai-changes`, `POST /api/v2/ai-changes/:id/advance` |
 | **Sector Pack** (any registered sector) | Displays the active pack's synthetic work items, runs the pack's fatigue rule with its own wording and consultation gate, maps work items neutrally, and blocks the pack's forbidden fields. Legal is the launched pack today. Healthcare and Software & IT are previews pending policy review. | `SectorPackTab.tsx`, `SectorPackSelector.tsx` | `GET /api/v2/sector/work-items`, `POST /api/v2/sector/work-items/map`, `POST /api/v2/sector/work-items/fatigue-check` |
-| **Operations, Support & Verifier** | Demonstrates zero-impersonation support login (`SUPPORT` JWT rejected on tenant routes), creates & verifies content-free diagnostic receipts, displays Release Dossier status (`READY FOR REVIEW`), and runs client-side WebCrypto SHA-256 + Merkle verification. | `OperationsTab.tsx`, `AuditVerifierTab.tsx` | `POST /api/v2/support/token`, `POST /api/v2/support/diagnostic-receipts`, `POST /api/v2/ops/diagnostic-receipts/verify`, `GET /api/v2/release/dossier`, `POST/GET /api/v2/evidence-packages` |
+| **Operations, Support & Verifier** | Demonstrates zero-impersonation support login (`SUPPORT` JWT rejected on tenant routes), creates & verifies content-free diagnostic receipts, displays Release Dossier status (`READY FOR REVIEW`), and runs client-side WebCrypto SHA-256 + Merkle verification. | `OperationsTab.tsx`, `AuditVerifierTab.tsx` | `POST /api/v2/auth/support-token`, `POST /api/v2/support/diagnostic-receipts`, `POST /api/v2/ops/diagnostic-receipts/verify`, `GET /api/v2/release/dossier`, `POST/GET /api/v2/evidence-packages` |
 | **Guided Live Demo (`/demo`)** | Sequential 12-step presenter tool with **Run Step**, **Run Auto-Demo**, **Request Inspector** (masked Bearer header + cURL), and **Demo Audit Verification Summary** modal. | `LiveDemoConsole.tsx`, `demoApi.ts`, `WhatHappened.tsx`, `RequestInspector.tsx` | Orchestrates `/api/health`, `/api/v2/auth/token`, `/api/v2/tenants/current`, `/api/v2/organizations`, `/api/v2/contracts/openapi.json`, `/api/v2/release/dossier`, plus `public/test-report.json` |
 
 ---
@@ -193,12 +194,12 @@ Follow this live presenter script (estimated **5–7 minutes**):
 - Overclaiming copy (`"differential privacy"`, `"GO"`, `"0 failing P0 tests"`) cleaned across Demo & Tab components.
 
 ### 🔄 In Progress
-- **Browser E2E & Accessibility Suite Verification**: All specs exist in `tests/e2e/` (7 files) and `tests/a11y/pages.spec.ts`, and local TypeScript declarations (`tests/declarations.d.ts`) compile cleanly, but `tests/node_modules` is not installed locally (Playwright runs in GitHub CI).
+- **Browser E2E & Accessibility Suite Verification**: All specs exist in `tests/e2e/` (17 files) and `tests/a11y/pages.spec.ts`; they type-check with `npm --prefix tests run typecheck` and run in GitHub CI and locally after `npm --prefix tests install`.
 - **Docker Container Verification**: `frontend/Dockerfile` and `nginx.conf` are updated and awaiting a CI or local Docker daemon build test.
 
 ### ❌ Remaining
 - **Real OIDC / SSO Login Flow**: Frontend currently calls the non-production `POST /api/v2/auth/token` dev issuer (`PRESET_TENANTS` in `client.ts`). Real production needs an IdP login redirect/PKCE flow and token refresh UI.
-- **Automated Frontend Unit Tests (Vitest / RTL)**: No component unit test runner exists inside `frontend/package.json` (currently tested via `tsc -b`, `oxlint`, and external Playwright E2E).
+- **Wider Frontend Unit Test Coverage**: `npm --prefix frontend test` runs the 5 component test files in `frontend/tests/` (StateView, sector pack screen, auth lifecycle, URL architecture, sidebar). Most tabs are still covered only by `tsc -b`, `oxlint` and Playwright E2E.
 
 ---
 
@@ -209,12 +210,11 @@ Follow this live presenter script (estimated **5–7 minutes**):
 - **[High] Build & Probe Frontend Docker Container**: Run `docker compose --profile fullstack up --build` (once Docker Desktop is running) to confirm unprivileged Nginx (`:8080` mapped to `:5173`) serves static assets and proxies `/api/` cleanly.
 - **[Medium] Replace Hardcoded Dev Auth (`PRESET_TENANTS` / `requestToken`) for Stage D Pilot**: Gate dev preset switcher behind an explicit dev-mode banner/flag and add OIDC login screen for `staging`/`production`.
 - **[Medium] Reconcile Frontend API Paths vs OpenAPI Docs**: Align any route discrepancies documented in `docs/governance/be-spec-reconciliation.md` before external consumer onboarding.
-- **[Low] Modularize Large Tab Components & Add Component Tests**: Extract helpers from large tabs (`HazardControlTab.tsx` ~1,372 lines, `LiveDemoConsole.tsx` ~1,356 lines) and add Vitest + React Testing Library tests.
+- **[Low] Modularize Large Tab Components & Extend Component Tests**: Extract helpers from large tabs (`HazardControlTab.tsx` ~1,150 lines, `LiveDemoConsole.tsx` ~1,500 lines) and add tests alongside the existing ones in `frontend/tests/`.
 
 ### Known Limitations & Technical Debt
-- Large single-file components (`HazardControlTab.tsx`, `OutcomesAiChangeTab.tsx`, `IngestionTab.tsx`, `LiveDemoConsole.tsx`, `client.ts` ~1,458 lines) mix types, API helpers, and presentation.
-- `vite.config.ts` serves `frontend/public/release-dossier.json` locally on `/api/v2/release/dossier` as a dev convenience even if the backend isn't queried for that single route in dev mode (remember to run `npm --prefix backend run build-dossier` when updating code so `public/release-dossier.json` stays current).
-- `tests/` relies on `tests/declarations.d.ts` offline when `tests/node_modules` is absent.
+- Large single-file components (`HazardControlTab.tsx`, `OutcomesAiChangeTab.tsx`, `IngestionTab.tsx`, `LiveDemoConsole.tsx`, `client.ts` ~3,280 lines) mix types, API helpers, and presentation.
+- The backend's `GET /api/v2/release/dossier` serves `evidence/release-dossier.json`, falling back to `frontend/public/release-dossier.json` when no evidence copy exists. Run `npm --prefix backend run build-dossier` after code changes so the served dossier stays current.
 
 ---
 
@@ -239,8 +239,9 @@ npm --prefix frontend ci
 # 2. Start Vite dev server (http://127.0.0.1:5173) — start backend first on :5000
 npm --prefix frontend run dev
 
-# 3. Lint (0 warnings / 0 errors) & TypeScript + production bundle build
+# 3. Lint (0 warnings / 0 errors), component unit tests, and TypeScript + production bundle build
 npm --prefix frontend run lint
+npm --prefix frontend test
 npm --prefix frontend run build
 
 # 4. Preview built bundle locally

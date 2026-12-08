@@ -15,7 +15,8 @@ No resolver, route, database or screen change is needed.
 5. Optionally override screen wording with `ui`, and gate wording with `fatigueNotice`.
    Anything omitted is built from the vocabulary, citing only the sector-neutral ISO 45003 baseline.
 6. Import it in `../sector-registry.ts` and add `registerSectorPack(...)`.
-7. Run `npm run test-sector-registry`, `npm run test-sector-work` and `npm --prefix ../frontend test`.
+7. From the repo root, run `npm --prefix backend run test-sector-registry`, `npm --prefix backend run test-sector-work`
+   and `npm --prefix frontend test`.
 
 ## Status
 

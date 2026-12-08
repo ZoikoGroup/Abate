@@ -20,24 +20,24 @@ Phase 2 implements **Domain S02 (Ingestion)** and **Domain S03 (Work-State Ledge
 - **Time-Derived Freshness:** Connection lag > 3x cadence evaluates to `STALE` so source outages are never mistaken for "zero work" or "zero risk".
 - **Transactional Outbox:** Emits `work.facts.changed` within the same database transaction.
 
-### 3. Why is everything built in Next.js / TypeScript only?
+### 3. Why is everything built in TypeScript only?
 - **Shared Zod Contracts:** Same schema used by frontend forms, API boundaries, and database mappers. Zero drift.
 - **Zero-Impedance Runtime:** Eliminates JSON parsing and date serialization discrepancies between disparate language runtimes.
 - **OpenSSL Native Cryptography:** `node:crypto` provides sub-millisecond HMAC hashing without external microservice hops.
-- **React 19 & Next.js Ecosystem:** Native integration with Next.js App Router, Server Components, and Server Actions.
-- **Unified Security Boundary:** Single-engine enforcement of PostgreSQL Row-Level Security (`SET LOCAL abate.current_tenant_id`) and Bearer token claims.
+- **React 19 + Vite Frontend, Express Backend:** One language end to end. The engineering specification uses Next.js as its blueprint; this repository does not use Next.js.
+- **Unified Security Boundary:** Single-engine enforcement of PostgreSQL Row-Level Security (`set_config('app.tenant_id', $1, true)`) and Bearer token claims.
 
 ### 4. How to run tests and check everything
 - **Automated Tests:**
   ```bash
   npm --prefix backend run test-boundaries
   ```
-  *(Verifies all 11 boundary tests across Phase 0, 1, and 2).*
+  *(Runs the 57 boundary tests, including the Phase 0, 1 and 2 checks).*
 
 - **Start System:**
   ```bash
   # Terminal 1: Backend
-  cd backend && npm start
+  cd backend && npm run dev
 
   # Terminal 2: Frontend
   cd frontend && npm run dev
