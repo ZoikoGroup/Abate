@@ -115,7 +115,7 @@ export function PublicSitePage({ page, onNavigate }: PublicSitePageProps) {
               style={{
                 fontWeight: page.path === link.path ? 700 : 500,
                 textDecoration: page.path === link.path ? "underline" : "none",
-                color: "var(--aubergine, #2B1B38)",
+                color: "var(--ivory, #F6F4EF)",
                 fontSize: "0.9rem"
               }}
             >

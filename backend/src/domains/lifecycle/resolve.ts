@@ -120,6 +120,17 @@ export async function resolvePolicy(
   const restricted: string[] = [];
 
   for (const b of bindings) {
+    const rawAppliesTo = (b as any).applies_to;
+    const parsedAppliesTo: TenantBindingRecord["applies_to"] =
+      typeof rawAppliesTo === "string" ? JSON.parse(rawAppliesTo) : (rawAppliesTo || {});
+    if (
+      Array.isArray(parsedAppliesTo.feature) &&
+      parsedAppliesTo.feature.length > 0 &&
+      !parsedAppliesTo.feature.includes(q.feature) &&
+      !parsedAppliesTo.feature.includes("*")
+    ) {
+      continue;
+    }
     if (await isKillSwitchActive(tx, `pack:${b.pack_key}`)) {
       restricted.push(b.pack_key);
       continue;
@@ -130,7 +141,7 @@ export async function resolvePolicy(
       restricted.push(b.pack_key);
       continue;
     }
-    if (!appliesToFeature(pack, b.applies_to, q.feature)) {
+    if (!appliesToFeature(pack, parsedAppliesTo, q.feature)) {
       continue;
     }
     applied.push({

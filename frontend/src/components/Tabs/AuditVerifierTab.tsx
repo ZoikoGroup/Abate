@@ -368,10 +368,12 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
     setParseError(null);
     try {
       const res = await verifyEvidencePackageServer(pkgId, token);
-      setServerVerifyResult(prev => ({ ...prev, [pkgId]: res }));
+      const isValid = Boolean((res as any)?.valid ?? (res as any)?.verified);
+      const count = Number((res as any)?.itemsVerified ?? (res as any)?.verifiedItems ?? 0);
+      setServerVerifyResult(prev => ({ ...prev, [pkgId]: { ...res, valid: isValid, itemsVerified: count } }));
       setActionNotice(
-        res.valid
-          ? `Server ObjectStore verification PASSED for package ${pkgId.slice(0, 8)}... (${res.itemsVerified ?? 0} item bytes re-hashed).`
+        isValid
+          ? `Server ObjectStore verification PASSED for package ${pkgId.slice(0, 8)}... (${count} item bytes re-hashed).`
           : `Server ObjectStore verification FAILED for package ${pkgId.slice(0, 8)}...: ${(res.errors || []).join("; ")}`
       );
     } catch (err: unknown) {
@@ -397,9 +399,11 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
       if (pkgId) {
         try {
           const sv = await verifyEvidencePackageServer(pkgId, token);
-          setServerVerifyResult((prev) => ({ ...prev, [pkgId]: sv }));
-          if (sv.valid) {
-            serverVerifiedItems = sv.itemsVerified ?? (Array.isArray(pkg?.items) ? pkg.items.length : 1);
+          const svValid = Boolean((sv as any)?.valid ?? (sv as any)?.verified);
+          const svCount = Number((sv as any)?.itemsVerified ?? (sv as any)?.verifiedItems ?? (Array.isArray(pkg?.items) ? pkg.items.length : 1));
+          setServerVerifyResult((prev) => ({ ...prev, [pkgId]: { ...sv, valid: svValid, itemsVerified: svCount } }));
+          if (svValid) {
+            serverVerifiedItems = svCount > 0 ? svCount : (Array.isArray(pkg?.items) ? pkg.items.length : 1);
           }
         } catch {
           // Leave serverVerifiedItems = 0 if server byte check failed

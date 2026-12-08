@@ -277,7 +277,11 @@ export function registerLifecycleRoutes(app: Express): void {
       if (!out) {
         throw new AppError("NOT_FOUND", "Evidence package not found.");
       }
-      res.status(200).json(out);
+      res.status(200).json({
+        ...out,
+        valid: out.verified,
+        itemsVerified: out.verifiedItems
+      });
     } catch (err) {
       toErrorResponse(err, res);
     }

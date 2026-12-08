@@ -1,6 +1,7 @@
 # Zoiko Abate — Complete Step-by-Step System Explanation & End-to-End Guide (Start to Finish)
 
-**Last Updated**: 2026-11-16  
+**Last Updated**: 2026-12-08  
+**Complete End-to-End Guide & Demo Walkthrough**: [ABATE_COMPLETE_END_TO_END_WORKFLOW_AND_DEMO_GUIDE.md](./ABATE_COMPLETE_END_TO_END_WORKFLOW_AND_DEMO_GUIDE.md)
 **Companion References**:
 - Frontend Architecture & Component Guide: [FRONTEND_GUIDE.md](./FRONTEND_GUIDE.md)
 - Backend API, Database & Domain Guide: [BACKEND_GUIDE.md](./BACKEND_GUIDE.md)
@@ -28,15 +29,9 @@ Below is how the entire platform works in chronological engineering order—show
 
 ### Step 0: Foundation, Runtime Safety & Constitutional Boundaries (Phase 0)
 - **What it does**: Prevents the platform from starting unsafely or leaking secrets/configuration, and documents the non-negotiable non-surveillance rules.
-- **Database (`backend/db/init/01-roles.sql`, `0001_roles.sql`)**: Creates three segregated PostgreSQL roles:
-  1. `abate_migrator`: Owns DDL schema changes only.
-  2. `abate_app`: Restricted app role (`NOSUPERUSER NOBYPASSRLS`) governed by Forced RLS.
-  3. `abate_worker`: Background outbox drainer with zero access to pseudonyms (`identity_map`) or privacy tables.
-- **Backend (`backend/src/platform/config.ts`, `errors.ts`, `telemetry.ts`)**:
-  - `validateRuntimeConfig()` fails closed on startup if `APP_ENV` is `staging` or `production` and any default secret, short key (`< 32` chars), shared secret across `AUTH_SECRET` / `SUPPORT_AUTH_SECRET` / `ACTION_GRANT_SECRET`, `ABATE_REQUIRE_PG !== "1"`, `OBJECT_STORE_MODE !== "s3"`, or `FIXED_CLOCK` is set.
-  - Errors convert safely via `AppError` and log opaque fingerprints instead of stack traces or sensitive values.
+- **Database (`backend/db/init/01-roles.sql`, `0001_roles.sql`, `0081`, `0082`, `0084`, `0094`)**: Creates `10` segregated PostgreSQL roles (`abate_migrator`, `abate_app`, `abate_worker`, `abate_identity`, `abate_protected_compute`, `abate_release_compiler`, `abate_performance`, `abate_ops`, `abate_platform_admin`, `abate_readonly`) governed by `FORCE ROW LEVEL SECURITY`.
 - **Frontend (`frontend/src/components/Tabs/ConstitutionalTab.tsx`, `index.css`)**:
-  - Calls `GET /api/health` and `GET /api/info` on startup and renders the constitutional rules matrix and active system status badge in the top navbar.
+  - Calls `GET /api/v2/health` (and `/api/health`) and `GET /api/v2/contracts/openapi.json` on startup and renders the constitutional rules matrix and active system status badge in the top navbar.
 
 ---
 
@@ -141,12 +136,12 @@ Below is how the entire platform works in chronological engineering order—show
 
 ### Step 8: UK Legal Practice Sector Pack (Domain S13)
 - **What it does**: Demonstrates sector-specific workload fatigue risk detection tailored for legal teams without accessing client privilege or billing/ranking data.
-- **Backend (`backend/src/domains/sector-legal/index.ts`, routes `/api/v2/sector/legal/*`)**:
-  - Maps matter activity intervals neutrally (`WORK_ITEM`) by demand window (`TRIAL_PREP`, `TRIAL`, `CLOSING`, `FILING_DEADLINE`).
+- **Backend (`backend/src/domains/lifecycle/sector-pack.ts`, routes `GET/PUT /api/v2/tenant/sector-profile`, `GET/POST /api/v2/sector/work-items*`)**:
+  - Maps matter activity intervals neutrally (`WORK_ITEM`) across open-ended sector packs (`LEGAL`, `ACCOUNTING`, `GENERIC`).
   - Strictly rejects privileged legal work product (`substantiveWorkProduct`), `billingRate`, or `individualLawyerRanking`.
-  - Runs SRA-aligned fatigue detection alerting on prolonged trial-window surges and enforcing mandatory supervisory partner consultation sign-off. *(Wording updated in Stage A from `"SRA 2023 Compliance"` to `"SRA-aligned"` pending formal legal review.)*
-- **Frontend (`LegalPracticeTab.tsx`)**:
-  - Interactive legal matter list, **SRA Fatigue Check** button, **Mandatory Supervisory Partner Consultation Gate**, and `#inject-privilege-check` / billing / ranking boundary rejection lab.
+  - Runs SRA-aligned fatigue detection alerting on prolonged trial-window surges and enforcing mandatory supervisory partner consultation sign-off. *(Legal wording isolated to sector modules pending formal legal review.)*
+- **Frontend (`SectorPackTab.tsx`)**:
+  - Dynamically rendered only when a sector pack is active (hidden when `GENERIC`), providing filterable items, **SRA Fatigue Check**, **Mandatory Supervisory Partner Consultation Gate**, and `#inject-privilege-check` / billing / ranking boundary rejection lab.
 
 ---
 
@@ -210,7 +205,5 @@ Run Backend (`npm --prefix backend run dev`) + Frontend (`npm --prefix frontend 
 
 | Stage | Status | Exact Remaining Actions |
 | :--- | :--- | :--- |
-| **Stage A (Stabilization)** | Ready to Commit | Commit & push working tree to branch `Aditya` (split cleanly into logical PRs) so GitHub CI executes live PostgreSQL `16.2`, Docker image builds, and Playwright + Axe Chromium suites. Install local `tests` deps (`npm --prefix tests install && npm --prefix tests exec -- playwright install chromium`) if running E2E locally. |
-| **Stage B (Governance & Real Measurements)** | Tooling & Templates Ready | 1. Run `npm --prefix backend run measure-restore` and `test-load -- --http --tcp` against live PostgreSQL to record real `pg-restore-measurement.json` and `slo-benchmark-report.json` (`POSTGRESQL_LIVE_HTTP`).<br>2. Collect named human approvals in `docs/governance/open-signoffs.md` (Privacy Owner confirmation on suppression vs Laplace, Legal Reviewer approval of SRA-aligned wording, DPO retention durations replacing `90`/`730` placeholders, SRE/Release sign-off on `ops/slo-manifest.v1.yaml`).<br>3. Reconcile `openapi.ts` routes against `src/index.ts` routes (`CR-02`). |
-| **Stage C (Independent Challenge)** | Not Started | Have an independent reviewer run adversarial attack drills on live Docker + PostgreSQL (all routes cross-tenant check, `n=9`/`n=10` & race reconstruction, decoys across both connectors, prompt injection, Plane B->A mutation attempts, tampered bundles, restore anti-resurrection) and log P0–P3 findings into `evidence/`. |
-| **Stage D (Pilot Readiness — Final Gate Before Customer Data)** | Not Started | 1. Replace dev `POST /api/v2/auth/token` (keep disabled outside `local`/`test`) with real OIDC/SSO JWKS provider validation & clarify `APPROVER` role mapping.<br>2. Move pseudonym HMAC keys, receipt/evidence signing keys, and DB credentials into KMS / Secret Manager with rotation.<br>3. Wire durable S3/GCS artifact storage (`OBJECT_STORE_MODE=s3`), DLQ + latency alerting, and split monolithic `backend/src/index.ts` (~2,503 lines) cleanly.<br>4. Run `npm --prefix backend run sign-dossier` with named human sign-off bound to the final release commit SHA and container image digests. |
+| **Stage A–W10 (Implementation & CI Parity)** | Completed in Code | Migrations `0001..0095`, 10 PG roles, OIDC PKCE + cookie/CSRF auth + logout/invite/demo intake, Super Admin & Tenant Admin consoles, `ZAB-WEB-URL-001` URL architecture (81 static + 14 dynamic + real 404s), 16 Playwright + Axe specs, `174` OpenAPI paths (`0` drift), `oxlint`/`wording-lint`/`sector-neutrality` green. See [ABATE_COMPLETE_END_TO_END_WORKFLOW_AND_DEMO_GUIDE.md](./ABATE_COMPLETE_END_TO_END_WORKFLOW_AND_DEMO_GUIDE.md). |
+| **Stage B–D (Human Sign-Offs & Staging Release)** | `4/10` PASS, `6/10` PENDING (`check:gates`) | 1. Run `infra/run-staging-evidence.sh` on fixed staging host (`APP_ENV=staging`, PG, S3/SSE, real OIDC IdP, real load/restore benchmarks — `G7`).<br>2. Record named human approvals in `docs/evidence/gate-signoffs.json` & `docs/governance/open-signoffs.md` (`G3` privacy method, `G5`/`G-06` sector scope, `G-07` retention durations, `G-29` pack reviews, `G-30` LLM provider terms — `G9`).<br>3. Complete external non-builder security challenge (`G8`) and run `npm --prefix backend run sign-dossier` (`G10`). |

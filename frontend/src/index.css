@@ -864,6 +864,16 @@ body {
   margin-top: auto;
 }
 
+.app-footer a {
+  color: var(--ivory, #F6F4EF);
+  text-decoration: underline;
+}
+
+.app-footer a:hover,
+.app-footer a:focus-visible {
+  color: #FFFFFF;
+}
+
 /* =========================================================
    Phase 3: Cohort Analytics & Privacy Release Design Tokens
    ========================================================= */
