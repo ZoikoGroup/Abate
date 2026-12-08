@@ -269,10 +269,14 @@ export async function placeLegalHold(args: {
 
       const id = crypto.randomUUID();
       const placedAt = new Date().toISOString();
+      const metadataParts: string[] = [];
+      if (input.authority) metadataParts.push(`authority=${input.authority}`);
+      if (input.reviewDate) metadataParts.push(`review_date=${input.reviewDate}`);
+      const storedReason = metadataParts.length > 0 ? `${input.reason} [${metadataParts.join("; ")}]` : input.reason;
       await tx.q(
         `INSERT INTO legal_hold (id, tenant_id, data_category, scope_connection_id, matter_ref, reason, placed_by, placed_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [id, tx.tenantId, input.dataCategory, input.scopeConnectionId ?? null, input.caseRef, input.reason, args.actor.principalId, placedAt]
+        [id, tx.tenantId, input.dataCategory, input.scopeConnectionId ?? null, input.caseRef, storedReason, args.actor.principalId, placedAt]
       );
 
       return {
@@ -282,6 +286,8 @@ export async function placeLegalHold(args: {
           scopeConnectionId: input.scopeConnectionId ?? null,
           caseRef: input.caseRef,
           matterRef: input.caseRef, // deprecated alias of caseRef
+          authority: input.authority ?? null,
+          reviewDate: input.reviewDate ?? null,
           placedBy: args.actor.principalId,
           placedAt,
           active: true
@@ -427,7 +433,9 @@ export async function purgeWithTombstones(
          WHERE tenant_id = $1 AND period_start <= $3 AND period_end >= $2`,
         [compTx.tenantId, spanStart, spanEnd]
       );
-    }).catch(() => { });
+    }).catch((err) => {
+      console.warn("[Retention] Failed to mark overlapping metric_snapshot rows stale:", err?.code || err?.message || "unknown");
+    });
     await withReleaseCompiler(tx.tenantId, async (relTx) => {
       const artifacts = await relTx.q(
         `SELECT release_id FROM released_artifact WHERE tenant_id = $1 AND period_start <= $3 AND period_end >= $2`,
@@ -436,7 +444,9 @@ export async function purgeWithTombstones(
       for (const a of artifacts.rows) {
         await relTx.q(`UPDATE privacy_release SET status = 'STALE' WHERE id = $1 AND status = 'RELEASED'`, [a.release_id]);
       }
-    }).catch(() => { });
+    }).catch((err) => {
+      console.warn("[Retention] Failed to mark overlapping privacy_release rows stale:", err?.code || err?.message || "unknown");
+    });
   }
 
   try {

@@ -74,7 +74,7 @@ export const EvidencePackageViewSchema = z.object({
     itemVersion: z.number().int().min(1),
     sha256: z.string(),
     objectKey: z.string()
-  })).optional()
+  }).strict()).optional()
 }).strict();
 export type EvidencePackageView = z.infer<typeof EvidencePackageViewSchema>;
 

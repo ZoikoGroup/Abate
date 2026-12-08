@@ -112,6 +112,23 @@ export async function evaluateOutcome(
     ]
   );
 
+  // Emit Plane-B transactional outbox event (matching registered read-model consumer in outbox-publisher.ts)
+  await tx.q(
+    `INSERT INTO outbox_event (id, tenant_id, aggregate, aggregate_id, aggregate_version, event_type, schema_version, purpose, refs)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [
+      crypto.randomUUID(),
+      actor.tenantId,
+      "outcome_evaluation",
+      id,
+      1,
+      "performance.outcome.evaluated",
+      "v1.0",
+      "WORK_DESIGN_OUTCOME_EVALUATION",
+      JSON.stringify([`outcome_evaluation/${id}`, `release/${input.releaseId}`])
+    ]
+  );
+
   return {
     id,
     tenantId: actor.tenantId,

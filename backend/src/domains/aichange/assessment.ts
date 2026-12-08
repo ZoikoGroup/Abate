@@ -64,6 +64,15 @@ export async function assertStageGuards(
     if (!mergedHazards || mergedHazards.length === 0) {
       throw new AppError("CONFLICT", "Stage 'ATTRIBUTE' requires candidate hazards surfaced via assurance (hazard_ids).");
     }
+    for (const hid of mergedHazards) {
+      const hRes = await tx.q(
+        `SELECT id FROM hazard WHERE id = $1 AND tenant_id = $2`,
+        [hid, tenantId]
+      );
+      if (!hRes.rowCount || hRes.rowCount === 0) {
+        throw new AppError("NOT_FOUND", `Hazard '${hid}' not found for ATTRIBUTE stage.`);
+      }
+    }
   }
 
   if (to === "CONTROL") {

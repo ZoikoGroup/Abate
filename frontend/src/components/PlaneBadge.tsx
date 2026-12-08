@@ -11,6 +11,7 @@ export const PlaneBadge: React.FC<PlaneBadgeProps> = ({ plane, showLabel = true 
     return (
       <span
         className="badge"
+        aria-label="Value plane: Risk assurance"
         style={{
           background: "linear-gradient(135deg, #4A154B 0%, #B84230 100%)",
           color: "#FFFFFF",
@@ -35,6 +36,7 @@ export const PlaneBadge: React.FC<PlaneBadgeProps> = ({ plane, showLabel = true 
   return (
     <span
       className="badge"
+      aria-label="Value plane: Work-design outcome"
       style={{
         background: "linear-gradient(135deg, #1E3A8A 0%, #0D9488 100%)",
         color: "#FFFFFF",

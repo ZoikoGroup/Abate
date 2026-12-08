@@ -38,6 +38,8 @@ const SUITES: Array<{ name: string; script: string; toolPath: string; phase: str
   { name: "Stage B Pilot Readiness Gate", script: "test-pilot", toolPath: "tools/test-pilot-readiness.ts", phase: "Stage B Item 6 (OIDC/Secrets/Monitoring)" },
   { name: "Hardened Super Admin & Four-Eyes Suite", script: "test-super-admin", toolPath: "tools/test-super-admin.ts", phase: "Platform Admin Governance (0094 / ADR-007)" },
   { name: "Four-Tier Admin & Tenant-Admin Matrix", script: "test-admin-matrix", toolPath: "tools/test-admin-matrix.ts", phase: "Authorization Matrix & Separation of Duties" },
+  { name: "Auth Lifecycle, Invites & Demo Intake Suite", script: "test-auth-lifecycle", toolPath: "tools/test-auth-lifecycle.ts", phase: "Phase 1 & Onboarding Identity Lifecycle" },
+  { name: "Property-Based & Phase 1-8 Hardening Suite", script: "test-properties", toolPath: "tools/test-properties.ts", phase: "Section 7 Property & Regression Gates" },
   { name: "Postgres Parity & Fail-Closed Guard", script: "verify-pg", toolPath: "tools/verify-pg-clean.ts", phase: "Infrastructure & Least-Privilege DB" },
   { name: "Daily Endpoint & Contract Drift Check", script: "check:endpoints", toolPath: "tools/endpoint-check.ts", phase: "API Catalog Compliance" }
 ];

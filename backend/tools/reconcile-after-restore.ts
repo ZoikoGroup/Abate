@@ -356,11 +356,48 @@ export async function reconcileLiveRestoredPostgres(
   let evidenceObjectsVerified = 0;
   const evidenceObjectFailures: string[] = [];
 
+  const cfg = loadConfig();
+  const store = opts.objectStore ?? getObjectStore(cfg);
+  const shouldVerifyObjects = opts.verifyObjectStore ?? store.mode === "s3";
+
+  // Automatically load external tombstone logs persisted by retention.ts (tombstones/<tenantId>/<runId>.json)
+  // when caller did not explicitly pass externalTombstones (e.g. CLI --live recovery rehearsal).
+  const loadedExternalTombstones: LiveTombstoneRow[] = [...(opts.externalTombstones || [])];
+  if (!opts.externalTombstones && typeof store.list === "function") {
+    for (const tId of tenantIds) {
+      try {
+        const keys = await store.list(`tombstones/${tId}/`);
+        for (const key of keys) {
+          const raw = await store.get(key);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          if (parsed?.schema !== "abate.tombstone-log.v1" || !Array.isArray(parsed.entries)) continue;
+          for (const entry of parsed.entries) {
+            if (!entry?.recordRef || !entry?.recordDigest || !entry?.recordKeyDigest) continue;
+            loadedExternalTombstones.push({
+              id: crypto.randomUUID(),
+              tenant_id: String(parsed.tenantId || tId),
+              run_id: parsed.runId ?? null,
+              data_category: String(parsed.dataCategory || "WORK_FACT"),
+              record_ref: String(entry.recordRef),
+              record_digest: String(entry.recordDigest),
+              record_key_digest: String(entry.recordKeyDigest),
+              deleted_at: String(parsed.verifiedAt || new Date().toISOString()),
+              verified_at: String(parsed.verifiedAt || new Date().toISOString())
+            });
+          }
+        }
+      } catch {
+        // Object store unavailable or non-JSON key; continue safely
+      }
+    }
+  }
+
   try {
 
     // 1. Re-apply external tombstones per tenant and purge any resurrected work_fact_revision rows
     const externalByTenant = new Map<string, LiveTombstoneRow[]>();
-    for (const t of opts.externalTombstones || []) {
+    for (const t of loadedExternalTombstones) {
       const arr = externalByTenant.get(t.tenant_id) || [];
       arr.push(t);
       externalByTenant.set(t.tenant_id, arr);
@@ -413,9 +450,6 @@ export async function reconcileLiveRestoredPostgres(
     }
 
     // 3. Per-tenant reconciliation of outbox leases, UNKNOWN_OUTCOME action attempts, and evidence object hashes
-    const cfg = loadConfig();
-    const store = opts.objectStore ?? getObjectStore(cfg);
-    const shouldVerifyObjects = opts.verifyObjectStore ?? store.mode === "s3";
 
     for (const tId of tenantIds) {
       await client.query("BEGIN");
@@ -536,6 +570,7 @@ if (process.argv[1] && process.argv[1].endsWith("reconcile-after-restore.ts")) {
     reconcileLiveRestoredPostgres(pool)
       .then((sum) => {
         console.log(`  ✔ Tenants reconciled under FORCE RLS: ${sum.tenantsReconciled}`);
+        console.log(`  ✔ External tombstones applied: ${sum.tombstonesApplied} (resurrected facts purged: ${sum.resurrectedPurged})`);
         console.log(`  ✔ Policy packs verified: ${sum.policyPacksVerified} (mismatches: ${sum.policyPackMismatches.length})`);
         console.log(`  ✔ Outbox reconciled: stale leases reset=${sum.outboxStaleLeasesReset}, pending=${sum.outboxPendingCount}, dead_letter=${sum.outboxDeadLetterCount}`);
         console.log(`  ✔ UNKNOWN_OUTCOME actions: found=${sum.unknownOutcomeFound}, reconciled=${sum.unknownOutcomeReconciled}, pendingManualReview=${sum.unknownOutcomePendingManualReview}`);

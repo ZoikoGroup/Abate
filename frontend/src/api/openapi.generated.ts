@@ -5,8 +5,10 @@ export const OPENAPI_SPEC_VERSION = "2.0.0" as const;
 export const OPENAPI_SERVER_BASE = "/api/v2" as const;
 
 export const OPENAPI_PATHS = {
+  "/actions": ["GET"] as const,
   "/actions/proposals": ["POST"] as const,
   "/actions/{id}/dispatch": ["POST"] as const,
+  "/actions/{id}/reconcile": ["POST"] as const,
   "/admin/ai-quota": ["GET"] as const,
   "/admin/approvals": ["GET"] as const,
   "/admin/approvals/{id}/approve": ["POST"] as const,
@@ -42,6 +44,7 @@ export const OPENAPI_PATHS = {
   "/ai-changes": ["GET", "POST"] as const,
   "/ai-changes/{id}": ["GET"] as const,
   "/ai-changes/{id}/advance": ["POST"] as const,
+  "/ai-changes/{id}/suggest-hazards": ["POST"] as const,
   "/ai/draft-cause": ["POST"] as const,
   "/ai/draft-control": ["POST"] as const,
   "/ai/explain-release": ["POST"] as const,
@@ -81,6 +84,8 @@ export const OPENAPI_PATHS = {
   "/controls/{id}/evaluate": ["POST"] as const,
   "/controls/{id}/implementation": ["POST"] as const,
   "/controls/{id}/receipt": ["POST"] as const,
+  "/controls/{id}/reopen": ["POST"] as const,
+  "/controls/{id}/start": ["POST"] as const,
   "/controls/{id}/verification/conclude": ["POST"] as const,
   "/controls/{id}/verification/pin": ["POST"] as const,
   "/corrections": ["GET"] as const,
@@ -89,7 +94,7 @@ export const OPENAPI_PATHS = {
   "/entitlements": ["GET"] as const,
   "/evidence-packages": ["GET", "POST"] as const,
   "/evidence-packages/{id}": ["GET"] as const,
-  "/evidence-packages/{id}/verify": ["GET"] as const,
+  "/evidence-packages/{id}/verify": ["GET", "POST"] as const,
   "/flags": ["GET", "POST"] as const,
   "/hazards": ["GET", "POST"] as const,
   "/hazards/{id}": ["GET"] as const,

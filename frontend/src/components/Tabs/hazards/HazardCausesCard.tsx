@@ -60,11 +60,22 @@ export function HazardCausesCard({
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "0.25rem" }}>
               <div style={{ fontSize: "0.88rem", fontWeight: 600 }}>{c.statement}</div>
               <span className={`badge ${c.status === "REVIEWED_ACCEPTED" ? "badge-success" : c.status === "REVIEWED_REJECTED" ? "badge-secondary" : "badge-coral"}`}>
+                {c.status === "REVIEWED_ACCEPTED" ? "✔ " : c.status === "REVIEWED_REJECTED" ? "✖ " : "● "}
                 {c.status}
               </span>
             </div>
             <div style={{ fontSize: "0.75rem", color: "var(--muted-text)", marginBottom: "0.5rem" }}>
               Cause ID: <span className="monospace">{c.id.slice(0, 8)}</span> | Version: {c.version}
+              {c.reviewed_by && (
+                <>
+                  {" | "}Reviewed by: <span className="monospace">{String(c.reviewed_by).slice(0, 12)}</span>
+                </>
+              )}
+              {c.reviewed_at && (
+                <>
+                  {" | "}Reviewed at: {new Date(c.reviewed_at).toLocaleString()}
+                </>
+              )}
             </div>
             {c.status === "PROPOSED" && (
               <div style={{ display: "flex", gap: "0.5rem" }}>

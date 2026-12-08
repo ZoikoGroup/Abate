@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Zoiko Abate backend service implementing Phase 0 Foundation and Phase 1 Tenancy, Identity, Audit, and Outbox",
   "main": "dist/index.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "bootstrap": "tsx tools/bootstrap.ts",
     "migrate": "tsx tools/migrate.ts",
@@ -26,6 +29,7 @@
     "test-pg-parity": "tsx tools/test-pg-parity.ts",
     "test-pilot": "tsx tools/test-pilot-readiness.ts",
     "test-boundaries": "tsx tools/test-boundaries.ts",
+    "test-properties": "tsx tools/test-properties.ts",
     "test-minimization": "tsx tools/test-minimization.ts",
     "test-slo": "tsx tools/test-slo.ts",
     "test-recovery": "tsx tools/reconcile-after-restore.ts",

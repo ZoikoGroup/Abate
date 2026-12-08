@@ -4,9 +4,10 @@ Enterprise Workplace Psychosocial Risk & Work-Design Assurance Platform
 ================================================================================
 
 DOCUMENT CLASSIFICATION: Technical Architecture & Demonstration Playbook
-VERSION: 2.4.0 (Ratified Release Build)
-GOVERNANCE: ISO 45003:2021, UK Health and Safety at Work Act 1974, SRA 2023 Guidance, GDPR Article 17
-DATE: November 10, 2026
+VERSION: 2.5.0
+GOVERNANCE: ISO 45003:2021, UK Health and Safety at Work Act 1974, SRA-aligned Workplace Guidance, GDPR Article 17
+DATE: December 8, 2026
+COMPLETE E2E GUIDE: See ABATE_COMPLETE_END_TO_END_WORKFLOW_AND_DEMO_GUIDE.md for the exhaustive technical, DB, API, role, UI-to-DB mapping, and operational guide.
 
 --------------------------------------------------------------------------------
 TABLE OF CONTENTS
@@ -43,8 +44,8 @@ The API perimeter and data ingestion engines strictly reject individual surveill
 Abate enforces a strict mathematical contributor floor. Metric releases require at least 10 active contributors in a cohort across a minimum 28-day measurement window. Cohorts with fewer than 10 contributors return UNAVAILABLE. Furthermore, cross-request differencing checks require a symmetric difference of at least 5 individuals, preventing re-identification via clever subtraction queries.
 
 3. Complete Multi-Tenant Database Isolation:
-Tenant isolation is enforced inside PostgreSQL using Row-Level Security (RLS). Every query executes inside a tenant-scoped transaction that explicitly runs:
-SET LOCAL app.current_tenant_id = '<tenant-uuid>'
+Tenant isolation is enforced inside PostgreSQL using FORCE ROW LEVEL SECURITY across 10 segregated database roles. Every tenant query executes inside a tenant-scoped transaction that explicitly runs:
+SELECT set_config('app.tenant_id', '<tenant-uuid>', true)
 Any query omitting tenant parameters is blocked by storage policies.
 
 4. Separation of Plane A (Risk Assurance) and Plane B (Commercial Outcomes):
@@ -88,8 +89,9 @@ Component Architecture Diagram:
 |                                FRONTEND LAYER                               |
 |   React 19 + TypeScript + Vite                                              |
 |   - Brand Theme: Aubergine (Hex: 2B1B38), Coral (Hex: E26D5A), Graphite (Hex: 2F343A)   |
-|   - Live Demo Console with Real-Time cURL & Network Wire Inspector          |
-|   - Workspaces: Organizations, Ingestion, Analytics, Hazards, Retention, Ops |
+|   - Live Demo Console with Real-Time cURL & Network Wire Inspector
+   - Public URL Architecture (ZAB-WEB-URL-001: 81 static + 14 dynamic + real 404s)
+   - Workspaces: Organizations, Tenant Admin, Super Admin, Ingestion, Analytics, Hazards, Retention, Bounded AI, Outcomes, Sector Pack, Ops, Verifier
 +-----------------------------------------------------------------------------+
                                        |
                            HTTP REST / OpenAPI 3.1
@@ -126,7 +128,7 @@ Component Architecture Diagram:
 +-----------------------------------------------------------------------------+
 |                             STORAGE & DATA LAYER                            |
 |   - PostgreSQL with active Row-Level Security (RLS)                         |
-|   - Tenant session isolation: SET LOCAL app.current_tenant_id = $1          |
+|   - Tenant session isolation: set_config('app.tenant_id', $1, true)          |
 |   - Cross-tenant data leakage physically blocked by database kernel         |
 +-----------------------------------------------------------------------------+
 
@@ -135,58 +137,52 @@ SECTION 4: EXHAUSTIVE PHASE-BY-PHASE PLATFORM BREAKDOWN
 ================================================================================
 
 Phase 0: Multi-Tenant Database & RLS Foundation
-- PostgreSQL multi-tenancy enforced at the database level using Row-Level Security.
-- All database queries must run through withTenant(tenantId, tx => ...), which executes SET LOCAL app.current_tenant_id = tenantId.
-- Tested against RLS bypass attacks in tools/test-boundaries.ts: any query attempting to query data without setting the tenant context throws an immediate database exception.
+- PostgreSQL multi-tenancy enforced at the database level using FORCE ROW LEVEL SECURITY across 10 segregated runtime roles.
+- All tenant database queries run through withTenant(tenantId, tx => ...), which executes set_config('app.tenant_id', tenantId, true), while write planes set app.write_plane ('A' or 'B').
+- Tested against RLS bypass attacks in tools/test-boundaries.ts: any query attempting to query data without setting the tenant context is blocked by PostgreSQL RLS policies.
 
 Phase 1: Tenancy, Identity, and Transactional Outbox
-- Issues HMAC-SHA256 signed JWT tokens via POST /api/v2/auth/token containing tenant_id, sub, role, and purpose claims.
-- Implements Role-Based Access Control (RBAC): RISK_OWNER, AUDITOR, PRIVACY_OFFICER, and COMPLIANCE_LEAD.
+- Supports OIDC PKCE / MFA, server-side HttpOnly sessions (`auth_session`), CSRF protection, invitations, demo intake (`0095`), plus dev JWT issuance via POST /api/v2/auth/token (disabled outside local/test).
+- Enforces Role-Based Access Control (RBAC): RISK_OWNER, CONTROL_OWNER, APPROVER, REVIEWER, DPO, EMPLOYER_ADMIN, VIEWER, WORKER, SUPPORT_OPERATOR, PLATFORM_ADMIN / SUPER_ADMIN.
 - Implements the atomic runCommand pipeline guaranteeing that business mutations, audit logs, and outbox messages commit together atomically.
 
 Phase 2: Ingestion Engine & Append-Only Work Ledger
-- Ingests work intervals from third-party systems (such as ZoikoTime) via POST /api/v2/ingest/zoikotime/batch.
-- Physical minimization: Incoming intervals must strictly match ZoikoTimeIntervalV1 (.strict()). Injected surveillance markers (such as sickReason, screenshotUrl, or keystroke logs) are rejected before persistence.
+- Ingests work intervals via POST /api/v2/connectors/zoikotime/batches and calendar cadence via POST /api/v2/connectors/calendar-cadence/batches.
+- Physical minimization: Incoming intervals must strictly match Zod .strict() schemas. Injected surveillance markers (such as sickReason, screenshotUrl, windowTitle, attendees) are rejected before persistence.
 - Decoy Minimization Lab (tools/test-minimization.ts): Validates that rejected decoy markers leave zero traces across database tables, audit records, outbox queues, or application logs.
-- Freshness tracking: Categorizes connectors into FRESH, DELAYED, STALE, or NEVER_SYNCED based on expected delivery cadences.
+- Freshness tracking: Categorizes connectors into FRESH, DELAYED, STALE, or NEVER_SYNCED based on expected delivery cadences (STALE is never interpreted as zero work).
 
 Phase 3: Measurement & Privacy Release Compiler
-- Computes non-disclosing workplace risk metrics: BOUNDARY_INTRUSION_SHARE (proportion of working hours logged outside core agreed work schedules).
-- Contributor floor: Releasing metric data requires an active cohort of at least 10 individuals (n >= 10). Cohorts with fewer than 10 individuals return HTTP 200 with status UNAVAILABLE (SUPPRESSED_CONTRIBUTOR_FLOOR).
-- Differencing attack prevention: Enforces a minimum 28-day window for Class B releases, a minimum symmetric difference of 5 individuals between overlapping queries, and a minimum residual of 5 individuals for parent/child queries.
+- Executed via segregated roles abate_protected_compute and abate_release_compiler under a tenant-wide PostgreSQL advisory lock.
+- Computes non-disclosing workplace risk metrics: BOUNDARY_INTRUSION_SHARE (proportion of active working time outside local IANA business hours).
+- Contributor floor: Releasing metric data requires an active cohort of at least 10 individuals (n >= 10). Cohorts with fewer than 10 individuals return HTTP 200 with uniform UNAVAILABLE (code: NOT_AVAILABLE) with zero leaked counts.
+- Differencing attack prevention: Enforces a minimum 28-day window for Class B/C releases, a minimum symmetric difference of 5 individuals between overlapping queries, and a minimum residual of 5 individuals for parent/child queries.
 
-Phase 4: Hazard Control & Verifiable Interventions
-- Implements the complete ISO 45003 psychosocial hazard lifecycle.
-- Four-stage control state machine:
-  1. DRAFT: Risk owner drafts an organizational intervention (e.g., establishing a 7 PM work cut-off).
-  2. APPROVED: Reviewed and authorized by an approved risk authority.
-  3. IMPLEMENTED: Operational changes recorded with evidence links.
-  4. CONCLUDED: Evaluated against follow-up metrics to confirm risk reduction.
-- Cryptographic evidence packages: Generates immutable, SHA-256 digested ZIP packages containing the full audit history, rationale, and metric verifications for regulators or insurers.
+Phase 4: Hazard Control & Verifiable Interventions (BE-007)
+- Implements the complete ISO 45003 psychosocial hazard lifecycle through 17 version-bound control/hazard endpoints.
+- 14-state control state machine: DRAFT -> PROPOSED -> REVIEW_REQUIRED -> CONSULTATION_REQUIRED -> APPROVAL_REQUIRED -> APPROVED -> SCHEDULED -> IMPLEMENTING -> IMPLEMENTED -> VERIFYING -> CLOSED / REOPENED / CANCELLED / SUPERSEDED.
+- Enforces Separation of Duties, If-Match optimistic locking ("v4 cannot approve v5"), dynamic policy gates, and transfer-of-risk guards.
+- Cryptographic evidence packages: Issues content-addressed JSON manifests, SHA-256 artifact digests, and binary Merkle trees stored in ObjectStore / S3.
 
 Phase 5: Lifecycle, Retention & Cryptographic Erasure
-- Enforces statutory data retention periods (e.g., 90 days for raw work facts, 3 years for hazard audit logs).
-- Legal holds: Authorized risk owners can place legal holds (POST /api/v2/retention/legal-holds) to suspend scheduled data purges during litigation or regulatory investigations.
-- GDPR Article 17 Erasure: Irrevocably purges underlying facts while preserving a non-identifiable cryptographic tombstone receipt proving compliance to supervisory authorities.
+- Enforces effective-dated policy packs and per-tenant retention schedules within pack floor/ceiling bounds (e.g., synthetic 90/730-day fixture bounds pending Legal/Data Owner confirmation).
+- Legal holds: Authorized risk owners / DPOs can place legal holds (POST /api/v2/legal-holds) to suspend scheduled data purges during litigation or regulatory investigations.
+- GDPR Article 17 Erasure: Irrevocably purges unheld records via POST /api/v2/lifecycle/rights-requests while preserving digest-only deletion tombstones and enforcing trigger work_fact_purge_guard.
 
 Phase 6: Bounded AI & Ephemeral Action Grants
-- Provides bounded AI assistance for risk owners (e.g., generating plain-language explanations of boundary intrusion trends or suggesting organizational controls).
-- Human-in-the-loop guarantee: AI suggestions remain in a PROPOSED state and cannot alter operational state without explicit human approval.
-- Five emergency kill switches: Allows support operators to immediately disable AI suggestion generation, background workers, or specific ingestion pipelines via POST /api/v2/ai/kill-switches.
+- Provides bounded AI assistance reading ONLY released_artifact rows, gated by 6 deterministic validators and monthly per-tenant budgets.
+- Human-in-the-loop guarantee: AI suggestions remain in a PROPOSED state and cannot alter authoritative state without explicit human acceptance (POST /api/v2/ai/runs/:id/accept).
+- Emergency kill switches: Allows support/platform operators to immediately disable AI use cases, release path, connectors, policy packs, or tools via POST /api/v2/ops/kill-switches.
 
 Phase 7: Outcomes & AI Change Assurance
-- Enforces strict architectural separation between Plane A (Psychological Safety & Well-being) and Plane B (Commercial Performance & Productivity).
-- Prohibited claims filters prevent commercial performance metrics from being used to penalize employees under the guise of safety governance.
-- Eight-stage AI change governance framework tracks workplace psychosocial impacts before and after corporate AI deployment.
+- Enforces strict architectural separation (db role abate_performance + write_plane = 'B') between Plane A (Risk Assurance) and Plane B (Work-Design Outcomes).
+- Prohibited claims filters reject claims asserting that Plane B performance throughput proves a workplace hazard is controlled.
+- Eight-stage AI change governance framework (REGISTERED through CLOSED) tracks workplace psychosocial impacts across AI rollouts.
 
-Phase 8: Operations, SLO Manifest & Ratified Release Dossier
-- Signed SLO manifest (ops/slo-manifest.v1.yaml) establishing hard operational limits:
-  - Release analytics P95 latency <= 1500 ms (measured: 87 ms).
-  - Mutating commands P95 latency <= 800 ms (measured: 43 ms).
-  - Standard reads P95 latency <= 500 ms (measured: 43 ms).
-  - Peak concurrency of 150 simultaneous requests with zero privacy leaks.
-- Disaster recovery rehearsal (tools/reconcile-after-restore.ts): Proves RTO <= 4 hours and RPO <= 15 minutes.
-- Formal release evidence dossier (evidence/release-dossier.json): Aggregates all 8 automated test suites, checks P0 gate status, and outputs the status: READY FOR REVIEW.
+Phase 8: Operations, SLO Manifest & Release Evidence Dossier
+- SLO manifest (ops/slo-manifest.v1.yaml) defines latency and availability targets verified by GET /api/v2/ops/slo and Prometheus /metrics (benchmark targets await real live staging host runs under G7).
+- Disaster recovery rehearsal (tools/measure-pg-restore.ts & reconcile-after-restore.ts) verifies backup restore and anti-resurrection reconciliation.
+- Formal release evidence dossier (evidence/release-dossier.json): Aggregates test suites, challenge results, SBOM, and image digests into status: READY FOR REVIEW (`4/10` gates PASS, `6/10` PENDING human/staging under `check:gates`).
 
 ================================================================================
 SECTION 5: DOMAIN S13: UK LEGAL SECTOR PACK & SRA 2023 FATIGUE DETECTION
@@ -196,7 +192,7 @@ Regulatory Context:
 In 2023, the Solicitors Regulation Authority (SRA) published Workplace Culture Guidance warning law firms that chronic unbuffered workloads, prolonged late-night drafting, and lack of supervisory support constitute serious regulatory breaches.
 
 Sector Pack Architecture:
-The Legal Sector Pack (backend/src/domains/sector-legal/index.ts) maps legal practice concepts to domain-neutral Abate constructs without compromising constitutional boundaries:
+The Legal Sector Pack (backend/src/domains/lifecycle/sector-pack.ts) maps legal practice concepts to domain-neutral Abate constructs without compromising constitutional boundaries:
 - Legal matters (Commercial Litigation, Corporate M&A, Arbitration) are mapped into neutral WORK_ITEM records.
 - Physical minimization rejects billing rates, hourly fee figures, individual lawyer rankings, and privileged work product.
 - High-stakes demand windows (TRIAL_PREP, CLOSING_TRANSACTION) are monitored for dangerous fatigue surges.
@@ -230,15 +226,15 @@ Preparation:
 
 Step 1: Check Backend
 - Action: Click the "Check backend" button.
-- What Happens: The client dispatches GET /api/health and GET /api/info.
-- Wire Inspector Verification: Observe the response body showing status: "ok" and listing all active domain micro-engines.
+- What Happens: The client dispatches GET /api/v2/health.
+- Wire Inspector Verification: Observe the response body showing status: "ok" and database mode.
 - Talking Point: "We start by verifying that we are communicating with a real, compiled Node.js and TypeScript backend process, not a mock or static fixture."
 - Status: 200 OK | Proof: PASS
 
 Step 2: Show Contract
 - Action: Click the "Show contract" button.
 - What Happens: Calls GET /api/v2/contracts/openapi.json and renders verified routes.
-- Wire Inspector Verification: Inspect the JSON contract containing 30+ typed REST endpoints conforming to OpenAPI 3.1.
+- Wire Inspector Verification: Inspect the JSON contract containing 174 typed REST endpoints conforming to OpenAPI 3.1.
 - Talking Point: "Abate is strictly contract-first. Every frontend action is bound to this authoritative contract."
 - Status: 200 OK | Proof: PASS
 
@@ -293,8 +289,8 @@ Step 9: Test Evidence
 
 Step 10: Platform Release Dossier
 - Action: Click the "Inspect release dossier" button.
-- What Happens: Calls GET /api/v2/release/dossier and displays the consolidated audit summary modal.
-- Wire Inspector Verification: The response confirms 8 synthetic test suites passed, P0 gate clear, status: READY FOR REVIEW.
+- What Happens: Calls GET /api/v2/evidence/dossier and displays the consolidated audit summary modal.
+- Wire Inspector Verification: The response confirms automated verification suites passed, P0 gate clear, status: READY FOR REVIEW.
 - Talking Point: "All phases 0 through 8 and sector packs are live, tested, and ready for stakeholder review."
 - Status: 200 OK | Proof: PASS (Ready for Review)
 
@@ -450,46 +446,36 @@ The Complete Implementation Guide establishes an authoritative 9-phase architect
 - Plane B (Work-Design Outcomes): Governs work-design outcomes, operational velocity, commercial performance, and AI-assisted change evaluations. Plane B outcomes can never substitute for or override Plane A risk assurance.
 - Plane C (Operations & Diagnostics): Governs platform health, background workers, zero-impersonation diagnostic receipts, and kill-switches.
 
-3. Complete API Catalog Implementation Status (Part I Section D):
+3. Verified Active API Endpoints Catalog (See docs/openapi.json — 174 paths):
 - Authentication & Tenancy (Phase 1 / Domain S01):
-  * POST /api/v2/auth/token: Implemented (Issues JWT with tenant, subject, role).
-  * POST /api/v2/auth/refresh: Implemented (Refreshes token in same tenant context).
-  * POST /api/v2/auth/logout: Implemented (Terminates session with 204 No Content).
-  * GET /api/v2/me: Implemented (Returns principalId, tenantId, memberships, allowedNav).
-  * GET /api/v2/tenants: Implemented (Returns available tenant workspaces).
-  * GET /api/v2/tenants/:id: Implemented (Enforces strict tenant boundary).
-  * GET /api/v2/tenants/current: Implemented (Current tenant context).
-  * POST /api/v2/organizations: Implemented (Idempotent organizational unit creation).
-  * GET /api/v2/organizations: Implemented (Scoped organization list).
-  * GET /api/v2/organizations/:id: Implemented (Organization detail).
+  * POST /api/v2/auth/token: Implemented (Local/test dev JWT issuer; disabled when ABATE_DISABLE_DEV_TOKEN=true or in staging/production).
+  * POST /api/v2/auth/oidc/callback & GET /api/v2/auth/oidc/config: Implemented (PKCE + HttpOnly session cookie + CSRF token).
+  * POST /api/v2/auth/select-tenant & GET /api/v2/auth/tenants: Implemented (Tenant context switching).
+  * POST /api/v2/auth/logout & POST /api/v2/auth/logout-all: Implemented (CSRF-protected revocation + cookie clearing + 200 JSON).
+  * GET /api/v2/me: Implemented (Returns principalId, tenantId, memberships, allowedNav, allowedActions).
+  * POST /api/v2/organizations, GET /api/v2/organizations, GET /api/v2/organizations/:id: Implemented (Idempotent org creation & strict RLS reads).
 - Ingestion & Ledger (Phase 2 / Domains S02-S03):
-  * POST /api/v2/ingestion/batches: Implemented (Batch ingest with schema validation).
-  * GET /api/v2/ingestion/batches/:id: Implemented (Batch state lookup).
-  * POST /api/v2/ingestion/batches/:id/seal: Implemented (Batch cryptographic sealing).
-  * GET /api/v2/ledger/events: Implemented (Append-only immutable event stream).
+  * GET /api/v2/source-contracts, POST /api/v2/connections, POST /api/v2/connections/:id/{pause,suspend,resume,disconnect,revoke}: Implemented.
+  * POST /api/v2/connectors/zoikotime/batches & POST /api/v2/connectors/calendar-cadence/batches: Implemented (Strict Zod minimization).
+  * GET /api/v2/receipts & GET /api/v2/work-facts: Implemented (Append-only pseudonymized ledger).
 - Privacy Release Engine (Phase 3 / Domains S04-S06):
-  * GET /api/v2/privacy/evaluations: Implemented (Evaluates k-anonymity >= 5, l-diversity >= 2, t-closeness <= 0.15, Laplace epsilon=0.5).
-  * POST /api/v2/privacy/evaluate: Implemented (Executes privacy compiler).
-  * GET /api/v2/metrics/definitions: Implemented (Canonical metric definitions).
-  * POST /api/v2/metrics/:id/recalculate: Implemented (Deterministic re-computation).
+  * POST /api/v2/releases/query & GET /api/v2/releases/:id & GET /api/v2/releases/:id/export.csv: Implemented (n >= 10 floor, 28d Class B/C window, overlap/residual checks, Single Read Path).
+  * GET /api/v2/metrics/definitions & POST /api/v2/metrics/:id/recalculate: Implemented.
 - Hazard Control & Mitigation (Phase 4 / Domains S05-S07):
-  * GET /api/v2/hazards: Implemented (Hazard inventory).
-  * POST /api/v2/hazards: Implemented (Register workplace hazard).
-  * POST /api/v2/hazards/:id/controls: Implemented (Assign mitigation control).
-- Legal Sector Governance (Domain S13 / SRA 2023):
-  * GET /api/v2/sector/legal/matters: Implemented (Active legal matters per tenant).
-  * POST /api/v2/sector/legal/matters/map: Implemented (Surveillance-free matter-to-work-item mapping).
-  * POST /api/v2/sector/legal/fatigue-check: Implemented (Automated SRA fatigue & late-night drafting detection).
+  * GET/POST /api/v2/hazards, POST /api/v2/hazards/:id/{causes,disposition,evidence-package}: Implemented.
+  * GET/POST/PATCH /api/v2/controls, POST /api/v2/controls/:id/{approve,start,implementation,verification/pin,verification/conclude,reopen}: Implemented.
+- Legal Sector Governance (Domain S13):
+  * GET/PUT /api/v2/tenant/sector-profile & GET /api/v2/sector/work-items: Implemented.
+  * POST /api/v2/sector/work-items/map & POST /api/v2/sector/work-items/fatigue-check: Implemented.
 - Bounded AI & Actions (Phase 6 / Domains S08-S09):
-  * POST /api/v2/actions/proposals: Implemented (Grant-token bounded proposal).
-  * POST /api/v2/actions/proposals/:id/approve: Implemented (Dual-custody approval).
-  * GET /api/v2/ai/kill-switches: Implemented (Platform AI kill switch status).
-- Operations & Jobs (Phase 8 / Operations Console):
-  * GET /api/v2/ops/jobs: Implemented (Background worker queue and status).
-  * GET /api/v2/jobs/:id: Implemented (Long-running async job status polling).
-  * GET /api/v2/ops/slo: Implemented (P95 latency and SLO adherence report).
-  * GET /api/v2/ops/kill-switches: Implemented (Global kill switches).
-  * GET /api/v2/release/dossier: Implemented (Authoritative platform release dossier).
+  * POST /api/v2/ai/{explain-release,draft-cause,draft-control}, POST /api/v2/ai/runs/:id/{accept,discard}, GET /api/v2/ai/{runs,quota}: Implemented.
+  * POST /api/v2/actions/proposals, POST /api/v2/actions/:id/{dispatch,reconcile}, GET /api/v2/actions: Implemented.
+  * GET /api/v2/ai/kill-switches & GET/POST /api/v2/ops/kill-switches: Implemented.
+- Operations, Jobs & Admin (Phase 8 / Support & Super Admin):
+  * POST /api/v2/support/diagnostic-receipts & GET/POST /api/v2/ops/diagnostic-receipts/verify: Implemented.
+  * GET /api/v2/jobs/:id & GET /api/v2/ops/slo & GET /api/v2/ops/requests/:requestId: Implemented.
+  * GET /api/v2/evidence/dossier: Implemented (Authoritative platform release dossier).
+  * /api/v2/admin/* & /api/v2/tenant-admin/*: Implemented (Hardened Super Admin four-eyes console & Tenant Admin console).
 
 4. Reusable Frontend Component Architecture (Part I Section F):
 - StateView Component (frontend/src/components/StateView.tsx):

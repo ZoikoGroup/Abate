@@ -133,7 +133,7 @@ const RevokeMembershipBody = z.object({
 
 const FeatureFlagBody = z.object({
   tenantId: z.string().uuid().nullable(),
-  flag: z.enum(["planeBOutcomes", "aiWorkDesign", "aiProposals"]),
+  flag: z.enum(["planeBOutcomes", "aiWorkDesign", "aiProposals", "outcomes_plane_b", "ai_change_assessment", "ai_proposals"]),
   enabled: z.boolean(),
   reason: z.string().trim().min(5).max(500)
 }).strict();

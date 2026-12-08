@@ -485,7 +485,7 @@ export default function App() {
       await fetchTenantData(activeTenantId, activeRole, oidcConfig);
     } catch (err: any) {
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
-        setAccessDeniedReason(err.message);
+        setAccessDeniedReason(err.requestId ? `${err.message} (Reference: ${err.requestId})` : err.message);
         setAuthView("access_denied");
       } else {
         setOidcLoginError(err?.message || "OIDC verification failed.");
@@ -510,7 +510,7 @@ export default function App() {
       await loadTenantWorkspace(COOKIE_SESSION_TOKEN);
     } catch (err: any) {
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
-        setAccessDeniedReason(err.message);
+        setAccessDeniedReason(err.requestId ? `${err.message} (Reference: ${err.requestId})` : err.message);
         setAuthView("access_denied");
       } else {
         setOidcLoginError(err?.message || "Could not switch tenant workspace.");
@@ -1065,6 +1065,14 @@ export default function App() {
       <footer className="app-footer">
         <p>
           Zoiko Abate &copy; 2026 &bull; Architecture Specification ZAB-ENG-001 v1.0 &bull; Two-Plane Separation Verified &bull; Synthetic Baseline ABATE-GOLDEN-01
+          {" · "}
+          <a href="/privacy" onClick={(e) => { e.preventDefault(); handleNavigatePath("/privacy"); }}>Privacy</a>
+          {" · "}
+          <a href="/accessibility" onClick={(e) => { e.preventDefault(); handleNavigatePath("/accessibility"); }}>Accessibility</a>
+          {" · "}
+          <a href="/cookies" onClick={(e) => { e.preventDefault(); handleNavigatePath("/cookies"); }}>Cookies</a>
+          {" · "}
+          <a href="/sitemap" onClick={(e) => { e.preventDefault(); handleNavigatePath("/sitemap"); }}>Sitemap</a>
         </p>
       </footer>
     </div>

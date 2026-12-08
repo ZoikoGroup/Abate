@@ -2,12 +2,14 @@
 // Uniform safe access-denied view that never reveals whether a tenant or resource exists.
 interface AccessDeniedScreenProps {
   reason?: string | null;
+  requestId?: string | null;
   onReturnToSignIn: () => void;
   onRequestDemo?: () => void;
 }
 
 export function AccessDeniedScreen({
   reason,
+  requestId,
   onReturnToSignIn,
   onRequestDemo
 }: AccessDeniedScreenProps) {
@@ -23,6 +25,11 @@ export function AccessDeniedScreen({
             {reason ||
               "Access to the requested workspace cannot be granted. Your account may not have an active membership or may require an invitation from your Tenant Administrator."}
           </p>
+          {requestId && (
+            <p className="monospace" style={{ marginTop: "0.5rem", fontSize: "0.8rem", color: "#475569" }}>
+              Support Reference (X-Request-Id): {requestId}
+            </p>
+          )}
         </div>
 
         <div

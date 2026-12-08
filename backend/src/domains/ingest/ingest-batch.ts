@@ -1,6 +1,6 @@
 // backend/src/domains/ingest/ingest-batch.ts
 import crypto from "node:crypto";
-import { withIdentity, withProtectedCompute } from "../../platform/db/with-tenant";
+import { withTenant, withIdentity, withProtectedCompute } from "../../platform/db/with-tenant";
 import { runCommand, computeRequestHash, Actor } from "../../platform/command";
 import { AppError } from "../../platform/errors";
 import { AuthenticatedIdentity, authorize } from "../tenant/auth";
@@ -36,7 +36,7 @@ export async function ingestBatch(args: {
   idempotencyKey?: string;
   connectorSource?: SourceAdapterName;
 }) {
-  authorize(args.actor, "ingest.batch");
+  authorize(args.actor, "ingest.batch", { tenantId: args.who.tenantId }, args.who.purpose);
 
   const expectedSource: SourceAdapterName = args.connectorSource || "ZoikoTime";
 
@@ -271,6 +271,16 @@ export async function ingestBatch(args: {
     });
     if (cmdResult.body && typeof cmdResult.body === "object") {
       (cmdResult.body as any).staleSnapshotsMarked = marked;
+      if (marked > 0) {
+        await withTenant(args.who.tenantId, async (uTx) => {
+          await uTx.q(
+            `UPDATE idempotency_record
+             SET response_body = $4
+             WHERE tenant_id = $1 AND operation = $2 AND idempotency_key = $3`,
+            [args.who.tenantId, "ingest.batch", batchKey, JSON.stringify(cmdResult.body)]
+          );
+        });
+      }
     }
   }
 

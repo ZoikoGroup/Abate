@@ -921,8 +921,8 @@ export function registerAuthRoutes(app: Express): void {
       const sessionCookie = readCookieFromHeader(req.headers.cookie, SESSION_COOKIE_NAME);
       if (sessionCookie) {
         const claims = verifySessionCookieToken(sessionCookie, cfg);
-        if (claims?.sessionId) {
-          await revokeAuthSession(claims.sessionId, "user_logout").catch(() => false);
+        if (claims?.sessionId && claims?.tenantId) {
+          await revokeAuthSession(claims.tenantId, claims.sessionId, "user_logout").catch(() => false);
         }
       }
       const adminCookie = readCookieFromHeader(req.headers.cookie, ADMIN_SESSION_COOKIE_NAME);

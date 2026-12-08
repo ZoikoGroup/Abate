@@ -333,11 +333,31 @@ export async function runAiUseCase(
   // 3. Apply prohibited-use policy to the request before calling any model
   assertNotProhibitedRequest(input.question);
 
+  // 3b. Enforce allowed input types declared by the use-case registry
+  if (Array.isArray(uc.allowedInputs) && uc.allowedInputs.length > 0) {
+    for (const ref of input.contextRefs) {
+      if (!uc.allowedInputs.includes(ref.type)) {
+        throw new AppError(
+          "VALIDATION",
+          `Input context type '${ref.type}' is not permitted for AI use case '${uc.key}'.`
+        );
+      }
+    }
+  }
+
   // 4. Retrieve only authorized released evidence and approved knowledge
   const items = await retrieveContext(actor, input.contextRefs, tx);
 
-  // 5. Call model through provider gateway abstraction
+  // 5. Call model through provider gateway abstraction (enforce maxInputTokens bound)
   const prompt = buildPrompt(uc, items, input.question || "");
+  const totalPromptChars = prompt.system.length + prompt.messages.reduce((sum, m) => sum + (m.content?.length ?? 0), 0);
+  const estimatedInputTokens = Math.ceil(totalPromptChars / 4);
+  if (uc.maxInputTokens > 0 && estimatedInputTokens > uc.maxInputTokens) {
+    throw new AppError(
+      "VALIDATION",
+      `Prompt input (${estimatedInputTokens} est. tokens) exceeds maxInputTokens (${uc.maxInputTokens}) for use case '${uc.key}'.`
+    );
+  }
   // 5b. Strict budget: serialise this tenant's runs of this use case until commit so concurrent calls cannot all read
   // the same "remaining budget" and overshoot it. Must precede any write in this transaction.
   await lockBudget(tx, uc.key);

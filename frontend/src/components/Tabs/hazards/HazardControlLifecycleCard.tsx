@@ -13,8 +13,10 @@ export interface HazardControlLifecycleCardProps {
   onChangeEditScope: (value: string) => void;
   onChangeEditObjective: (value: string) => void;
   onApproveControl: () => void;
+  onStartImplementation?: () => void;
   onRecordImplementation: () => void;
   onPinVerification: () => void;
+  onReopenControl?: () => void;
   onMaterialEdit: () => void;
 }
 
@@ -30,8 +32,10 @@ export function HazardControlLifecycleCard({
   onChangeEditScope,
   onChangeEditObjective,
   onApproveControl,
+  onStartImplementation,
   onRecordImplementation,
   onPinVerification,
+  onReopenControl,
   onMaterialEdit
 }: HazardControlLifecycleCardProps) {
   return (
@@ -67,6 +71,19 @@ export function HazardControlLifecycleCard({
             <div style={{ fontSize: "0.8rem", color: "var(--muted-text)" }}>
               Due Date: {selectedControl.dueDate} | ETag: <code className="monospace">{selectedControl.etag}</code>
             </div>
+            {selectedControl.applicableGates && selectedControl.applicableGates.length > 0 && (
+              <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", marginTop: "0.5rem" }}>
+                {selectedControl.applicableGates.map((g) => (
+                  <span
+                    key={g.gate}
+                    className={`badge ${g.satisfied ? "badge-success" : "badge-warning"}`}
+                    style={{ fontSize: "0.7rem" }}
+                  >
+                    {g.gate}: {g.satisfied ? "SATISFIED" : "REQUIRED"}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Material Changes Diff */}
@@ -96,8 +113,20 @@ export function HazardControlLifecycleCard({
               </button>
             )}
 
-            {selectedControl.state === "APPROVED" && (
+            {(selectedControl.state === "APPROVED" || selectedControl.state === "IMPLEMENTING") && (
               <div style={{ background: "var(--ivory)", padding: "0.75rem", borderRadius: "6px", width: "100%", marginBottom: "0.5rem" }}>
+                {selectedControl.state === "APPROVED" && onStartImplementation && (
+                  <div style={{ marginBottom: "0.6rem" }}>
+                    <button
+                      type="button"
+                      onClick={onStartImplementation}
+                      disabled={loading}
+                      className="btn btn-sm btn-secondary"
+                    >
+                      ▶ Start Implementation (APPROVED &rarr; IMPLEMENTING)
+                    </button>
+                  </div>
+                )}
                 <div style={{ fontSize: "0.8rem", fontWeight: 700, marginBottom: "0.5rem" }}>Record Attributable Implementation Evidence</div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem", marginBottom: "0.5rem" }}>
                   <div>
@@ -145,6 +174,17 @@ export function HazardControlLifecycleCard({
                 className="btn btn-aubergine"
               >
                 📌 Pin Verification Plan
+              </button>
+            )}
+
+            {selectedControl.state === "CLOSED" && onReopenControl && (
+              <button
+                type="button"
+                onClick={onReopenControl}
+                disabled={loading}
+                className="btn btn-sm btn-secondary"
+              >
+                ↺ Reopen Control (CLOSED &rarr; REOPENED)
               </button>
             )}
           </div>

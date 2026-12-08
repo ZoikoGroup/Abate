@@ -504,6 +504,7 @@ export function CohortAnalyticsTab({ currentTenant, token, sectorProfile }: Coho
               style={{ width: "100%", background: "#FFFFFF", color: "var(--graphite)" }}
             >
               <option value="CLASS_B">Class B (Aggregated Public/Board View)</option>
+              <option value="CLASS_C">Class C (Multi-Week External / Executive Summary)</option>
               <option value="CLASS_A">Class A (Design Working Group)</option>
             </select>
           </div>
@@ -568,14 +569,20 @@ export function CohortAnalyticsTab({ currentTenant, token, sectorProfile }: Coho
           {activeRelease.status === "RELEASED" ? (
             <div className="release-grid">
               <div className="analytics-metric-box">
-                <span className="context-label">CALCULATED INDICATOR</span>
+                <span className="context-label">CALCULATED INDICATOR · v{activeRelease.version}</span>
                 <div className="metric-big-value">
                   {activeRelease.value !== null ? `${activeRelease.value}%` : "N/A"}
                 </div>
-                <div style={{ margin: "0.5rem 0", display: "flex", gap: "0.35rem" }}>
+                <div style={{ margin: "0.5rem 0", display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
                   <span className="status-pill status-live">Quality: {activeRelease.quality}</span>
                   <span className="command-pill">{activeRelease.unit}</span>
+                  <span className="badge badge-aubergine">Plane {activeRelease.plane || "A"}</span>
                 </div>
+                {activeRelease.interpretation && (
+                  <p style={{ fontSize: "0.8rem", color: "#334155", margin: "0.35rem 0" }}>
+                    {activeRelease.interpretation}
+                  </p>
+                )}
                 <div
                   style={{
                     marginTop: "0.75rem",

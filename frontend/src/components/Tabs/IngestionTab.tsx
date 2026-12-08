@@ -784,6 +784,22 @@ export function IngestionTab({ currentTenant, token, sectorProfile, onRefresh }:
                     </div>
                   )}
 
+                  {isStale && (
+                    <div
+                      role="status"
+                      style={{
+                        padding: "0.7rem 0.95rem",
+                        background: "#FFFBEB",
+                        border: "1px solid #F59E0B",
+                        borderRadius: "6px",
+                        fontSize: "0.84rem",
+                        color: "#78350F"
+                      }}
+                    >
+                      <strong>Source out of date:</strong> We have not received data since {lastSyncedText}. Results that depend on it are marked out of date, not improved.
+                    </div>
+                  )}
+
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(200px, 100%), 1fr))", gap: "0.75rem", fontSize: "0.85rem", color: "var(--graphite)" }}>
                     <div>
                       <span style={{ color: "var(--muted-text)" }}>Connection ID:</span>{" "}

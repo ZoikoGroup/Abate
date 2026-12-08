@@ -56,6 +56,7 @@ export type CreateAssessmentInput = z.infer<typeof CreateAssessmentInput>;
 
 export const AdvanceAssessmentInput = z.object({
   to: AiChangeStageEnum,
+  version: z.number().int().positive().optional(),
   hazardIds: z.array(z.string()).optional(),
   controlIds: z.array(z.string()).optional(),
   baselineReleaseIds: z.array(z.string()).optional(),

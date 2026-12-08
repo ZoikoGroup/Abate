@@ -1,7 +1,7 @@
 {
   "schemaVersion": "abate.sbom.v1",
-  "generatedAt": "2026-12-07T11:27:51.882Z",
-  "commit": "28c62ea71bce6787c42a0e7891480598ac006aa3",
+  "generatedAt": "2026-12-08T11:55:31.721Z",
+  "commit": "3def6b66eed913ef498ec752a60f01dee62becad",
   "lockfileSha256": {
     "backend": "d610d0069b414389917af60a621ade7eebb14c868574ad66bf4faefe3c2af847",
     "frontend": "9957dce16a8cc7fa3d1718814e26503ca00bc6dd90e4467b395227cd9f8a09db",

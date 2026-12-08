@@ -11,6 +11,7 @@ export interface ObjectStore {
   readonly mode: "memory" | "s3";
   put(key: string, body: string): Promise<void>;
   get(key: string): Promise<string | null>;
+  list?(prefix: string): Promise<string[]>;
   health(): Promise<{ ok: boolean; detail: string }>;
   getBucketVersioning?(): Promise<"Enabled" | "Suspended" | "Disabled" | "Memory">;
 }
@@ -27,6 +28,14 @@ class MemoryObjectStore implements ObjectStore {
 
   async get(key: string): Promise<string | null> {
     return memoryObjectStore.get(key) ?? null;
+  }
+
+  async list(prefix: string): Promise<string[]> {
+    const out: string[] = [];
+    for (const k of memoryObjectStore.keys()) {
+      if (k.startsWith(prefix)) out.push(k);
+    }
+    return out.sort();
   }
 
   async health(): Promise<{ ok: boolean; detail: string }> {
@@ -264,6 +273,36 @@ export class S3ObjectStore implements ObjectStore {
     return res.text();
   }
 
+  async list(prefix: string): Promise<string[]> {
+    await this.ensureBucket();
+    const keys: string[] = [];
+    let continuationToken: string | undefined;
+    for (let page = 0; page < 50; page++) {
+      const query: Record<string, string> = { "list-type": "2", prefix };
+      if (continuationToken) query["continuation-token"] = continuationToken;
+      const res = await this.request("GET", null, undefined, query);
+      if (res.status === 404) return [];
+      if (!res.ok) {
+        throw new AppError("UNAVAILABLE", `Object store list failed (${res.status}).`);
+      }
+      const xml = await res.text();
+      for (const m of xml.matchAll(/<Key>([^<]+)<\/Key>/g)) {
+        const decoded = m[1]
+          .replace(/&amp;/g, "&")
+          .replace(/&lt;/g, "<")
+          .replace(/&gt;/g, ">")
+          .replace(/&quot;/g, "\"")
+          .replace(/&apos;/g, "'");
+        keys.push(decoded);
+      }
+      const truncated = /<IsTruncated>\s*true\s*<\/IsTruncated>/i.test(xml);
+      const nextMatch = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/);
+      if (!truncated || !nextMatch) break;
+      continuationToken = nextMatch[1];
+    }
+    return keys.sort();
+  }
+
   async health(): Promise<{ ok: boolean; detail: string }> {
     try {
       await this.ensureBucket();
@@ -325,4 +364,58 @@ export async function readVerified(store: ObjectStore, key: string, expectedSha2
     throw new AppError("CONFLICT", "Stored evidence object failed integrity verification.");
   }
   return bytes;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 1 §2.7: Tenant-Scoped Cache Keys & Short-Lived Signed Object Links
+// ---------------------------------------------------------------------------
+
+/** Constructs a strictly tenant-namespaced cache key (`t:{tenantId}:{scope}:{key}`). */
+export function tenantCacheKey(tenantId: string, scope: string, key: string): string {
+  if (!tenantId || !scope || !key) {
+    throw new AppError("VALIDATION", "Tenant cache key requires tenantId, scope, and key.");
+  }
+  return `t:${tenantId}:${scope}:${key}`;
+}
+
+/** Mints a short-lived HMAC-SHA256 signed download token bound to (tenantId, objectKey, expiresAt). */
+export function signObjectDownloadToken(
+  tenantId: string,
+  objectKey: string,
+  ttlSeconds = 300,
+  cfg: AppConfig = loadConfig()
+): { token: string; expiresAt: string } {
+  const safeTtl = Math.max(30, Math.min(3600, ttlSeconds));
+  const exp = Math.floor(Date.now() / 1000) + safeTtl;
+  const payload = Buffer.from(JSON.stringify({ t: tenantId, k: objectKey, exp }), "utf8").toString("base64url");
+  const secret = process.env.OBJECT_SIGNING_SECRET || cfg.objectStoreSecretKey || "abate-local-object-signing-key";
+  const sig = crypto.createHmac("sha256", secret).update(payload, "utf8").digest("base64url");
+  return {
+    token: `${payload}.${sig}`,
+    expiresAt: new Date(exp * 1000).toISOString()
+  };
+}
+
+/** Verifies a signed object download token and asserts tenant + key binding and expiry. */
+export function verifyObjectDownloadToken(
+  token: string,
+  expectedTenantId: string,
+  expectedObjectKey: string,
+  cfg: AppConfig = loadConfig()
+): boolean {
+  const parts = String(token || "").split(".");
+  if (parts.length !== 2) return false;
+  const [payload, sig] = parts;
+  const secret = process.env.OBJECT_SIGNING_SECRET || cfg.objectStoreSecretKey || "abate-local-object-signing-key";
+  const expectedSig = crypto.createHmac("sha256", secret).update(payload, "utf8").digest("base64url");
+  if (sig.length !== expectedSig.length) return false;
+  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) return false;
+  try {
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { t?: string; k?: string; exp?: number };
+    if (claims.t !== expectedTenantId || claims.k !== expectedObjectKey) return false;
+    if (!claims.exp || claims.exp <= Math.floor(Date.now() / 1000)) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
