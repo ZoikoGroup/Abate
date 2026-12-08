@@ -482,11 +482,11 @@ async function runEndpointChecks() {
   const inventoryPath = path.resolve(__dirname, "../../docs/backend-inventory.md");
   if (fs.existsSync(inventoryPath)) {
     const inventoryContent = fs.readFileSync(inventoryPath, "utf8");
-    if (inventoryContent.includes("/connectors/zoikotime/batches") && !contractRes.body.paths["/ingest/batches"]) {
+    if (inventoryContent.includes("/connectors/zoikotime/batches") && !contractRes.body.paths["/connectors/zoikotime/batches"]) {
       driftList.push({
         declaredPath: "/connectors/zoikotime/batches",
-        actualPath: "/api/v2/ingest/batches",
-        notes: "Legacy ingestion route alias unified under /api/v2/ingest/batches"
+        actualPath: "(missing from OpenAPI contract)",
+        notes: "Ingestion route listed in docs/backend-inventory.md is not documented in openapi.ts"
       });
     }
   }

@@ -1,11 +1,13 @@
 // backend/tools/generate-openapi.ts
 // Completion Plan Section 6 / G-13 / T-20:
 // Materializes docs/openapi.json from backend/src/contracts/openapi.ts (single source of truth)
-// and verifies that every /api/v2/* endpoint called by frontend/src/api/client.ts is documented.
+// and verifies that every /api/v2/* endpoint called by frontend/src/api/client.ts is documented,
+// and that every documented path and method is actually mounted on the Express app.
 
 import fs from "node:fs";
 import path from "node:path";
 import { openApiSpec } from "../src/contracts/openapi";
+import { app } from "../src/index";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const OUT_PATH = path.join(REPO_ROOT, "docs/openapi.json");
@@ -54,6 +56,45 @@ function normalizeRouteTemplate(raw: string): string[] {
   return [base.replace(/\$\{[^}]+\}/g, "{id}")];
 }
 
+const HTTP_METHODS = ["get", "post", "put", "patch", "delete"];
+
+// "METHOD /path/{}" for every route mounted on the Express app, with path parameters collapsed to {}
+function mountedRoutes(): Set<string> {
+  const mounted = new Set<string>();
+  const stack: any[] = (app as any)._router?.stack || [];
+  for (const layer of stack) {
+    const route = layer.route;
+    if (!route) continue;
+    const routePaths: unknown[] = Array.isArray(route.path) ? route.path : [route.path];
+    for (const p of routePaths) {
+      if (typeof p !== "string") continue;
+      const normalized = p.replace(/:[A-Za-z0-9_]+/g, "{}").replace(/\/$/, "");
+      for (const method of Object.keys(route.methods || {})) {
+        mounted.add(`${method.toUpperCase()} ${normalized}`);
+      }
+    }
+  }
+  return mounted;
+}
+
+// Spec paths are relative to the /api/v2 server base unless they already start with /api
+function unmountedSpecOperations(spec: any): string[] {
+  const mounted = mountedRoutes();
+  const missing: string[] = [];
+  for (const [specPath, ops] of Object.entries<Record<string, unknown>>(spec.paths || {})) {
+    const full = (specPath.startsWith("/api") ? specPath : `/api/v2${specPath}`)
+      .replace(/\{[^}]+\}/g, "{}")
+      .replace(/\/$/, "");
+    for (const method of Object.keys(ops || {})) {
+      if (!HTTP_METHODS.includes(method.toLowerCase())) continue;
+      if (!mounted.has(`${method.toUpperCase()} ${full}`)) {
+        missing.push(`${method.toUpperCase()} ${specPath}`);
+      }
+    }
+  }
+  return missing;
+}
+
 function main() {
   console.log("\x1b[36m=== Abate OpenAPI Contract Export & Client Drift Check ===\x1b[0m\n");
 
@@ -91,6 +132,17 @@ function main() {
     process.exit(1);
   }
   console.log(`  \x1b[32m✔\x1b[0m Frontend client.ts routes (${matches.length} call sites) match ${specPaths.size} OpenAPI paths.`);
+
+  // A documented operation the server does not mount answers 404 to any client that trusts the spec
+  const unmounted = unmountedSpecOperations(openApiSpec);
+  if (unmounted.length > 0) {
+    console.error("  \x1b[31m✖\x1b[0m OpenAPI operations with no matching Express route:");
+    for (const item of unmounted) {
+      console.error(`    - ${item}`);
+    }
+    process.exit(1);
+  }
+  console.log("  \x1b[32m✔\x1b[0m Every OpenAPI operation is mounted on the Express app.");
 
   const generatedTs = renderGeneratedClientTypes(openApiSpec);
 
