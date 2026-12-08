@@ -83,6 +83,8 @@ function evaluateGates(): GateCheck[] {
     exists("docs/button-and-endpoint-checklist.md") &&
     exists("tests/e2e/responsive-and-sector-neutral.spec.ts") &&
     exists("tests/e2e/tenant-admin.spec.ts") &&
+    exists("tests/e2e/url-architecture.spec.ts") &&
+    exists("backend/tools/test-properties.ts") &&
     exists("frontend/src/components/StateView.tsx");
 
   const g5EngineeringPass =

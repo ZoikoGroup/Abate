@@ -229,6 +229,8 @@ jobs:
           npm --prefix backend run test-completion
           npm --prefix backend run test-super-admin
           npm --prefix backend run test-admin-matrix
+          npm --prefix backend run test-auth-lifecycle
+          npm --prefix backend run test-properties
           reset_pg_db
           npm --prefix backend run test-boundaries
           reset_pg_db
@@ -274,6 +276,8 @@ jobs:
           npm --prefix backend run test-completion
           npm --prefix backend run test-super-admin
           npm --prefix backend run test-admin-matrix
+          npm --prefix backend run test-auth-lifecycle
+          npm --prefix backend run test-properties
           npm --prefix backend run test-additive
           npm --prefix backend run test-pilot
           npm --prefix backend run test-legal

@@ -297,6 +297,19 @@ export async function drainOnce(opts: DrainOptions = {}): Promise<{ drained: num
   let publishedCount = 0;
   try {
     for (const event of claimed) {
+      // Durable out-of-order protection consistent with daemon.ts: skip strictly older aggregate versions
+      if (event.aggregate_id && event.aggregate_version !== undefined && event.aggregate_version !== null) {
+        const lastVer = await getConsumerHighWaterVersion(consumer, event.aggregate_id);
+        if (lastVer !== undefined && Number(event.aggregate_version) < lastVer) {
+          await markPublished(
+            event.id,
+            `Skipped stale event version: received version ${event.aggregate_version} but aggregate ${event.aggregate_id} is already at version ${lastVer}`
+          );
+          unfinished.delete(event.id);
+          continue;
+        }
+      }
+
       try {
         await bus.publish(consumer, toEnvelope(event));
       } catch (err) {
@@ -308,6 +321,10 @@ export async function drainOnce(opts: DrainOptions = {}): Promise<{ drained: num
       if (opts.simulateCrashBeforeMarkingPublished) {
         // Simulates worker crash after bus.publish but before marking published_at in db
         throw new Error("Simulated worker crash after publish");
+      }
+
+      if (event.aggregate_id && event.aggregate_version !== undefined && event.aggregate_version !== null) {
+        await recordConsumerHighWaterVersion(consumer, event.aggregate_id, Number(event.aggregate_version));
       }
 
       // Marked after delivery: a crash before this line means redelivery, which the consumer inbox absorbs

@@ -66,7 +66,9 @@ export const PlaceLegalHoldInput = z.object({
   scopeConnectionId: z.string().uuid().optional(),
   caseRef: z.string().min(2).optional(),
   matterRef: z.string().min(2).optional(),
-  reason: z.string().min(5)
+  reason: z.string().min(5),
+  authority: z.string().min(2).max(160).optional(),
+  reviewDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
 }).strict()
   .refine(i => i.caseRef !== undefined || i.matterRef !== undefined, {
     message: "caseRef is required.",
@@ -84,7 +86,9 @@ export function normalizeHoldInput(i: PlaceLegalHoldInput) {
     dataCategory: i.dataCategory,
     scopeConnectionId: i.scopeConnectionId,
     caseRef: (i.caseRef ?? i.matterRef) as string,
-    reason: i.reason
+    reason: i.reason,
+    authority: i.authority,
+    reviewDate: i.reviewDate
   };
 }
 

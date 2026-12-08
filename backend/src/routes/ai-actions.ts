@@ -1,12 +1,15 @@
 // backend/src/routes/ai-actions.ts
+import crypto from "node:crypto";
 import type { Express, Request, Response } from "express";
+import { z } from "zod";
 import { toErrorResponse, AppError } from "../platform/errors";
 import { runCommand, computeRequestHash } from "../platform/command";
 import {
   ExplainReleaseInput,
   DraftCauseInput,
   DraftControlInput,
-  ActionProposalInput
+  ActionProposalInput,
+  ActionDispatchInput
 } from "../contracts";
 import { authenticate, resolveActor, authorize } from "../domains/tenant/auth";
 import {
@@ -25,7 +28,7 @@ export function registerAiActionRoutes(app: Express): void {
   // Domain S08 & S09: Phase 6 Bounded AI & Safe Action Execution Endpoints
   // -------------------------------------------------------------
 
-  // Helper for idempotent or direct AI use-case invocation
+  // Helper for idempotent & audited AI use-case invocation (always writes audit_event + ai.run.completed outbox event)
   async function executeAiEndpoint(
     req: Request,
     operation: string,
@@ -36,10 +39,10 @@ export function registerAiActionRoutes(app: Express): void {
     tenantId: string,
     purpose: string
   ): Promise<any> {
-    const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key");
-    if (!idempotencyKey) {
-      return await withTenant(tenantId, async (tx) => fn(tx, actor));
-    }
+    const idempotencyKey =
+      getHeader(req, "idempotency-key") ||
+      getHeader(req, "x-idempotency-key") ||
+      `auto:${crypto.randomUUID()}`;
     const cmdRes = await runCommand({
       tenantId,
       operation,
@@ -59,7 +62,15 @@ export function registerAiActionRoutes(app: Express): void {
             result: "SUCCESS",
             evidenceRefs: [`ai_run/${result.id}`]
           },
-          events: []
+          events: [{
+            aggregate: "ai_run",
+            aggregateId: result.id,
+            aggregateVersion: 1,
+            eventType: "ai.run.completed",
+            schemaVersion: "v1.0",
+            purpose,
+            refs: [`ai_run/${result.id}`, `use_case/${useCaseKey}`]
+          }]
         };
       }
     });
@@ -71,6 +82,7 @@ export function registerAiActionRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "ai.run.execute", { tenantId: who.tenantId }, who.purpose);
       const input = ExplainReleaseInput.parse(req.body);
 
       const out = await executeAiEndpoint(
@@ -99,6 +111,7 @@ export function registerAiActionRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "ai.run.execute", { tenantId: who.tenantId }, who.purpose);
       const input = DraftCauseInput.parse(req.body);
 
       const out = await executeAiEndpoint(
@@ -133,6 +146,7 @@ export function registerAiActionRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "ai.run.execute", { tenantId: who.tenantId }, who.purpose);
       const input = DraftControlInput.parse(req.body);
 
       const out = await executeAiEndpoint(
@@ -162,17 +176,58 @@ export function registerAiActionRoutes(app: Express): void {
     }
   });
 
+  const AcceptAiRunInput = z.object({
+    hazardId: z.string().uuid().optional(),
+    causeStatement: z.string().min(1).max(2000).optional(),
+    causeId: z.string().uuid().optional(),
+    controlScope: z.string().min(1).max(2000).optional(),
+    controlObjective: z.string().min(1).max(2000).optional(),
+    dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
+  }).strict();
+
   // Accept AI Proposal (Domain S08)
   app.post("/api/v2/ai/runs/:id/accept", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "ai.run.accept", { tenantId: who.tenantId }, who.purpose);
+      const parsedBody = AcceptAiRunInput.parse(req.body ?? {});
+      const runId = String(req.params.id);
+      const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key") || `auto:${crypto.randomUUID()}`;
 
-      const out = await withTenant(who.tenantId, async (tx) => {
-        return await acceptAiRun(tx, actor, String(req.params.id), req.body);
+      const cmdRes = await runCommand({
+        tenantId: who.tenantId,
+        operation: "ai.run.accept",
+        idempotencyKey,
+        requestHash: computeRequestHash({ runId, ...parsedBody }),
+        actor,
+        body: async (tx) => {
+          const result = await acceptAiRun(tx, actor, runId, parsedBody);
+          return {
+            result,
+            audit: {
+              purpose: who.purpose,
+              command: "ai.run.accept",
+              resourceType: "ai_run",
+              resourceId: runId,
+              resourceVersion: 1,
+              result: "SUCCESS",
+              evidenceRefs: [`ai_run/${runId}`, result.decisionRef]
+            },
+            events: [{
+              aggregate: "ai_run",
+              aggregateId: runId,
+              aggregateVersion: 1,
+              eventType: "ai.run.accepted",
+              schemaVersion: "v1.0",
+              purpose: who.purpose,
+              refs: [`ai_run/${runId}`, result.decisionRef]
+            }]
+          };
+        }
       });
 
-      res.status(200).json(out);
+      res.status(200).json(cmdRes.body);
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -183,12 +238,35 @@ export function registerAiActionRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "ai.run.accept", { tenantId: who.tenantId }, who.purpose);
+      const runId = String(req.params.id);
+      const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key") || `auto:${crypto.randomUUID()}`;
 
-      const out = await withTenant(who.tenantId, async (tx) => {
-        return await discardAiRun(tx, actor, String(req.params.id));
+      const cmdRes = await runCommand({
+        tenantId: who.tenantId,
+        operation: "ai.run.discard",
+        idempotencyKey,
+        requestHash: computeRequestHash({ runId }),
+        actor,
+        body: async (tx) => {
+          const result = await discardAiRun(tx, actor, runId);
+          return {
+            result,
+            audit: {
+              purpose: who.purpose,
+              command: "ai.run.discard",
+              resourceType: "ai_run",
+              resourceId: runId,
+              resourceVersion: 1,
+              result: "SUCCESS",
+              evidenceRefs: [`ai_run/${runId}`]
+            },
+            events: []
+          };
+        }
       });
 
-      res.status(200).json(out);
+      res.status(200).json(cmdRes.body);
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -250,11 +328,17 @@ export function registerAiActionRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const bodyObj = req.body && typeof req.body === "object" ? req.body : {};
+      const parsedDispatch = ActionDispatchInput.parse({
+        ...bodyObj,
+        params: bodyObj.params ?? {},
+        grantToken: getHeader(req, "x-action-grant") || bodyObj.grantToken
+      });
       const out = await dispatchAction({
         who,
         actor,
         attemptId: String(req.params.id),
-        input: { params: req.body?.params ?? {}, grantToken: getHeader(req, "x-action-grant") || req.body?.grantToken }
+        input: parsedDispatch
       });
       res.status(200).json(out);
     } catch (err) {
@@ -266,7 +350,8 @@ export function registerAiActionRoutes(app: Express): void {
   app.get("/api/v2/actions", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "action.read", { tenantId: who.tenantId }, who.purpose);
       const limit = parseLimit(req, 100, 500);
       const items = await withTenant(who.tenantId, async (tx) => {
         const r = await tx.q("SELECT * FROM action_attempt ORDER BY id DESC LIMIT $1", [limit]);
@@ -282,7 +367,8 @@ export function registerAiActionRoutes(app: Express): void {
   app.post("/api/v2/actions/:id/reconcile", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "action.dispatch", { tenantId: who.tenantId }, who.purpose);
       const out = await reconcileUnknownOutcome(who.tenantId, String(req.params.id));
       res.status(200).json(out);
     } catch (err) {

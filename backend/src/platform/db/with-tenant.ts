@@ -359,12 +359,36 @@ export async function withWorker<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
 }
 
 /**
- * withTenantOn: Helper used by boundary tests to verify pooled connection isolation.
+ * withTenantOn: Helper used by boundary tests to verify pooled connection isolation
+ * directly against the caller-supplied PostgreSQL pool (or in-memory fallback when PG is inactive).
  */
 export async function withTenantOn<T>(
-  _pool: Pool | { query: QueryFn; connect: () => Promise<any> },
+  pool: Pool | { query: QueryFn; connect: () => Promise<any> },
   tenantId: string,
   fn: (tx: Tx) => Promise<T>
 ): Promise<T> {
+  if (!/^[0-9a-f-]{36}$/i.test(tenantId)) {
+    throw new AppError("VALIDATION", "Invalid tenant ID format");
+  }
+  const usePg = await checkPgHealth();
+  if (usePg && pool && typeof pool.connect === "function") {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL statement_timeout = '30000ms'");
+      await client.query("SET LOCAL lock_timeout = '10000ms'");
+      await client.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.write_plane', 'A', true)", [tenantId]);
+      const out = await fn({ q: client.query.bind(client) as QueryFn, tenantId });
+      await client.query("COMMIT");
+      return out;
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => { });
+      throw e;
+    } finally {
+      if (typeof client.release === "function") {
+        client.release();
+      }
+    }
+  }
   return withTenant(tenantId, fn);
 }

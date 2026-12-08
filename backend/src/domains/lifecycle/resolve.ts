@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import { Tx } from "../../platform/db/with-tenant";
 import { PolicyResolution, PackRef, DecisionEnvelopeView } from "../../contracts/governance";
-import { getDefaultEntitlements, featureAllowed } from "./entitlement";
+import { loadTenantEntitlements, featureAllowed } from "./entitlement";
 import { isKillSwitchActive } from "../ai/kill-switch";
 
 export interface PolicyPackRecord {
@@ -239,7 +239,7 @@ export async function canTenantFeature(
   commercial: any;
   policy: PolicyResolution;
 }> {
-  const ent = getDefaultEntitlements(tx.tenantId);
+  const ent = await loadTenantEntitlements(tx);
   const pol = await resolvePolicy(tx, { tenantId: tx.tenantId, feature: args.feature, at: args.at });
   const com = featureAllowed(args.feature, ent, pol);
   return {

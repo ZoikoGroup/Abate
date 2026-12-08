@@ -265,6 +265,12 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await page.getByRole("button", { name: /Approve Control/i }).click();
     expect((await approve2).status()).toBe(200);
 
+    // BE-007 Start Implementation (APPROVED -> IMPLEMENTING)
+    const startRes = page.waitForResponse(r => r.url().includes("/start") && r.request().method() === "POST");
+    await page.getByRole("button", { name: /Start Implementation/i }).click();
+    expect((await startRes).status()).toBe(200);
+    await expect(page.getByText(/IMPLEMENTATION STARTED/i)).toBeVisible();
+
     const implRes = page.waitForResponse(r => r.url().includes("/implementation") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Commit Implementation Receipt/i }).click();
     expect((await implRes).status()).toBe(201);
@@ -279,6 +285,9 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await page.getByRole("button", { name: /Commit Reviewer Conclusion/i }).click();
     expect((await conclRes).status()).toBe(200);
     await expect(page.getByText(/VERIFICATION CONCLUDED/i)).toBeVisible();
+
+    // BE-007 Reopen Control button appears once CLOSED
+    await expect(page.getByRole("button", { name: /Reopen Control/i })).toBeVisible();
 
     // Set Hazard Disposition & Export Evidence Package
     const dispRes = page.waitForResponse(r => r.url().includes("/disposition") && r.request().method() === "POST");

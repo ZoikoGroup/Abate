@@ -88,13 +88,18 @@ export async function api<T>(endpoint: string, options: ApiRequestOptions = {}):
 
   if (!res.ok) {
     let errorData: ApiErrorPayload;
+    const headerRequestId = res.headers.get("X-Request-Id") || res.headers.get("x-request-id") || undefined;
     try {
-      errorData = await res.json();
+      const parsed = await res.json();
+      errorData = {
+        ...parsed,
+        requestId: parsed?.requestId || headerRequestId || "unknown"
+      };
     } catch {
       errorData = {
         code: "UNAVAILABLE",
         message: `HTTP ${res.status}: ${res.statusText}`,
-        requestId: "network-error"
+        requestId: headerRequestId || "network-error"
       };
     }
     throw new ApiError(res.status, errorData, res.headers.get("Retry-After") || undefined);
@@ -610,7 +615,7 @@ export type ReleaseView =
     cohortRef: string;
     periodStart: string;
     periodEnd: string;
-    quality: "VALID" | "DEGRADED" | "NOT_APPLICABLE" | "PARTIAL";
+    quality: "VALID" | "PARTIAL" | "STALE" | "INSUFFICIENT_DATA" | "NOT_APPLICABLE" | "DEGRADED";
     releasedAt: string;
     freshness: "FRESH" | "SUPERSEDED" | "REVOKED";
     assuranceLabel: string;
@@ -877,9 +882,36 @@ export async function updateControl(
 export async function approveControl(
   controlId: string,
   ifMatch: string | number,
+  token: string,
+  idempotencyKey?: string
+): Promise<ControlDetailView> {
+  const key = idempotencyKey || (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `approve-${controlId}-v${ifMatch}`);
+  return api<ControlDetailView>(`/api/v2/controls/${controlId}/approve`, {
+    method: "POST",
+    ifMatch: String(ifMatch),
+    idempotencyKey: key,
+    token
+  });
+}
+
+export async function startControlImplementation(
+  controlId: string,
+  ifMatch: string | number,
   token: string
 ): Promise<ControlDetailView> {
-  return api<ControlDetailView>(`/api/v2/controls/${controlId}/approve`, {
+  return api<ControlDetailView>(`/api/v2/controls/${controlId}/start`, {
+    method: "POST",
+    ifMatch: String(ifMatch),
+    token
+  });
+}
+
+export async function reopenControl(
+  controlId: string,
+  ifMatch: string | number,
+  token: string
+): Promise<ControlDetailView> {
+  return api<ControlDetailView>(`/api/v2/controls/${controlId}/reopen`, {
     method: "POST",
     ifMatch: String(ifMatch),
     token
@@ -1110,10 +1142,17 @@ export async function runRetention(idempotencyKey: string, token: string): Promi
 }
 
 export async function placeLegalHold(
-  input: { dataCategory: DataCategory; scopeConnectionId?: string; caseRef: string; reason: string },
+  input: {
+    dataCategory: DataCategory;
+    scopeConnectionId?: string;
+    caseRef: string;
+    reason: string;
+    authority?: string;
+    reviewDate?: string;
+  },
   idempotencyKey: string,
   token: string
-): Promise<{ id: string; placedAt: string }> {
+): Promise<{ id: string; placedAt: string; authority?: string | null; reviewDate?: string | null }> {
   return api("/api/v2/legal-holds", {
     method: "POST",
     body: JSON.stringify(input),
@@ -1215,6 +1254,18 @@ export async function verifyDiagnosticReceipt(
   supportToken: string
 ): Promise<{ valid: boolean; receiptId: string | null; tenantId: string | null; generatedAt: string | null }> {
   return api("/api/v2/ops/diagnostic-receipts/verify", { method: "POST", body: JSON.stringify(receipt), token: supportToken });
+}
+
+export async function fetchOpsConnectors(supportToken: string): Promise<{ connectors?: any[]; items?: any[]; summary?: Record<string, unknown> }> {
+  return api("/api/v2/ops/connectors", { token: supportToken });
+}
+
+export async function fetchOpsAlerts(supportToken: string): Promise<{ alerts?: any[]; items?: any[] }> {
+  return api("/api/v2/ops/alerts", { token: supportToken });
+}
+
+export async function fetchOpsReleaseReadiness(supportToken: string): Promise<Record<string, unknown>> {
+  return api("/api/v2/ops/release-readiness", { token: supportToken });
 }
 
 // ==========================================
@@ -1409,6 +1460,43 @@ export async function dispatchAction(
   return api(`/api/v2/actions/${attemptId}/dispatch`, {
     method: "POST",
     body: JSON.stringify({ params, grantToken }),
+    token
+  });
+}
+
+export async function fetchActionAttempts(token?: string): Promise<ActionAttemptView[]> {
+  const res = await api<{ items: ActionAttemptView[] }>("/api/v2/actions", { token });
+  return res.items || [];
+}
+
+export async function reconcileActionAttempt(
+  attemptId: string,
+  token?: string
+): Promise<{ attemptId: string; state: string; reconciled: boolean; receipt?: any }> {
+  return api(`/api/v2/actions/${attemptId}/reconcile`, {
+    method: "POST",
+    token
+  });
+}
+
+export async function verifyEvidencePackageServer(
+  packageId: string,
+  token?: string
+): Promise<{ valid: boolean; packageId?: string; manifestHash?: string; errors?: string[]; itemsVerified?: number }> {
+  return api(`/api/v2/evidence-packages/${encodeURIComponent(packageId)}/verify`, {
+    method: "POST",
+    token
+  });
+}
+
+export async function suggestAiChangeHazards(
+  assessmentId: string,
+  baselineReleaseId: string,
+  token?: string
+): Promise<AiRunView> {
+  return api<AiRunView>(`/api/v2/ai-changes/${encodeURIComponent(assessmentId)}/suggest-hazards`, {
+    method: "POST",
+    body: JSON.stringify({ baselineReleaseId }),
     token
   });
 }
@@ -1929,8 +2017,10 @@ export async function fetchOpsAiQuota(supportToken: string, tenantId?: string): 
 export interface TenantEntitlementsView {
   tenantId: string;
   entitlements: {
-    plan: string;
+    tier?: string;
+    plan?: string;
     features: string[];
+    suspendedFeatures?: string[];
     [key: string]: unknown;
   };
 }
@@ -1940,6 +2030,13 @@ export interface PolicyResolutionResult {
   entitled?: boolean;
   policyAllowed?: boolean;
   reason?: string | null;
+  commercial?: { allowed: boolean; reason?: string };
+  policy?: {
+    applied?: Array<{ packKey: string; version: number; kind?: string }>;
+    restricted?: string[];
+    ambiguous?: boolean;
+    [key: string]: unknown;
+  };
   appliedPacks?: Array<{ packKey: string; version: number; kind?: string }>;
   resolution?: Record<string, unknown>;
 }

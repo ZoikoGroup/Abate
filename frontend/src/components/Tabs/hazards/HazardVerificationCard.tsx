@@ -8,9 +8,51 @@ export interface HazardVerificationCardProps {
   loading: boolean;
   concludeOutcome: VerificationOutcome;
   concludeResidualRisk: string;
+  nextEvidenceAction?: string;
   onChangeOutcome: (value: VerificationOutcome) => void;
   onChangeResidualRisk: (value: string) => void;
+  onChangeNextEvidenceAction?: (value: string) => void;
   onConcludeVerification: () => void;
+}
+
+function outcomeStyle(outcome?: string | null): { bg: string; fg: string; border: string; caption: string } {
+  switch (outcome) {
+    case "EFFECTIVE":
+      return {
+        bg: "var(--success-bg)",
+        fg: "#166534",
+        border: "#BBF7D0",
+        caption: "Target met under pinned pre-analysis plan"
+      };
+    case "PARTIALLY_EFFECTIVE":
+      return {
+        bg: "#FFFBEB",
+        fg: "#92400E",
+        border: "#FDE68A",
+        caption: "Partial improvement or adjacent-cohort friction recorded"
+      };
+    case "NOT_EFFECTIVE":
+      return {
+        bg: "#FEF2F2",
+        fg: "#991B1B",
+        border: "#FECACA",
+        caption: "Target not met — review attribution and control design"
+      };
+    case "INCONCLUSIVE":
+      return {
+        bg: "#F8FAFC",
+        fg: "#334155",
+        border: "#CBD5E1",
+        caption: "Inconclusive — further evidence action required (not a success badge)"
+      };
+    default:
+      return {
+        bg: "#F8FAFC",
+        fg: "#334155",
+        border: "#CBD5E1",
+        caption: "Pre-analysis plan locked — awaiting named human reviewer"
+      };
+  }
 }
 
 export function HazardVerificationCard({
@@ -18,10 +60,14 @@ export function HazardVerificationCard({
   loading,
   concludeOutcome,
   concludeResidualRisk,
+  nextEvidenceAction = "",
   onChangeOutcome,
   onChangeResidualRisk,
+  onChangeNextEvidenceAction,
   onConcludeVerification
 }: HazardVerificationCardProps) {
+  const evalPalette = outcomeStyle(selectedControl?.evaluation?.outcome);
+
   return (
     <div className="card">
       <div className="card-header">
@@ -48,23 +94,30 @@ export function HazardVerificationCard({
                 {selectedControl.verificationPlan?.direction || "DECREASE"} BOUNDARY_INTRUSION_SHARE
               </div>
             </div>
-            <div style={{ background: "var(--success-bg)", padding: "0.75rem", borderRadius: "6px" }}>
-              <div style={{ fontSize: "0.75rem", color: "var(--muted-text)" }}>EVALUATION OUTCOME</div>
-              <div style={{ fontSize: "1.1rem", fontWeight: 700, color: "var(--success)" }}>
+            <div
+              style={{
+                background: evalPalette.bg,
+                border: `1px solid ${evalPalette.border}`,
+                padding: "0.75rem",
+                borderRadius: "6px"
+              }}
+            >
+              <div style={{ fontSize: "0.75rem", color: "#475569" }}>EVALUATION OUTCOME</div>
+              <div style={{ fontSize: "1.1rem", fontWeight: 700, color: evalPalette.fg }}>
                 {selectedControl.evaluation?.outcome || "AWAITING CONCLUSION"}
               </div>
-              <div style={{ fontSize: "0.75rem", color: "var(--success)" }}>
-                Pre-analysis plan locked
+              <div style={{ fontSize: "0.75rem", color: evalPalette.fg }}>
+                {evalPalette.caption}
               </div>
             </div>
           </div>
 
           {/* Transfer of Risk Indicator */}
-          <div style={{ background: "#F0FDF4", border: "1px solid #BBF7D0", padding: "0.75rem", borderRadius: "6px", marginBottom: "1rem" }}>
-            <div style={{ fontWeight: 700, fontSize: "0.85rem", color: "#166534" }}>
+          <div style={{ background: "#F8FAFC", border: "1px solid #CBD5E1", padding: "0.75rem", borderRadius: "6px", marginBottom: "1rem" }}>
+            <div style={{ fontWeight: 700, fontSize: "0.85rem", color: "#1E293B" }}>
               Adjacent Cohort Guard (Tolerance &le; {selectedControl.verificationPlan?.adjacentTolerance ?? 5}%)
             </div>
-            <div style={{ fontSize: "0.8rem", color: "#15803D" }}>
+            <div style={{ fontSize: "0.8rem", color: "#334155" }}>
               {selectedControl.evaluation?.residualRisk
                 ? selectedControl.evaluation.residualRisk
                 : "Pending human reviewer evaluation conclusion."}
@@ -103,6 +156,31 @@ export function HazardVerificationCard({
                   style={{ width: "100%" }}
                 />
               </div>
+              {concludeOutcome === "INCONCLUSIVE" && onChangeNextEvidenceAction && (
+                <div
+                  className="form-group"
+                  style={{
+                    marginBottom: "0.6rem",
+                    padding: "0.65rem",
+                    background: "#F8FAFC",
+                    border: "1px solid #CBD5E1",
+                    borderRadius: "6px"
+                  }}
+                >
+                  <label htmlFor="hazard-next-evidence-action" className="form-label">
+                    Next Evidence Action (required for inconclusive review)
+                  </label>
+                  <input
+                    id="hazard-next-evidence-action"
+                    type="text"
+                    value={nextEvidenceAction}
+                    onChange={e => onChangeNextEvidenceAction(e.target.value)}
+                    placeholder="e.g., Extend post-implementation window 28 days after connector refresh"
+                    className="text-control"
+                    style={{ width: "100%" }}
+                  />
+                </div>
+              )}
               <button
                 type="button"
                 onClick={onConcludeVerification}

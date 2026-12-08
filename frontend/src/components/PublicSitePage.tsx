@@ -42,6 +42,16 @@ export function PublicSitePage({ page, onNavigate }: PublicSitePageProps) {
   const [notes, setNotes] = useState("");
   const [noEmployeeData, setNoEmployeeData] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [lastPath, setLastPath] = useState(page.path);
+
+  if (lastPath !== page.path) {
+    setLastPath(page.path);
+    setEmail("");
+    setOrgName("");
+    setNotes("");
+    setNoEmployeeData(false);
+    setFormError(null);
+  }
 
   const handleNavClick = (e: React.MouseEvent<HTMLAnchorElement>, target: string) => {
     e.preventDefault();
@@ -117,11 +127,27 @@ export function PublicSitePage({ page, onNavigate }: PublicSitePageProps) {
 
       <main id="content" className="app-main" style={{ maxWidth: "960px", margin: "1.5rem auto", padding: "0 1rem" }}>
         <nav aria-label="Breadcrumb" style={{ marginBottom: "0.75rem", fontSize: "0.85rem" }}>
-          <a href="/platform" onClick={(e) => handleNavClick(e, "/platform")}>Platform</a>
-          {" / "}
-          <span>{page.section}</span>
-          {" / "}
-          <span aria-current="page"><strong>{page.h1}</strong></span>
+          <a href="/platform" onClick={(e) => handleNavClick(e, "/platform")}>Home</a>
+          {(() => {
+            const segs = page.path.split("/").filter(Boolean);
+            return segs.map((seg, i) => {
+              const target = `/${segs.slice(0, i + 1).join("/")}`;
+              const label = i === segs.length - 1
+                ? page.h1
+                : seg.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+              const isLast = i === segs.length - 1;
+              return (
+                <React.Fragment key={target}>
+                  {" / "}
+                  {isLast ? (
+                    <span aria-current="page"><strong>{label}</strong></span>
+                  ) : (
+                    <a href={target} onClick={(e) => handleNavClick(e, target)}>{label}</a>
+                  )}
+                </React.Fragment>
+              );
+            });
+          })()}
         </nav>
 
         <article className="card">

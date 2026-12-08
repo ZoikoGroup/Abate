@@ -110,8 +110,8 @@ export async function compileRelease(
           if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orgId)) {
             const orgMembersRes = await computeTx.q(
               `SELECT DISTINCT principal_id FROM effective_membership
-               WHERE tenant_id = $1 AND organization_id = $2 AND (valid_to IS NULL OR valid_to > $3)`,
-              [tenantId, orgId, q.periodStart]
+               WHERE tenant_id = $1 AND organization_id = $2 AND valid_from <= $3 AND (valid_to IS NULL OR valid_to > $4)`,
+              [tenantId, orgId, q.periodEnd, q.periodStart]
             );
             if (orgMembersRes.rowCount && orgMembersRes.rowCount > 0) {
               return orgMembersRes.rows.map((r: any) => r.principal_id);
@@ -121,8 +121,8 @@ export async function compileRelease(
         }
         const membersRes = await computeTx.q(
           `SELECT DISTINCT principal_id FROM effective_membership
-           WHERE tenant_id = $1 AND (valid_to IS NULL OR valid_to > $2)`,
-          [tenantId, q.periodStart]
+           WHERE tenant_id = $1 AND valid_from <= $2 AND (valid_to IS NULL OR valid_to > $3)`,
+          [tenantId, q.periodEnd, q.periodStart]
         );
         return membersRes.rows.map((r: any) => r.principal_id);
       });
@@ -147,14 +147,15 @@ export async function compileRelease(
       return suppress("FLOOR");
     }
 
-    // 5. Window Length Check (minimum 4 weeks / 28 days for Class B)
-    if (q.releaseClass === "CLASS_B") {
-      const startMs = new Date(q.periodStart).getTime();
-      const endMs = new Date(q.periodEnd).getTime();
-      const days = (endMs - startMs) / (24 * 3600 * 1000);
-      if (days < profile.minWindowDays) {
-        return suppress("WINDOW");
-      }
+    // 5. Window Length Check (positive window for all classes; minimum 4 weeks / 28 days for Class B)
+    const startMs = new Date(q.periodStart).getTime();
+    const endMs = new Date(q.periodEnd).getTime();
+    const days = (endMs - startMs) / (24 * 3600 * 1000);
+    if (!Number.isFinite(days) || days <= 0) {
+      return suppress("WINDOW");
+    }
+    if ((q.releaseClass === "CLASS_B" || q.releaseClass === "CLASS_C") && days < profile.minWindowDays) {
+      return suppress("WINDOW");
     }
 
     // 6. Check Disclosure Ledger for Differencing Attacks
@@ -198,30 +199,68 @@ export async function compileRelease(
     const snapshotId = crypto.randomUUID();
     const computedMetric = await withProtectedCompute(tenantId, async (computeTx) => {
       const factsRes = await computeTx.q(
-        `SELECT DISTINCT start_at, end_at FROM work_fact_revision
+        `SELECT connection_id, source_record_id, subject_pseudonym, work_tz, revision, start_at, end_at FROM work_fact_revision
          WHERE tenant_id = $1 AND kind = 'WORK' AND start_at >= $2 AND end_at <= $3`,
         [tenantId, q.periodStart, q.periodEnd]
       );
 
-      const workIntervals: Interval[] = factsRes.rows.map((r: any) => ({
+      // Deduplicate by latest revision per (connection_id, source_record_id) so corrections supersede prior revisions
+      const latestByRecord = new Map<string, any>();
+      for (const r of factsRes.rows) {
+        const key = `${r.connection_id ?? ""}:${r.source_record_id ?? `${r.start_at}:${r.end_at}`}`;
+        const prev = latestByRecord.get(key);
+        if (!prev || Number(r.revision ?? 1) >= Number(prev.revision ?? 1)) {
+          latestByRecord.set(key, r);
+        }
+      }
+
+      // Helper: build 09:00-17:00 schedule intervals in a worker's IANA work_tz (handles DST cleanly)
+      const buildLocalSchedule = (pStartMs: number, pEndMs: number, tzName: string): Interval[] => {
+        const oneDay = 24 * 3600 * 1000;
+        const schedule: Interval[] = [];
+        let safeTz = "UTC";
+        try {
+          new Intl.DateTimeFormat("en-GB", { timeZone: tzName || "UTC" }).format(new Date(pStartMs));
+          safeTz = tzName || "UTC";
+        } catch {
+          safeTz = "UTC";
+        }
+        const offsetMsAt = (utcMs: number): number => {
+          const parts = new Intl.DateTimeFormat("en-US", {
+            timeZone: safeTz,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12: false
+          }).formatToParts(new Date(utcMs));
+          const get = (t: string) => Number(parts.find((p) => p.type === t)?.value || "0");
+          const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"), get("second"));
+          return asUtc - utcMs;
+        };
+        for (let day = pStartMs - oneDay; day <= pEndMs + oneDay; day += oneDay) {
+          const d = new Date(day);
+          const baseUtc9 = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 9, 0, 0, 0);
+          const baseUtc17 = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 17, 0, 0, 0);
+          const off9 = offsetMsAt(baseUtc9);
+          const off17 = offsetMsAt(baseUtc17);
+          schedule.push({ start: baseUtc9 - off9, end: baseUtc17 - off17 });
+        }
+        return schedule;
+      };
+
+      const latestFacts = Array.from(latestByRecord.values());
+      const workIntervals: Interval[] = latestFacts.map((r: any) => ({
         start: new Date(r.start_at).getTime(),
         end: new Date(r.end_at).getTime()
       }));
 
-      // Standard business hours schedule: 09:00 - 17:00 UTC across window
       const pStart = new Date(q.periodStart).getTime();
       const pEnd = new Date(q.periodEnd).getTime();
-      const scheduleIntervals: Interval[] = [];
-      const oneDay = 24 * 3600 * 1000;
-
-      for (let day = pStart; day < pEnd; day += oneDay) {
-        const d = new Date(day);
-        d.setUTCHours(9, 0, 0, 0);
-        const sStart = d.getTime();
-        d.setUTCHours(17, 0, 0, 0);
-        const sEnd = d.getTime();
-        scheduleIntervals.push({ start: sStart, end: sEnd });
-      }
+      const primaryTz = String(latestFacts[0]?.work_tz || "UTC");
+      const scheduleIntervals = buildLocalSchedule(pStart, pEnd, primaryTz);
 
       let metric = boundaryIntrusionShare(workIntervals, scheduleIntervals);
 

@@ -1189,6 +1189,35 @@ export const openApiSpec = {
         }
       }
     },
+    "/controls/{id}/start": {
+      post: {
+        tags: ["Hazards & Controls (Phase 4)"],
+        summary: "Start control implementation (BE-007 APPROVED/SCHEDULED -> IMPLEMENTING with version-bound approval check)",
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+          { name: "If-Match", in: "header", required: false, schema: { type: "string" } }
+        ],
+        responses: {
+          "200": { description: "Updated ControlDetailView in IMPLEMENTING state" },
+          "403": { description: "Approval revoked, expired, or insufficient role" },
+          "409": { description: "Invalid state transition or stale version conflict" }
+        }
+      }
+    },
+    "/controls/{id}/reopen": {
+      post: {
+        tags: ["Hazards & Controls (Phase 4)"],
+        summary: "Reopen a closed control (BE-007 CLOSED -> REOPENED)",
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+          { name: "If-Match", in: "header", required: false, schema: { type: "string" } }
+        ],
+        responses: {
+          "200": { description: "Updated ControlDetailView in REOPENED state" },
+          "409": { description: "Invalid state transition or stale version conflict" }
+        }
+      }
+    },
     "/controls/{id}/implementation": {
       post: {
         tags: ["Hazards & Controls (Phase 4)"],
@@ -1482,12 +1511,23 @@ export const openApiSpec = {
     "/evidence-packages/{id}/verify": {
       get: {
         tags: ["Audit & Evidence"],
-        summary: "Server-side verification of stored EvidencePackage",
+        summary: "Server-side verification of stored EvidencePackage (GET alias)",
         parameters: [
           { name: "id", in: "path", required: true, schema: { type: "string" } }
         ],
         responses: {
           "200": { description: "Verification result" }
+        }
+      },
+      post: {
+        tags: ["Audit & Evidence"],
+        summary: "Server-side cryptographic recheck of stored EvidencePackage against ObjectStore (Phase 5 §5)",
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string" } }
+        ],
+        responses: {
+          "200": { description: "Verification result" },
+          "404": { description: "Package not found" }
         }
       }
     },
@@ -1624,6 +1664,41 @@ export const openApiSpec = {
         summary: "Inspect current AI and tool kill-switch status",
         responses: {
           "200": { description: "Array of KillSwitchRecord" }
+        }
+      }
+    },
+    "/actions": {
+      get: {
+        tags: ["Bounded AI & Actions (Phase 6)"],
+        summary: "List external action attempts for the authenticated tenant",
+        responses: {
+          "200": { description: "Paginated list of ActionAttemptView items" }
+        }
+      }
+    },
+    "/actions/{id}/reconcile": {
+      post: {
+        tags: ["Bounded AI & Actions (Phase 6)"],
+        summary: "Reconcile an UNKNOWN_OUTCOME action attempt against provider receipts before retry",
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }
+        ],
+        responses: {
+          "200": { description: "Reconciled action attempt receipt" },
+          "404": { description: "Action attempt not found" }
+        }
+      }
+    },
+    "/ai-changes/{id}/suggest-hazards": {
+      post: {
+        tags: ["Work-Design & Outcomes (Plane B)"],
+        summary: "Generate draft-only AI candidate hazard suggestions from released baseline evidence",
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }
+        ],
+        responses: {
+          "201": { description: "Draft-only AiRunView proposal" },
+          "400": { description: "Validation error" }
         }
       }
     },

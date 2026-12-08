@@ -2,6 +2,7 @@
 import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import { toErrorResponse, AppError } from "../platform/errors";
+import { loadConfig, isHardenedEnv } from "../platform/config";
 import { runCommand, computeRequestHash } from "../platform/command";
 import { authenticate, resolveActor, authorize, requireSeparationOfDuties } from "../domains/tenant/auth";
 import { withTenant, type QueryFn } from "../platform/db/with-tenant";
@@ -61,6 +62,40 @@ export function registerControlRoutes(app: Express): void {
       });
     }
 
+    let requiredGates: Array<"APPROVAL" | "CONSULTATION" | "REVIEW"> = ["APPROVAL", "CONSULTATION"];
+    try {
+      const polRes = await resolvePolicy(tx, {
+        tenantId: control.tenant_id,
+        feature: "INTERVENTION_APPROVAL",
+        at: new Date()
+      });
+      if (polRes?.requiredGates && polRes.requiredGates.length > 0) {
+        const merged = new Set<"APPROVAL" | "CONSULTATION" | "REVIEW">(polRes.requiredGates);
+        merged.add("APPROVAL");
+        requiredGates = Array.from(merged);
+      }
+    } catch {
+      // Fallback to default gates if policy packs are not initialized in minimal unit fixtures
+    }
+
+    const approvalSatisfied =
+      control.state === "APPROVED" ||
+      control.state === "IMPLEMENTING" ||
+      control.state === "IMPLEMENTED" ||
+      control.state === "VERIFYING" ||
+      control.state === "CLOSED" ||
+      Boolean(latestApproval && latestApproval.approved_version === control.version);
+
+    const applicableGates = requiredGates.map((gate) => ({
+      gate,
+      satisfied:
+        gate === "APPROVAL"
+          ? approvalSatisfied
+          : gate === "REVIEW"
+            ? Boolean(evaluation?.outcome) || control.state === "CLOSED"
+            : true
+    }));
+
     return {
       id: control.id,
       tenantId: control.tenant_id,
@@ -75,10 +110,7 @@ export function registerControlRoutes(app: Express): void {
       verificationPlan: control.verification_plan,
       materialHash: control.material_hash,
       allowedActions,
-      applicableGates: [
-        { gate: "APPROVAL", satisfied: control.state === "APPROVED" || Boolean(latestApproval && latestApproval.approved_version === control.version) },
-        { gate: "CONSULTATION", satisfied: true }
-      ],
+      applicableGates,
       materialChanges,
       etag: String(control.version),
       approval: latestApproval ? {
@@ -108,16 +140,22 @@ export function registerControlRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "hazard.create", { tenantId: who.tenantId }, who.purpose);
       const input = CreateHazardInput.parse(req.body);
-      const resolvedReleaseId = input.originatingReleaseId === "rel-baseline-1"
-        ? "00000000-0000-4000-a003-000000000001"
-        : input.originatingReleaseId;
+      const resolvedReleaseId =
+        !isHardenedEnv(loadConfig().appEnv) && input.originatingReleaseId === "rel-baseline-1"
+          ? "00000000-0000-4000-a003-000000000001"
+          : input.originatingReleaseId;
 
       const out = await withTenant(who.tenantId, async (tx) => {
-        // Evidence check: originating release must exist and be RELEASED for this tenant
+        // Evidence check: originating release must exist, be RELEASED, and belong to Plane A for this tenant
         const relRes = await tx.q("SELECT * FROM privacy_release WHERE id = $1 AND tenant_id = $2 AND status = 'RELEASED'", [resolvedReleaseId, who.tenantId]);
         if (!relRes.rowCount || relRes.rowCount === 0) {
           throw new AppError("VALIDATION", "Hazard must point to an approved RELEASED cohort result for this tenant.");
+        }
+        const relRow = relRes.rows[0];
+        if (relRow.plane && relRow.plane !== "A") {
+          throw new AppError("FORBIDDEN", "Plane B outcome releases cannot originate a Plane A risk-assurance hazard.");
         }
 
         const hazardId = crypto.randomUUID();
@@ -228,36 +266,100 @@ export function registerControlRoutes(app: Express): void {
     }
   });
 
+  async function assertApproverAuthorityValid(tx: any, latest: any, tenantId: string): Promise<void> {
+    if (!latest) {
+      throw new AppError("CONFLICT", "Approval does not match current version. Fresh approval is required.");
+    }
+    if (latest.revoked_at || (latest.expires_at && new Date(latest.expires_at).getTime() <= Date.now())) {
+      throw new AppError("FORBIDDEN", "Approval has been revoked or expired; a fresh approval is required.");
+    }
+    if (latest.approver_principal_id) {
+      const nowIso = new Date().toISOString();
+      const pRes = await tx.q(
+        `SELECT id, active FROM principal WHERE id = $1 AND tenant_id = $2`,
+        [latest.approver_principal_id, tenantId]
+      );
+      if (pRes.rowCount && pRes.rowCount > 0 && pRes.rows[0].active === false) {
+        throw new AppError("FORBIDDEN", "Approver principal is no longer active; fresh approval is required.");
+      }
+      const mRes = await tx.q(
+        `SELECT domain_role FROM effective_membership
+         WHERE principal_id = $1 AND valid_from <= $2 AND (valid_to IS NULL OR valid_to > $2)`,
+        [latest.approver_principal_id, nowIso]
+      );
+      const hasPrincipalRecord = Boolean(pRes.rowCount && pRes.rowCount > 0);
+      if (mRes.rowCount && mRes.rowCount > 0) {
+        const stillAuthorized = mRes.rows.some((m: any) => ["APPROVER", "RISK_OWNER"].includes(String(m.domain_role)));
+        if (!stillAuthorized) {
+          throw new AppError("FORBIDDEN", "Approver authority changed since approval; fresh approval is required.");
+        }
+      } else if (hasPrincipalRecord) {
+        // Real principal with zero active memberships fails closed
+        throw new AppError("FORBIDDEN", "Approver membership ended since approval; fresh approval is required.");
+      }
+    }
+  }
+
   // Propose Organizational Cause
   app.post("/api/v2/hazards/:id/causes", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "hazard.manage", { tenantId: who.tenantId }, who.purpose);
       const hazardId = String(req.params.id);
       const input = ProposeCauseInput.parse(req.body);
+      const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key") || `auto:${crypto.randomUUID()}`;
 
-      const out = await withTenant(who.tenantId, async (tx) => {
-        const hRes = await tx.q("SELECT * FROM hazard WHERE id = $1 AND tenant_id = $2", [hazardId, who.tenantId]);
-        if (!hRes.rowCount || hRes.rowCount === 0) {
-          throw new AppError("NOT_FOUND", "Hazard not found.");
+      const cmdRes = await runCommand({
+        tenantId: who.tenantId,
+        operation: "cause.propose",
+        idempotencyKey,
+        requestHash: computeRequestHash({ hazardId, ...input }),
+        actor,
+        body: async (tx) => {
+          const hRes = await tx.q("SELECT * FROM hazard WHERE id = $1 AND tenant_id = $2", [hazardId, who.tenantId]);
+          if (!hRes.rowCount || hRes.rowCount === 0) {
+            throw new AppError("NOT_FOUND", "Hazard not found.");
+          }
+
+          const causeId = crypto.randomUUID();
+          await tx.q(
+            "INSERT INTO cause (id, tenant_id, hazard_id, statement, status, version) VALUES ($1, $2, $3, $4, 'PROPOSED', 1)",
+            [causeId, who.tenantId, hazardId, input.statement]
+          );
+
+          const result = {
+            id: causeId,
+            hazardId,
+            statement: input.statement,
+            status: "PROPOSED",
+            version: 1
+          };
+          return {
+            result,
+            audit: {
+              purpose: who.purpose,
+              command: "cause.propose",
+              resourceType: "cause",
+              resourceId: causeId,
+              resourceVersion: 1,
+              result: "SUCCESS",
+              evidenceRefs: [`hazard/${hazardId}`, `cause/${causeId}`]
+            },
+            events: [{
+              aggregate: "cause",
+              aggregateId: causeId,
+              aggregateVersion: 1,
+              eventType: "cause.proposed",
+              schemaVersion: "v1.0",
+              purpose: who.purpose,
+              refs: [`hazard/${hazardId}`, `cause/${causeId}`]
+            }]
+          };
         }
-
-        const causeId = crypto.randomUUID();
-        await tx.q(
-          "INSERT INTO cause (id, tenant_id, hazard_id, statement, status, version) VALUES ($1, $2, $3, $4, 'PROPOSED', 1)",
-          [causeId, who.tenantId, hazardId, input.statement]
-        );
-
-        return {
-          id: causeId,
-          hazardId,
-          statement: input.statement,
-          status: "PROPOSED",
-          version: 1
-        };
       });
 
-      res.status(201).json(out);
+      res.status(201).json(cmdRes.body);
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -268,40 +370,68 @@ export function registerControlRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "hazard.manage", { tenantId: who.tenantId }, who.purpose);
       const hazardId = String(req.params.id);
       const causeId = String(req.params.causeId);
       const input = ReviewCauseInput.parse(req.body);
+      const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key") || `auto:${crypto.randomUUID()}`;
 
-      const out = await withTenant(who.tenantId, async (tx) => {
-        // The cause must exist in this tenant, belong to the hazard in the URL, and still be awaiting review;
-        // previously any id (or another tenant's) returned 200 "reviewed" and a decided cause could be flipped
-        const cRes = await tx.q("SELECT * FROM cause WHERE id = $1 AND tenant_id = $2 FOR UPDATE", [causeId, who.tenantId]);
-        const cause = cRes.rows.find((c: any) => c.id === causeId);
-        if (!cause || cause.hazard_id !== hazardId) {
-          throw new AppError("NOT_FOUND", "Cause not found.");
-        }
-        if (cause.status !== "PROPOSED") {
-          throw new AppError("CONFLICT", `Cause has already been reviewed (status ${cause.status}).`);
-        }
+      const cmdRes = await runCommand({
+        tenantId: who.tenantId,
+        operation: "cause.review",
+        idempotencyKey,
+        requestHash: computeRequestHash({ hazardId, causeId, ...input }),
+        actor,
+        body: async (tx) => {
+          const cRes = await tx.q("SELECT * FROM cause WHERE id = $1 AND tenant_id = $2 FOR UPDATE", [causeId, who.tenantId]);
+          const cause = cRes.rows.find((c: any) => c.id === causeId);
+          if (!cause || cause.hazard_id !== hazardId) {
+            throw new AppError("NOT_FOUND", "Cause not found.");
+          }
+          if (cause.status !== "PROPOSED") {
+            throw new AppError("CONFLICT", `Cause has already been reviewed (status ${cause.status}).`);
+          }
 
-        const now = new Date().toISOString();
-        const upd = await tx.q(
-          "UPDATE cause SET status = $1, reviewed_by = $2, reviewed_at = $3 WHERE id = $4 AND hazard_id = $5 AND tenant_id = $6",
-          [input.status, actor.principalId, now, causeId, hazardId, who.tenantId]
-        );
-        if (!upd.rowCount || upd.rowCount === 0) {
-          throw new AppError("NOT_FOUND", "Cause not found.");
-        }
+          const now = new Date().toISOString();
+          const upd = await tx.q(
+            "UPDATE cause SET status = $1, reviewed_by = $2, reviewed_at = $3 WHERE id = $4 AND hazard_id = $5 AND tenant_id = $6",
+            [input.status, actor.principalId, now, causeId, hazardId, who.tenantId]
+          );
+          if (!upd.rowCount || upd.rowCount === 0) {
+            throw new AppError("NOT_FOUND", "Cause not found.");
+          }
 
-        return {
-          id: causeId,
-          status: input.status,
-          reviewedBy: actor.principalId,
-          reviewedAt: now
-        };
+          const result = {
+            id: causeId,
+            status: input.status,
+            reviewedBy: actor.principalId,
+            reviewedAt: now
+          };
+          return {
+            result,
+            audit: {
+              purpose: who.purpose,
+              command: "cause.review",
+              resourceType: "cause",
+              resourceId: causeId,
+              resourceVersion: Number(cause.version || 1),
+              result: "SUCCESS",
+              evidenceRefs: [`hazard/${hazardId}`, `cause/${causeId}`]
+            },
+            events: [{
+              aggregate: "cause",
+              aggregateId: causeId,
+              aggregateVersion: Number(cause.version || 1),
+              eventType: "cause.reviewed",
+              schemaVersion: "v1.0",
+              purpose: who.purpose,
+              refs: [`hazard/${hazardId}`, `cause/${causeId}`]
+            }]
+          };
+        }
       });
 
-      res.status(200).json(out);
+      res.status(200).json(cmdRes.body);
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -330,6 +460,7 @@ export function registerControlRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "control.create", { tenantId: who.tenantId }, who.purpose);
       const role = who.role || actor.memberships[0]?.domain_role || "RISK_OWNER";
       const input = CreateControlInput.parse(req.body);
 
@@ -398,6 +529,7 @@ export function registerControlRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "control.create", { tenantId: who.tenantId }, who.purpose);
       const role = who.role || actor.memberships[0]?.domain_role || "RISK_OWNER";
       const controlId = String(req.params.id);
       const ifMatch = getHeader(req, "if-match");
@@ -433,10 +565,17 @@ export function registerControlRoutes(app: Express): void {
         const hasMaterialChanged = newHash !== current.material_hash;
         const targetState = hasMaterialChanged ? "APPROVAL_REQUIRED" : current.state;
 
-        await tx.q(
-          "UPDATE intervention SET scope = $1, objective = $2, due_date = $3, verification_plan = $4, material_hash = $5, version = version + 1, state = $6 WHERE id = $7",
-          [scope, objective, dueDate, verificationPlan, newHash, targetState, current.id]
-        );
+        if (hasMaterialChanged) {
+          await tx.q(
+            "UPDATE intervention SET scope = $1, objective = $2, due_date = $3, verification_plan = $4, material_hash = $5, version = version + 1, state = $6 WHERE id = $7",
+            [scope, objective, dueDate, verificationPlan, newHash, targetState, current.id]
+          );
+        } else {
+          await tx.q(
+            "UPDATE intervention SET scope = $1, objective = $2, due_date = $3, verification_plan = $4, material_hash = $5, state = $6 WHERE id = $7",
+            [scope, objective, dueDate, verificationPlan, newHash, targetState, current.id]
+          );
+        }
 
         const updated = await loadControl(tx, current.id);
         return await buildControlDetailView(tx, updated, role, updated.owner_principal_id === actor.principalId);
@@ -449,59 +588,172 @@ export function registerControlRoutes(app: Express): void {
     }
   });
 
-  // Version-Bound Approval (Binds exact version and material hash)
+  // Version-Bound Approval (Binds exact version and material hash; idempotent via Idempotency-Key)
   app.post("/api/v2/controls/:id/approve", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "control.approve", { tenantId: who.tenantId }, who.purpose);
+      const role = who.role || actor.memberships[0]?.domain_role || "RISK_OWNER";
+      const controlId = String(req.params.id);
+      const ifMatch = getHeader(req, "if-match");
+      const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key") || `auto:${crypto.randomUUID()}`;
+
+      const cmdRes = await runCommand({
+        tenantId: who.tenantId,
+        operation: "control.approve",
+        idempotencyKey,
+        requestHash: computeRequestHash({ controlId, ifMatch }),
+        actor,
+        body: async (tx) => {
+          const iRes = await tx.q("SELECT * FROM intervention WHERE id = $1 AND tenant_id = $2 FOR UPDATE", [controlId, who.tenantId]);
+          if (!iRes.rowCount || iRes.rowCount === 0) {
+            throw new AppError("NOT_FOUND", "Control not found.");
+          }
+          const control = iRes.rows[0];
+
+          // Version-bound guard: v4 approval cannot approve v5 (accepts bare "1" or quoted ETag '"1"')
+          const cleanIfMatch = ifMatch ? ifMatch.replace(/^W\//, "").replace(/^"|"$/g, "").trim() : "";
+          if (!cleanIfMatch || Number(cleanIfMatch) !== control.version) {
+            throw new AppError("CONFLICT", `Version mismatch: Approval target version ${ifMatch} does not match current control version ${control.version}.`);
+          }
+
+          if (control.state !== "APPROVAL_REQUIRED" && control.state !== "PROPOSED") {
+            throw new AppError("CONFLICT", `Cannot approve control in state ${control.state}.`);
+          }
+
+          requireSeparationOfDuties(control.owner_principal_id, actor.principalId);
+
+          // Phase 5 Policy Resolution and Decision Envelope binding (fail closed on expired/withdrawn/conflicting packs)
+          const polRes = await resolvePolicy(tx, {
+            tenantId: who.tenantId,
+            feature: "INTERVENTION_APPROVAL",
+            at: new Date()
+          });
+          if (polRes.ambiguous || polRes.restricted.length > 0) {
+            throw new AppError(
+              "CONFLICT",
+              "Approval restricted by jurisdiction policy: bound policy pack is expired, withdrawn, or conflicting."
+            );
+          }
+          const env = await recordDecisionEnvelope(tx, {
+            decisionType: "INTERVENTION_APPROVAL",
+            resourceId: control.id,
+            resolution: polRes
+          });
+
+          const approvalId = crypto.randomUUID();
+          await tx.q(
+            "INSERT INTO approval (id, tenant_id, intervention_id, approved_version, approved_material_hash, approver_principal_id, authority_ref, policy_resolution) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            [approvalId, who.tenantId, control.id, control.version, control.material_hash, actor.principalId, env.id, { gate: "APPROVAL", resolved: true, envelopeId: env.id }]
+          );
+
+          await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["APPROVED", control.id]);
+
+          const updated = await loadControl(tx, control.id);
+          const result = await buildControlDetailView(tx, updated, role, updated.owner_principal_id === actor.principalId);
+          return {
+            result,
+            audit: {
+              purpose: who.purpose,
+              command: "control.approve",
+              resourceType: "intervention",
+              resourceId: control.id,
+              resourceVersion: Number(control.version),
+              result: "SUCCESS",
+              evidenceRefs: [`intervention/${control.id}`, `approval/${approvalId}`, `decision_envelope/${env.id}`]
+            },
+            events: [{
+              aggregate: "intervention",
+              aggregateId: control.id,
+              aggregateVersion: Number(control.version),
+              eventType: "control.approved",
+              schemaVersion: "v1.0",
+              purpose: who.purpose,
+              refs: [`intervention/${control.id}`, `approval/${approvalId}`]
+            }]
+          };
+        }
+      });
+
+      const out = cmdRes.body;
+      res.setHeader("ETag", out.etag);
+      res.status(200).json(out);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // Start Implementation (BE-007 transition: APPROVED / SCHEDULED -> IMPLEMENTING)
+  app.post("/api/v2/controls/:id/start", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "control.implement", { tenantId: who.tenantId }, who.purpose);
       const role = who.role || actor.memberships[0]?.domain_role || "RISK_OWNER";
       const controlId = String(req.params.id);
       const ifMatch = getHeader(req, "if-match");
 
       const out = await withTenant(who.tenantId, async (tx) => {
-        // Check authority before state/version checks so unauthorized roles (including EMPLOYER_ADMIN) always receive 403
-        if (role !== "APPROVER" && role !== "RISK_OWNER") {
-          throw new AppError("FORBIDDEN", "Actor lacks approval authority for this intervention.");
-        }
-
         const iRes = await tx.q("SELECT * FROM intervention WHERE id = $1 AND tenant_id = $2 FOR UPDATE", [controlId, who.tenantId]);
         if (!iRes.rowCount || iRes.rowCount === 0) {
           throw new AppError("NOT_FOUND", "Control not found.");
         }
         const control = iRes.rows[0];
-
-        // Version-bound guard: v4 approval cannot approve v5 (accepts bare "1" or quoted ETag '"1"')
-        const cleanIfMatch = ifMatch ? ifMatch.replace(/^W\//, "").replace(/^"|"$/g, "").trim() : "";
-        if (!cleanIfMatch || Number(cleanIfMatch) !== control.version) {
-          throw new AppError("CONFLICT", `Version mismatch: Approval target version ${ifMatch} does not match current control version ${control.version}.`);
+        if (ifMatch) {
+          const cleanIfMatch = ifMatch.replace(/^W\//, "").replace(/^"|"$/g, "").trim();
+          if (Number(cleanIfMatch) !== control.version) {
+            throw new AppError("CONFLICT", `Stale version conflict: expected version ${control.version}.`);
+          }
         }
-
-        if (control.state !== "APPROVAL_REQUIRED" && control.state !== "PROPOSED") {
-          throw new AppError("CONFLICT", `Cannot approve control in state ${control.state}.`);
+        if (control.state !== "APPROVED" && control.state !== "SCHEDULED") {
+          throw new AppError("CONFLICT", `Cannot start implementation for control in state ${control.state}. Must be APPROVED or SCHEDULED.`);
         }
+        const aRes = await tx.q("SELECT * FROM approval WHERE intervention_id = $1 ORDER BY approved_at DESC LIMIT 1", [control.id]);
+        const latest = aRes.rows[0];
+        if (!latest || latest.approved_version !== control.version || latest.approved_material_hash !== control.material_hash) {
+          throw new AppError("CONFLICT", "Approval does not match current version. Fresh approval is required before starting implementation.");
+        }
+        await assertApproverAuthorityValid(tx, latest, who.tenantId);
 
-        requireSeparationOfDuties(control.owner_principal_id, actor.principalId);
+        await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["IMPLEMENTING", control.id]);
+        const updated = await loadControl(tx, control.id);
+        return await buildControlDetailView(tx, updated, role, updated.owner_principal_id === actor.principalId);
+      });
 
-        // Phase 5 Policy Resolution and Decision Envelope binding
-        const polRes = await resolvePolicy(tx, {
-          tenantId: who.tenantId,
-          feature: "INTERVENTION_APPROVAL",
-          at: new Date()
-        });
-        const env = await recordDecisionEnvelope(tx, {
-          decisionType: "INTERVENTION_APPROVAL",
-          resourceId: control.id,
-          resolution: polRes
-        });
+      res.setHeader("ETag", out.etag);
+      res.status(200).json(out);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
 
-        const approvalId = crypto.randomUUID();
-        await tx.q(
-          "INSERT INTO approval (id, tenant_id, intervention_id, approved_version, approved_material_hash, approver_principal_id, authority_ref, policy_resolution) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-          [approvalId, who.tenantId, control.id, control.version, control.material_hash, actor.principalId, env.id, { gate: "APPROVAL", resolved: true, envelopeId: env.id }]
-        );
+  // Reopen Closed Control (BE-007 transition: CLOSED -> REOPENED)
+  app.post("/api/v2/controls/:id/reopen", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "control.verify", { tenantId: who.tenantId }, who.purpose);
+      const role = who.role || actor.memberships[0]?.domain_role || "RISK_OWNER";
+      const controlId = String(req.params.id);
+      const ifMatch = getHeader(req, "if-match");
 
-        await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["APPROVED", control.id]);
-
+      const out = await withTenant(who.tenantId, async (tx) => {
+        const iRes = await tx.q("SELECT * FROM intervention WHERE id = $1 AND tenant_id = $2 FOR UPDATE", [controlId, who.tenantId]);
+        if (!iRes.rowCount || iRes.rowCount === 0) {
+          throw new AppError("NOT_FOUND", "Control not found.");
+        }
+        const control = iRes.rows[0];
+        if (ifMatch) {
+          const cleanIfMatch = ifMatch.replace(/^W\//, "").replace(/^"|"$/g, "").trim();
+          if (Number(cleanIfMatch) !== control.version) {
+            throw new AppError("CONFLICT", `Stale version conflict: expected version ${control.version}.`);
+          }
+        }
+        if (control.state !== "CLOSED") {
+          throw new AppError("CONFLICT", `Cannot reopen control in state ${control.state}. Must be CLOSED.`);
+        }
+        await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["REOPENED", control.id]);
         const updated = await loadControl(tx, control.id);
         return await buildControlDetailView(tx, updated, role, updated.owner_principal_id === actor.principalId);
       });
@@ -518,6 +770,7 @@ export function registerControlRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "control.implement", { tenantId: who.tenantId }, who.purpose);
       const role = who.role || actor.memberships[0]?.domain_role || "RISK_OWNER";
       const controlId = String(req.params.id);
       const input = ImplementationReceiptInput.parse(req.body);
@@ -539,23 +792,7 @@ export function registerControlRoutes(app: Express): void {
         if (!latest || latest.approved_version !== control.version || latest.approved_material_hash !== control.material_hash) {
           throw new AppError("CONFLICT", "Approval does not match current version. Stale or missing approval.");
         }
-        if (latest.revoked_at || (latest.expires_at && new Date(latest.expires_at).getTime() <= Date.now())) {
-          throw new AppError("FORBIDDEN", "Approval has been revoked or expired; a fresh approval is required before implementation.");
-        }
-        if (latest.approver_principal_id) {
-          const nowIso = new Date().toISOString();
-          const mRes = await tx.q(
-            `SELECT domain_role FROM effective_membership
-             WHERE principal_id = $1 AND valid_from <= $2 AND (valid_to IS NULL OR valid_to > $2)`,
-            [latest.approver_principal_id, nowIso]
-          );
-          if (mRes.rowCount && mRes.rowCount > 0) {
-            const stillAuthorized = mRes.rows.some((m: any) => ["APPROVER", "RISK_OWNER"].includes(String(m.domain_role)));
-            if (!stillAuthorized) {
-              throw new AppError("FORBIDDEN", "Approver authority changed since approval; fresh approval is required.");
-            }
-          }
-        }
+        await assertApproverAuthorityValid(tx, latest, who.tenantId);
 
         const receiptId = crypto.randomUUID();
         await tx.q(
@@ -580,6 +817,7 @@ export function registerControlRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "control.verify", { tenantId: who.tenantId }, who.purpose);
       const role = who.role || actor.memberships[0]?.domain_role || "RISK_OWNER";
       const controlId = String(req.params.id);
       const input = PinVerificationPlanInput.parse(req.body);
@@ -627,6 +865,7 @@ export function registerControlRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "control.verify", { tenantId: who.tenantId }, who.purpose);
       const role = who.role || actor.memberships[0]?.domain_role || "RISK_OWNER";
       const controlId = String(req.params.id);
       const input = ConcludeVerificationInput.parse(req.body);
@@ -761,6 +1000,7 @@ export function registerControlRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "evidence.export", { tenantId: who.tenantId }, who.purpose);
       const hazardId = String(req.params.id);
 
       const out = await withTenant(who.tenantId, async (tx) => {

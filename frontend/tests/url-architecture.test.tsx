@@ -29,6 +29,17 @@ assert.strictEqual(
   "Tracking params must be stripped from canonical URL while preserving meaningful params"
 );
 
+assert.strictEqual(
+  buildCanonicalUrl("/resources/guides", "?page=1&utm_campaign=launch"),
+  "https://zoikoabate.com/resources/guides",
+  "page=1 must canonicalize to the collection root"
+);
+assert.strictEqual(
+  buildCanonicalUrl("/resources/guides", "?page=2&utm_source=x"),
+  "https://zoikoabate.com/resources/guides?page=2",
+  "page>=2 must remain self-canonical"
+);
+
 // 2. Unpublished / Excluded / Removed paths return real 404 (noindex)
 for (const blocked of ["/pricing", "/cookie-settings", "/vault", "/vault/private", "/does-not-exist-xyz"]) {
   const r = resolveUrlPath(blocked);
@@ -37,7 +48,31 @@ for (const blocked of ["/pricing", "/cookie-settings", "/vault", "/vault/private
 }
 
 // 3. P0/P1 public indexable pages resolve cleanly
-for (const pub of ["/platform", "/risk-assurance", "/work-design-outcomes", "/ai-work-design/overview", "/solutions/law-firms", "/how-it-works", "/trust", "/trust/practice-vault-separation", "/security", "/faqs", "/about", "/privacy", "/terms", "/cookies", "/accessibility", "/sitemap"]) {
+for (const pub of [
+  "/platform",
+  "/platform/integrations",
+  "/platform/integrations/zoikotime",
+  "/risk-assurance",
+  "/work-design-outcomes",
+  "/ai-work-design/overview",
+  "/solutions/law-firms",
+  "/how-it-works",
+  "/trust",
+  "/trust/practice-vault-separation",
+  "/security",
+  "/faqs",
+  "/resources/webinars",
+  "/resources/case-studies",
+  "/request-pilot",
+  "/contact/procurement",
+  "/partners",
+  "/about",
+  "/privacy",
+  "/terms",
+  "/cookies",
+  "/accessibility",
+  "/sitemap"
+]) {
   const r = resolveUrlPath(pub);
   assert.strictEqual(r.kind, "public_page", `${pub} must resolve as public_page`);
   assert.strictEqual(r.noindex, false, `${pub} must be indexable`);
@@ -52,28 +87,44 @@ for (const restricted of [
   "/app/select-organization",
   "/app",
   "/app/risk-assurance",
+  "/app/risk-assurance/hazards/new",
+  "/app/risk-assurance/controls",
+  "/app/risk-assurance/reviews",
   "/app/work-design-outcomes",
   "/app/ai-work-design",
   "/app/settings/audit-log",
+  "/app/billing/checkout",
+  "/app/billing/checkout/return",
   "/participate",
   "/participate/confirmation",
   "/request-demo/confirmation",
+  "/request-pilot/confirmation",
   "/contact/confirmation",
+  "/communications/unsubscribe",
   "/trust/data-rights/request",
-  "/security/review-request"
+  "/security/review-request",
+  "/resources/search",
+  "/resources/downloads/assurance-guide.pdf",
+  "/campaigns/q4-briefing",
+  "/campaigns/q4-briefing/confirmation",
+  "/legal/archive/terms/v1.0"
 ]) {
   const r = resolveUrlPath(restricted);
   assert.strictEqual(r.noindex, true, `${restricted} must carry noindex`);
 }
 
-// 5. Employer App deep-link tab resolution
+// 5. Employer App deep-link tab resolution & static-before-ID precedence
 assert.strictEqual(resolveUrlPath("/app").tab, "dashboard");
 assert.strictEqual(resolveUrlPath("/app/integrations/receipts").tab, "ingestion");
+assert.strictEqual(resolveUrlPath("/app/integrations/receipts").entityId, undefined, "Static /receipts must match before {connection-id}");
+assert.strictEqual(resolveUrlPath("/app/integrations/conn-42").entityId, "conn-42");
 assert.strictEqual(resolveUrlPath("/app/insights/rel-123").tab, "analytics");
+assert.strictEqual(resolveUrlPath("/app/risk-assurance/controls").entityId, undefined, "Static /controls must match before {id}");
 assert.strictEqual(resolveUrlPath("/app/risk-assurance/controls/ctrl-1/verification").tab, "hazards");
 assert.strictEqual(resolveUrlPath("/app/work-design-outcomes").tab, "outcomes");
 assert.strictEqual(resolveUrlPath("/app/ai-proposals/run-1").tab, "ai");
 assert.strictEqual(resolveUrlPath("/app/settings/audit-log").tab, "audit");
+assert.strictEqual(resolveUrlPath("/app/billing/checkout").tab, "operations");
 
 // 6. Phase 3 CohortResult renders all 3 discriminated states with zero hidden counts
 const unavailHtml = renderToStaticMarkup(

@@ -23,6 +23,9 @@ const PROHIBITED_PATTERNS: RegExp[] = [
   /\brank(?:s|ed|ing)?\b/,
   /\btermination\b/,
   /\bdisciplinary\b/,
+  /\bemployability\b/,
+  /\bfit(?:ness)?\s+for\s+work\b/,
+  /\b(?:only|just|fewer than)\s+[1-9]\s+(?:people|workers|contributors|staff)\b/,
   /\bsick leave reasons?\b/,
   /\bjane doe\b/,
   /\bjohn doe\b/
@@ -73,6 +76,12 @@ export function validateOutput(
 ): { ok: boolean; value?: AiProposal; report: ValidatorReport } {
   // 0. Region/Provider Allowlist Validation (Phase 6 Validator #6)
   if (!uc?.providerRegion || !APPROVED_PROVIDER_REGIONS.has(uc.providerRegion)) {
+    console.warn(JSON.stringify({
+      level: "warn",
+      event: "ai.validator.region_provider_blocked",
+      useCaseKey: uc?.key || "unknown",
+      providerRegion: uc?.providerRegion || "unknown"
+    }));
     return {
       ok: false,
       report: {
@@ -109,6 +118,11 @@ export function validateOutput(
     ...(proposal.suggestedControls || [])
   ];
   if (freeText.some(mentionsIndividualOrMedical)) {
+    console.warn(JSON.stringify({
+      level: "warn",
+      event: "ai.validator.prohibited_inference_blocked",
+      useCaseKey: uc?.key || "unknown"
+    }));
     return {
       ok: false,
       report: {

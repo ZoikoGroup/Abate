@@ -3,7 +3,7 @@
 // Explicitly reminds users: Hashes prove files are unchanged, NOT that claims are true.
 
 import React, { useCallback, useEffect, useState } from "react";
-import { api, ApiError, PRESET_TENANTS } from "../../api/client";
+import { api, ApiError, PRESET_TENANTS, verifyEvidencePackageServer } from "../../api/client";
 import { StateView } from "../StateView";
 
 function fmtVerifierErr(err: unknown, fallback: string): string {
@@ -30,6 +30,8 @@ interface MerkleTreeResult {
 
 interface VerificationReport {
   valid: boolean;
+  bytesVerifiedCount: number;
+  metadataOnly: boolean;
   manifestHashExpected: string | null;
   manifestHashActual: string | null;
   manifestMatch: boolean;
@@ -108,7 +110,10 @@ function computeProofFromLevels(levels: string[][], leafIndex: number): MerklePr
   return proof;
 }
 
-async function verifyBundleInBrowser(rawText: string): Promise<VerificationReport> {
+async function verifyBundleInBrowser(
+  rawText: string,
+  opts?: { serverVerifiedItems?: number }
+): Promise<VerificationReport> {
   const pkg = JSON.parse(rawText);
   const manifest = pkg?.manifest ? pkg.manifest : pkg;
   const errors: string[] = [];
@@ -137,9 +142,20 @@ async function verifyBundleInBrowser(rawText: string): Promise<VerificationRepor
     if (pkg.itemsFiles && item.objectKey && pkg.itemsFiles[item.objectKey]) {
       computedSha256 = await sha256HexBrowser(pkg.itemsFiles[item.objectKey]);
       status = computedSha256 === item.sha256 ? "VERIFIED" : "MISMATCH";
-    } else if (pkg.artifacts && pkg.artifacts[`${item.type}:${item.id}`]) {
-      computedSha256 = await sha256HexBrowser(canonicalJson(pkg.artifacts[`${item.type}:${item.id}`]));
-      status = computedSha256 === item.sha256 ? "VERIFIED" : "MISMATCH";
+    } else if (pkg.artifacts) {
+      let artPayload: unknown = undefined;
+      if (Array.isArray(pkg.artifacts)) {
+        const found = pkg.artifacts.find(
+          (a: any) => a && a.type === item.type && a.id === item.id && (a.version === undefined || a.version === item.version)
+        );
+        artPayload = found ? (found.data !== undefined ? found.data : found) : undefined;
+      } else if (pkg.artifacts[`${item.type}:${item.id}`]) {
+        artPayload = pkg.artifacts[`${item.type}:${item.id}`];
+      }
+      if (artPayload !== undefined) {
+        computedSha256 = await sha256HexBrowser(canonicalJson(artPayload));
+        status = computedSha256 === item.sha256 ? "VERIFIED" : "MISMATCH";
+      }
     }
 
     if (status === "MISMATCH") {
@@ -197,8 +213,16 @@ async function verifyBundleInBrowser(rawText: string): Promise<VerificationRepor
     errors.push(`Manifest hash mismatch: expected ${manifestHashExpected}, got ${manifestHashActual}`);
   }
 
+  const bytesVerifiedCount =
+    opts?.serverVerifiedItems && opts.serverVerifiedItems > 0 && errors.length === 0
+      ? opts.serverVerifiedItems
+      : itemResults.filter((r) => r.status === "VERIFIED").length;
+  const metadataOnly = itemResults.length > 0 && bytesVerifiedCount === 0;
+
   return {
-    valid: errors.length === 0,
+    valid: errors.length === 0 && !metadataOnly,
+    bytesVerifiedCount,
+    metadataOnly,
     manifestHashExpected,
     manifestHashActual,
     manifestMatch,
@@ -266,12 +290,13 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
   const [packages, setPackages] = useState<any[]>([]);
   const [loadingLive, setLoadingLive] = useState<boolean>(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [serverVerifyResult, setServerVerifyResult] = useState<Record<string, { valid: boolean; itemsVerified?: number; errors?: string[] }>>({});
 
-  const runVerification = useCallback(async (raw: string, customNotice?: string) => {
+  const runVerification = useCallback(async (raw: string, customNotice?: string, serverVerifiedItems?: number) => {
     setParseError(null);
     setActionNotice(null);
     try {
-      const res = await verifyBundleInBrowser(raw);
+      const res = await verifyBundleInBrowser(raw, serverVerifiedItems ? { serverVerifiedItems } : undefined);
       setReport(res);
       setSelectedLeafIdx(0);
       if (customNotice) {
@@ -309,7 +334,7 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
     };
   }, [currentTenant.id]);
 
-  const handleLoadServerPackages = async () => {
+  const handleLoadServerPackages = useCallback(async () => {
     if (!token) return;
     setLoadingLive(true);
     try {
@@ -317,6 +342,40 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
       setPackages(Array.isArray(list) ? list : []);
     } catch (err: unknown) {
       setParseError(fmtVerifierErr(err, "Failed to list evidence packages"));
+    } finally {
+      setLoadingLive(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    api<any[]>("/api/v2/evidence-packages", { token })
+      .then((list) => {
+        if (!cancelled) setPackages(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        // Non-blocking background refresh
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, currentTenant.id]);
+
+  const handleServerVerifyPackage = async (pkgId: string) => {
+    if (!token) return;
+    setLoadingLive(true);
+    setParseError(null);
+    try {
+      const res = await verifyEvidencePackageServer(pkgId, token);
+      setServerVerifyResult(prev => ({ ...prev, [pkgId]: res }));
+      setActionNotice(
+        res.valid
+          ? `Server ObjectStore verification PASSED for package ${pkgId.slice(0, 8)}... (${res.itemsVerified ?? 0} item bytes re-hashed).`
+          : `Server ObjectStore verification FAILED for package ${pkgId.slice(0, 8)}...: ${(res.errors || []).join("; ")}`
+      );
+    } catch (err: unknown) {
+      setParseError(fmtVerifierErr(err, "Server verification failed"));
     } finally {
       setLoadingLive(false);
     }
@@ -333,11 +392,25 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
         token,
         body: JSON.stringify({})
       });
+      const pkgId = String(pkg?.id || pkg?.manifest?.packageId || "");
+      let serverVerifiedItems = 0;
+      if (pkgId) {
+        try {
+          const sv = await verifyEvidencePackageServer(pkgId, token);
+          setServerVerifyResult((prev) => ({ ...prev, [pkgId]: sv }));
+          if (sv.valid) {
+            serverVerifiedItems = sv.itemsVerified ?? (Array.isArray(pkg?.items) ? pkg.items.length : 1);
+          }
+        } catch {
+          // Leave serverVerifiedItems = 0 if server byte check failed
+        }
+      }
       const formatted = JSON.stringify(pkg, null, 2);
       setBundleJson(formatted);
       await runVerification(
         formatted,
-        `Issued & verified live backend evidence package${pkg?.manifest?.packageId ? ` (${pkg.manifest.packageId})` : ""}.`
+        `Issued & verified live backend evidence package${pkg?.manifest?.packageId ? ` (${pkg.manifest.packageId})` : ""}.`,
+        serverVerifiedItems
       );
       await handleLoadServerPackages();
     } catch (err: unknown) {
@@ -431,10 +504,77 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
         {loadingLive && <StateView state={{ kind: "loading" }} />}
 
         {packages.length > 0 && (
-          <p className="text-sm" style={{ opacity: 0.8, marginBottom: "0.75rem" }}>
-            Tenant {currentTenant.name} stored packages: {packages.length}
-          </p>
+          <div style={{ marginBottom: "1rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.4rem" }}>
+              <h4 style={{ margin: 0 }}>Tenant {currentTenant.name} stored packages: {packages.length}</h4>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleLoadServerPackages()} disabled={loadingLive}>
+                Refresh Packages
+              </button>
+            </div>
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Package ID</th>
+                    <th>State</th>
+                    <th>Cutoff / Issued</th>
+                    <th>Supersession</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {packages.slice(0, 10).map((p: any) => {
+                    const sv = serverVerifyResult[p.id];
+                    return (
+                      <tr key={p.id}>
+                        <td className="monospace">{String(p.id).slice(0, 12)}…</td>
+                        <td>
+                          <span className={`badge ${p.state === "ISSUED" ? "badge-success" : p.state === "SUPERSEDED" ? "badge-warning" : "badge-coral"}`}>
+                            {p.state || "ISSUED"}
+                          </span>
+                        </td>
+                        <td className="text-sm">{p.cutoff ? new Date(p.cutoff).toLocaleDateString() : (p.issued_at ? new Date(p.issued_at).toLocaleDateString() : "—")}</td>
+                        <td className="text-sm">
+                          {p.superseded_by_id ? (
+                            <span style={{ color: "#92400E" }}>
+                              Superseded by <code className="monospace">{String(p.superseded_by_id).slice(0, 8)}…</code>
+                            </span>
+                          ) : p.supersedes_id ? (
+                            <span>Supersedes <code className="monospace">{String(p.supersedes_id).slice(0, 8)}…</code></span>
+                          ) : (
+                            "Current"
+                          )}
+                        </td>
+                        <td>
+                          <div style={{ display: "flex", gap: "0.4rem", alignItems: "center", flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              disabled={loadingLive}
+                              onClick={() => void handleServerVerifyPackage(p.id)}
+                            >
+                              Verify Stored Bytes
+                            </button>
+                            {sv && (
+                              <span className={`badge ${sv.valid ? "badge-success" : "badge-coral"}`}>
+                                {sv.valid ? "SERVER VERIFIED" : "SERVER MISMATCH"}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
         )}
+
+        <div className="callout-info" style={{ marginBottom: "0.75rem", fontSize: "0.82rem" }}>
+          <strong>Offline Standalone CLI Verification (Phase 5 §6.1):</strong>{" "}
+          Download any bundle JSON and run <code>npx tsx backend/tools/verify-evidence.ts &lt;evidence-bundle.json&gt;</code> independently outside Abate.
+        </div>
 
         {actionNotice && (
           <div className="feedback-alert alert-success" role="status" style={{ marginBottom: "0.75rem" }}>
@@ -451,15 +591,22 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
 
         {report && (
           <div
-            className={`feedback-alert ${report.valid ? "alert-success" : "alert-error"}`}
+            className={`feedback-alert ${report.valid ? "alert-success" : report.metadataOnly && report.errors.length === 0 ? "alert-conflict" : "alert-error"}`}
             role="status"
             style={{ marginBottom: "1rem" }}
           >
             <div className="feedback-title">
               {report.valid
                 ? "VERIFIED: Manifest Hash, Artifact SHA-256 Digests, and Merkle Root Match"
-                : "TAMPER OR MISMATCH DETECTED"}
+                : report.metadataOnly && report.errors.length === 0
+                  ? "MANIFEST METADATA MATCHES — ARTIFACT BYTES NOT INLINE (RUN SERVER VERIFY OR UPLOAD FULL BUNDLE)"
+                  : "TAMPER OR MISMATCH DETECTED"}
             </div>
+            {report.valid && (
+              <div className="text-sm" style={{ marginTop: "0.25rem" }}>
+                Artifact bytes verified: {report.bytesVerifiedCount} / {report.itemResults.length}
+              </div>
+            )}
             {!report.valid && (
               <ul style={{ margin: "0.5rem 0 0 1.2rem" }}>
                 {report.errors.map((e, idx) => (

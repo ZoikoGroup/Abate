@@ -12,7 +12,7 @@ import { GOLDEN_01 } from "../fixtures/golden01";
 import { describeSectorScope } from "../domains/lifecycle";
 import { KillSwitchInput } from "../contracts";
 import { authenticate, resolveActor } from "../domains/tenant/auth";
-import { getKillSwitches, setKillSwitch } from "../domains/ai";
+import { getKillSwitches, setKillSwitch, DEFAULT_AI_USE_CASES, ESTIMATED_AI_RUN_COST_MINOR } from "../domains/ai";
 import { telemetry } from "../platform/telemetry";
 import { buildSloReport } from "../platform/slo";
 import { SupportTokenRequestBody } from "../contracts/support";
@@ -154,11 +154,12 @@ export function registerOpsRoutes(app: Express): void {
         }
         const cfgRes = await tx.q("SELECT tenant_id, monthly_budget_minor, updated_at, version FROM tenant_ai_quota_config");
         const cfgMap = new Map(cfgRes.rows.map((r: any) => [String(r.tenant_id), r]));
+        const useCaseKeys = Object.keys(DEFAULT_AI_USE_CASES);
         return tenantIds.map((tId) => {
           const cfgRow: any = cfgMap.get(tId);
-          const cap = Number(cfgRow?.monthly_budget_minor ?? 50000);
-          const estCost = 50;
-          const useCaseKeys = ["explain_release", "draft_cause", "draft_control"] as const;
+          const defaultCap = DEFAULT_AI_USE_CASES.explain_release?.monthlyBudgetMinor ?? 100000;
+          const cap = Number(cfgRow?.monthly_budget_minor ?? defaultCap);
+          const estCost = ESTIMATED_AI_RUN_COST_MINOR;
           return {
             tenantId: tId,
             window: "CALENDAR_MONTH_UTC",
@@ -168,20 +169,26 @@ export function registerOpsRoutes(app: Express): void {
             configuredMonthlyBudgetMinor: cap,
             updatedAt: cfgRow?.updated_at ?? null,
             version: Number(cfgRow?.version ?? 1),
-            useCases: useCaseKeys.map((ucKey) => ({
-              useCaseKey: ucKey,
-              version: 1,
-              modelRef: "configured-cap",
-              enabled: !allAiDisabled && !activeScopes.has(`use_case:${ucKey}`) && !activeScopes.has(`use_case:${ucKey.toUpperCase()}`),
-              monthlyBudgetMinor: cap,
-              spentMinor: 0,
-              remainingMinor: cap,
-              estimatedRunCostMinor: estCost,
-              remainingRunsEst: Math.floor(cap / estCost),
-              windowStart,
-              resetAt,
-              killSwitchActive: allAiDisabled || activeScopes.has(`use_case:${ucKey}`) || activeScopes.has(`use_case:${ucKey.toUpperCase()}`)
-            }))
+            useCases: useCaseKeys.map((ucKey) => {
+              const ucDef = DEFAULT_AI_USE_CASES[ucKey];
+              const ucCap = cfgRow?.monthly_budget_minor !== undefined && cfgRow?.monthly_budget_minor !== null
+                ? Number(cfgRow.monthly_budget_minor)
+                : (ucDef?.monthlyBudgetMinor ?? cap);
+              return {
+                useCaseKey: ucKey,
+                version: ucDef?.version ?? 1,
+                modelRef: ucDef?.modelRef ?? "configured-cap",
+                enabled: !allAiDisabled && !activeScopes.has(`use_case:${ucKey}`) && !activeScopes.has(`use_case:${ucKey.toUpperCase()}`),
+                monthlyBudgetMinor: ucCap,
+                spentMinor: 0,
+                remainingMinor: ucCap,
+                estimatedRunCostMinor: estCost,
+                remainingRunsEst: Math.floor(ucCap / estCost),
+                windowStart,
+                resetAt,
+                killSwitchActive: allAiDisabled || activeScopes.has(`use_case:${ucKey}`) || activeScopes.has(`use_case:${ucKey.toUpperCase()}`)
+              };
+            })
           };
         });
       });

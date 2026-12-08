@@ -66,10 +66,12 @@ npm --prefix backend run db:audit -- --require-live
 # while preserving ABATE_MEASURED_ENV, ABATE_REQUIRE_PG=1, OBJECT_STORE_MODE=s3, and all 9 PG pools.
 HARNESS_ENV=(env APP_ENV=test ABATE_DISABLE_DEV_TOKEN=0 ABATE_REQUIRE_PG=1)
 
-echo "[4/11] Running live PostgreSQL role, trigger, parity & 4-tier admin governance suites..."
+echo "[4/11] Running live PostgreSQL role, trigger, parity, property & 4-tier admin governance suites..."
 "${HARNESS_ENV[@]}" npm --prefix backend run test-pg-parity -- --require-live
 "${HARNESS_ENV[@]}" npm --prefix backend run test-super-admin
 "${HARNESS_ENV[@]}" npm --prefix backend run test-admin-matrix
+"${HARNESS_ENV[@]}" npm --prefix backend run test-auth-lifecycle
+"${HARNESS_ENV[@]}" npm --prefix backend run test-properties
 
 echo "[5/11] Running manifest-scale HTTP/TCP load benchmark (20 tenants, 1,500 principals, 400k facts, 150 concurrency)..."
 "${HARNESS_ENV[@]}" npm --prefix backend run test-load:manifest

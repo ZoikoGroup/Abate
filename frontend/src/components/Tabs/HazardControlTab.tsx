@@ -16,6 +16,8 @@ import {
   createControl,
   updateControl,
   approveControl,
+  startControlImplementation,
+  reopenControl,
   recordImplementation,
   pinVerificationPlan,
   concludeVerification,
@@ -74,6 +76,7 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
   const [newEvidenceRef, setNewEvidenceRef] = useState("doc:policy-scheduled-delivery-v1");
   const [concludeOutcome, setConcludeOutcome] = useState<VerificationOutcome>("EFFECTIVE");
   const [concludeResidualRisk, setConcludeResidualRisk] = useState("Residual boundary intrusion reduced below 15% threshold; monitor during quarterly filing cycle.");
+  const [nextEvidenceAction, setNextEvidenceAction] = useState("Extend post-implementation observation window by 28 days after connector refresh.");
 
   // Disposition Form
   const [dispositionValue, setDispositionValue] = useState<"OPEN" | "CONTROLLED" | "DEFERRED" | "ACCEPTED" | "VERIFIED_CLOSURE">("CONTROLLED");
@@ -431,6 +434,62 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
     }
   };
 
+  // 6b. Start Implementation (BE-007 APPROVED -> IMPLEMENTING)
+  const handleStartImplementation = async () => {
+    if (!token || !selectedControl) return;
+    try {
+      setLoading(true);
+      setFeedback(null);
+      const updated = await startControlImplementation(selectedControl.id, selectedControl.version, token);
+      setSelectedControl(updated);
+      setFeedback({
+        type: "success",
+        title: "✔ IMPLEMENTATION STARTED (STATE: IMPLEMENTING)",
+        details: `Control ${updated.id} moved to IMPLEMENTING under version-bound approval v${updated.version}.`
+      });
+      if (selectedHazardId) {
+        const detail = await fetchHazardDetail(selectedHazardId, token);
+        setHazardDetail(detail);
+      }
+    } catch (err: any) {
+      setFeedback({
+        type: err.status === 409 ? "conflict" : "error",
+        title: err.status === 409 ? "⚠ VERSION / STATE CONFLICT (409)" : "✖ COULD NOT START IMPLEMENTATION",
+        details: fmtHazardErr(err)
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // 6c. Reopen Closed Control (BE-007 CLOSED -> REOPENED)
+  const handleReopenControl = async () => {
+    if (!token || !selectedControl) return;
+    try {
+      setLoading(true);
+      setFeedback(null);
+      const updated = await reopenControl(selectedControl.id, selectedControl.version, token);
+      setSelectedControl(updated);
+      setFeedback({
+        type: "warning",
+        title: "↺ CONTROL REOPENED (STATE: REOPENED)",
+        details: `Control ${updated.id} reopened for follow-up review and control redesign.`
+      });
+      if (selectedHazardId) {
+        const detail = await fetchHazardDetail(selectedHazardId, token);
+        setHazardDetail(detail);
+      }
+    } catch (err: any) {
+      setFeedback({
+        type: err.status === 409 ? "conflict" : "error",
+        title: err.status === 409 ? "⚠ VERSION / STATE CONFLICT (409)" : "✖ COULD NOT REOPEN CONTROL",
+        details: fmtHazardErr(err)
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // 7. Record Implementation Receipt
   const handleRecordImplementation = async () => {
     if (!token || !selectedControl) return;
@@ -513,9 +572,13 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
         selectedControl.verificationPlan?.baselineReleaseId ||
         hazardDetail?.hazard.originating_release_id ||
         BASELINE_RELEASE_ID;
+      const effectiveResidualRisk =
+        concludeOutcome === "INCONCLUSIVE" && nextEvidenceAction.trim()
+          ? `${concludeResidualRisk.trim()} | Next evidence action: ${nextEvidenceAction.trim()}`
+          : concludeResidualRisk;
       const updated = await concludeVerification(
         selectedControl.id,
-        { outcome: concludeOutcome, residualRisk: concludeResidualRisk, postReleaseId },
+        { outcome: concludeOutcome, residualRisk: effectiveResidualRisk, postReleaseId },
         token
       );
       setSelectedControl(updated);
@@ -1048,8 +1111,10 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
             onChangeEditScope={setEditScope}
             onChangeEditObjective={setEditObjective}
             onApproveControl={handleApproveControl}
+            onStartImplementation={handleStartImplementation}
             onRecordImplementation={handleRecordImplementation}
             onPinVerification={handlePinVerification}
+            onReopenControl={handleReopenControl}
             onMaterialEdit={handleMaterialEdit}
           />
 
@@ -1058,8 +1123,10 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
             loading={loading}
             concludeOutcome={concludeOutcome}
             concludeResidualRisk={concludeResidualRisk}
+            nextEvidenceAction={nextEvidenceAction}
             onChangeOutcome={setConcludeOutcome}
             onChangeResidualRisk={setConcludeResidualRisk}
+            onChangeNextEvidenceAction={setNextEvidenceAction}
             onConcludeVerification={handleConcludeVerification}
           />
 
