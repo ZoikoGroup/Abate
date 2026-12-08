@@ -235,7 +235,13 @@ export function registerAuthRoutes(app: Express): void {
       }
 
       if (!mfaSatisfied) {
-        throw new AppError("UNAUTHENTICATED", "MFA verification is required to accept an invitation.");
+        // Say why, so an operator in staging/production does not chase the (ignored) self-attested checkbox.
+        throw new AppError(
+          "UNAUTHENTICATED",
+          isHardenedEnv(cfg.appEnv)
+            ? "MFA verification is required to accept an invitation. In this environment it must be proven by a valid OIDC ID token that carries an MFA claim (amr/acr); the self-attested confirmation is not accepted."
+            : "MFA verification is required to accept an invitation."
+        );
       }
 
       const now = new Date();

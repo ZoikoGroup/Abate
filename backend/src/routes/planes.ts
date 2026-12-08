@@ -33,6 +33,7 @@ import {
 import { getRelease } from "../domains/privacy";
 import { canTenantFeature } from "../domains/lifecycle";
 import { withTenant, withPerformance } from "../platform/db/with-tenant";
+import { runCommand, computeRequestHash } from "../platform/command";
 import { getHeader } from "./helpers";
 
 const SuggestHazardsInput = z.object({
@@ -250,12 +251,38 @@ export function registerPlanesRoutes(app: Express): void {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
       const assessmentId = String(req.params.id);
+      // Creating an ai_run spends tenant AI quota, so this is a state-changing command like the rest:
+      // an Idempotency-Key is required and the run is audited in the same transaction as the run itself.
+      const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key");
+      if (!idempotencyKey) {
+        throw new AppError("VALIDATION", "Header 'Idempotency-Key' is required for all state-changing commands.", undefined, undefined, ["Idempotency-Key"]);
+      }
       // Strict contract like every other route: a UUID is required and unknown fields are refused, so a bad id
       // fails here with a 400 instead of reaching the database as a malformed uuid.
       const { baselineReleaseId } = SuggestHazardsInput.parse(req.body ?? {});
-      const out = await withTenant(who.tenantId, async (tx) => {
-        const assessment = await getAssessment(tx, who.tenantId, assessmentId);
-        return await suggestAiChangeHazards(tx, actor, assessment.profileId, baselineReleaseId);
+      const { body: out } = await runCommand({
+        tenantId: who.tenantId,
+        operation: "ai_change.suggest_hazards",
+        idempotencyKey,
+        requestHash: computeRequestHash({ assessmentId, baselineReleaseId }),
+        actor,
+        body: async (tx) => {
+          const assessment = await getAssessment(tx, who.tenantId, assessmentId);
+          const run = await suggestAiChangeHazards(tx, actor, assessment.profileId, baselineReleaseId);
+          return {
+            result: run,
+            audit: {
+              purpose: who.purpose,
+              command: "ai_change.suggest_hazards",
+              resourceType: "ai_run",
+              resourceId: run.id,
+              resourceVersion: 1,
+              result: "SUCCESS",
+              evidenceRefs: [`ai_run/${run.id}`, `assessment/${assessmentId}`, `release/${baselineReleaseId}`]
+            },
+            events: []
+          };
+        }
       });
       res.status(201).json(out);
     } catch (err) {
