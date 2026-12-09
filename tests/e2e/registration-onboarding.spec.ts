@@ -23,13 +23,13 @@ test.describe("Pilot Request Access, Email Verification, Admin Review & Guided O
     expect(formAxe.violations.filter((v) => v.impact === "critical" || v.impact === "serious")).toEqual([]);
 
     // Fill fields and verify input preservation when consent checkbox is omitted
-    await page.getByLabel("Full Name").fill("Morgan Reid");
-    await page.getByLabel("Work Email").fill(workEmail);
-    await page.getByLabel("Organisation").fill(orgName);
-    await page.getByLabel("Job Title / Role").fill("Chief Operating Officer");
+    await page.getByLabel("Full Name", { exact: true }).fill("Morgan Reid");
+    await page.getByLabel("Work Email", { exact: true }).fill(workEmail);
+    await page.getByLabel("Organisation", { exact: true }).fill(orgName);
+    await page.getByLabel("Job Title / Role", { exact: true }).fill("Chief Operating Officer");
     await page.getByRole("button", { name: "Request Access" }).click();
     await expect(page.getByRole("alert")).toBeVisible();
-    await expect(page.getByLabel("Organisation")).toHaveValue(orgName);
+    await expect(page.getByLabel("Organisation", { exact: true })).toHaveValue(orgName);
 
     // Check required consents and submit via API-intercepted test echo header so we can verify the real token
     await page.route("**/api/v2/public/access-requests", async (route) => {

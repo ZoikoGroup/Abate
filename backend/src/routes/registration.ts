@@ -1188,13 +1188,19 @@ export function registerRegistrationRoutes(app: Express): void {
         requestHash: computeRequestHash(body),
         actor,
         body: async (tx) => {
-          const holdsRes = await tx.q(`SELECT id, status FROM legal_hold WHERE tenant_id = $1`, [who.tenantId]);
-          const activeHolds = holdsRes.rows.filter((h: any) => (h.status || "ACTIVE") === "ACTIVE");
-          const rcRes = await tx.q(`SELECT data_class, min_days, max_days FROM retention_class WHERE tenant_id = $1`, [who.tenantId]);
+          const holdsRes = await tx.q(
+            `SELECT id, released_at FROM legal_hold WHERE tenant_id = $1`,
+            [who.tenantId]
+          );
+          const activeHolds = holdsRes.rows.filter((h: any) => !h.released_at);
+          const rcRes = await tx.q(
+            `SELECT data_category, retention_days, status FROM retention_class WHERE tenant_id = $1`,
+            [who.tenantId]
+          );
           const retentionSnap = rcRes.rows.map((c: any) => ({
-            dataClass: c.data_class,
-            minDays: Number(c.min_days || 0),
-            maxDays: Number(c.max_days || 0)
+            dataClass: c.data_category || c.data_class || "WORK_FACT",
+            minDays: Number(c.retention_days ?? c.min_days ?? 0),
+            maxDays: Number(c.retention_days ?? c.max_days ?? 0)
           }));
 
           const id = crypto.randomUUID();
