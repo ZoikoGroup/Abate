@@ -1,14 +1,14 @@
 {
   "schema": "abate.simulation-30d.v1",
   "mode": "SCRIPTED_REAL_HTTP",
-  "generatedAt": "2026-12-09T03:28:31.840Z",
-  "baseUrl": "http://127.0.0.1:58310",
+  "generatedAt": "2026-12-09T11:17:57.742Z",
+  "baseUrl": "express://in-process",
   "summary": {
     "totalSteps": 9,
     "passedSteps": 9,
     "failedSteps": 0,
     "passed": true,
-    "durationMs": 468
+    "durationMs": 442
   },
   "steps": [
     {
@@ -23,7 +23,7 @@
       "phase": "Org Idempotency & Cross-Tenant 404",
       "endpoint": "POST/GET /api/v2/organizations",
       "passed": true,
-      "detail": "Created org b4f6ec3b, verified replay, 409 conflict, and cross-tenant 404"
+      "detail": "Created org 62955fa5, verified replay, 409 conflict, and cross-tenant 404"
     },
     {
       "dayRange": "Days 03-05",
@@ -51,14 +51,14 @@
       "phase": "Privacy Release (Class B 28d Valid vs Short Window Blocked)",
       "endpoint": "POST /api/v2/releases/query",
       "passed": true,
-      "detail": "Short Class B window suppressed (NOT_AVAILABLE); 29d release issued (29804679)"
+      "detail": "Short Class B window suppressed (NOT_AVAILABLE); 29d release issued (569d4af8)"
     },
     {
       "dayRange": "Days 17-25",
       "phase": "BE-007 Hazard -> Control -> Re-Approval -> Evidence Pack",
       "endpoint": "POST /api/v2/hazards & /controls & /evidence-packages",
       "passed": true,
-      "detail": "Closed hazard 14cd1684 via v2 re-approval; evidence pack 6f110bcf"
+      "detail": "Closed hazard b75bc9ae via v2 re-approval; evidence pack ee4a41c8"
     },
     {
       "dayRange": "Days 26-28",

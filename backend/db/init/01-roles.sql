@@ -43,6 +43,10 @@ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'abate_platform_admin') THEN
     CREATE ROLE abate_platform_admin LOGIN PASSWORD 'platform_admin_pw' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
   END IF;
+
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'abate_public_intake') THEN
+    CREATE ROLE abate_public_intake LOGIN PASSWORD 'public_intake_pw' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  END IF;
 END $$;
 
 GRANT CONNECT ON DATABASE abate TO
@@ -55,7 +59,8 @@ GRANT CONNECT ON DATABASE abate TO
   abate_release_compiler,
   abate_performance,
   abate_ops,
-  abate_platform_admin;
+  abate_platform_admin,
+  abate_public_intake;
 
 GRANT USAGE, CREATE ON SCHEMA public TO abate_migrator;
 GRANT USAGE ON SCHEMA public TO
@@ -67,4 +72,5 @@ GRANT USAGE ON SCHEMA public TO
   abate_release_compiler,
   abate_performance,
   abate_ops,
-  abate_platform_admin;
+  abate_platform_admin,
+  abate_public_intake;

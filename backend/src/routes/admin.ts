@@ -780,6 +780,7 @@ export function registerAdminRoutes(app: Express): void {
         allowedNav: [
           "overview",
           "tenants",
+          "access_requests",
           "platform_users",
           "approvals",
           "users",
@@ -795,6 +796,7 @@ export function registerAdminRoutes(app: Express): void {
           "admin.tenant.suspend.request",
           "admin.tenant.activate",
           "admin.tenant.offboard.request",
+          "admin.access_request.review",
           "admin.sector_pack.set",
           "admin.feature_flag.set",
           "admin.entitlement.set",
@@ -982,6 +984,12 @@ export function registerAdminRoutes(app: Express): void {
            VALUES ($1, $2, $3, $4, now())
            ON CONFLICT (tenant_id) DO UPDATE SET sector_key = EXCLUDED.sector_key, pack_key = EXCLUDED.pack_key, updated_by = EXCLUDED.updated_by, updated_at = now()`,
           [tenantId, pack.sector, pack.packKey, toNullableUuid(admin.operator)]
+        );
+        await tx.q(
+          `INSERT INTO tenant_onboarding (tenant_id, current_step, steps_completed, status, completed_by_principal_id, completed_at)
+           VALUES ($1, $2, $3::jsonb, $4, $5, $6)
+           ON CONFLICT (tenant_id) DO NOTHING`,
+          [tenantId, 1, JSON.stringify({}), "IN_PROGRESS", null, null]
         );
 
         let bootstrapInvite: {
@@ -1436,6 +1444,12 @@ export function registerAdminRoutes(app: Express): void {
            VALUES ($1, $2, $3, $4, now())
            ON CONFLICT (tenant_id) DO UPDATE SET sector_key = EXCLUDED.sector_key, pack_key = EXCLUDED.pack_key, updated_by = EXCLUDED.updated_by, updated_at = now()`,
           [tenantId, pack.sector, pack.packKey, toNullableUuid(admin.operator)]
+        );
+        await tx.q(
+          `INSERT INTO tenant_onboarding (tenant_id, current_step, steps_completed, status, completed_by_principal_id, completed_at)
+           VALUES ($1, $2, $3::jsonb, $4, $5, $6)
+           ON CONFLICT (tenant_id) DO NOTHING`,
+          [tenantId, 1, JSON.stringify({}), "IN_PROGRESS", null, null]
         );
         await recordPlatformAudit(tx, {
           operator: admin.operator,

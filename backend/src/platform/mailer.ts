@@ -113,3 +113,30 @@ Thanks for your interest in Zoiko Abate. We received the demo request for ${args
 <p>Our onboarding team will review your sector pack, region and jurisdiction and get back to you before provisioning a workspace.</p>`);
   return deliver({ to: args.to, subject: "We received your Zoiko Abate demo request", text, html });
 }
+
+export async function sendAccessVerificationEmail(args: {
+  to: string;
+  fullName: string;
+  organisationName: string;
+  verificationToken: string;
+  expiresAt: string;
+}): Promise<MailStatus> {
+  const base = loadConfig().clientUrl.replace(/\/+$/, "");
+  const verifyPage = `${base}/request-access`;
+  const expires = new Date(args.expiresAt).toUTCString();
+  // Plain template, zero tracking pixels, zero protected workforce data; token is entered into the verify form body.
+  const text = `Hello ${args.fullName},
+
+Please confirm your work email address to continue your pilot access request for ${args.organisationName} on Zoiko Abate.
+
+Open ${verifyPage} and enter your single-use verification code:
+${args.verificationToken}
+
+This code is single-use and expires ${expires}. If you did not request access, you can ignore this email.`;
+  const html = layout("Confirm your work email for Zoiko Abate", `<p>Hello ${esc(args.fullName)},</p>
+<p>Please confirm your work email address to continue your pilot access request for <strong>${esc(args.organisationName)}</strong>.</p>
+<p>Open <a href="${esc(verifyPage)}">${esc(verifyPage)}</a> and enter your single-use verification code:</p>
+<p style="font-family:monospace;font-size:14px;background:#F5F2F8;padding:10px 12px;border-radius:4px;word-break:break-all">${esc(args.verificationToken)}</p>
+<p style="font-size:13px">This code is single-use and expires ${esc(expires)}.</p>`);
+  return deliver({ to: args.to, subject: "Confirm your work email — Zoiko Abate pilot access", text, html });
+}

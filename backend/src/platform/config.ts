@@ -22,6 +22,7 @@ export interface AppConfig {
   databaseUrlPerformance: string;
   databaseUrlOps: string;
   databaseUrlPlatformAdmin: string;
+  databaseUrlPublicIntake: string;
   connectorWebhookSecret: string;
   objectStoreEndpoint: string;
   objectStoreBucket: string;
@@ -78,6 +79,7 @@ export const DEV_DEFAULTS = {
   databaseUrlPerformance: "postgres://abate_performance:performance_pw@localhost:5432/abate",
   databaseUrlOps: "postgres://abate_ops:ops_pw@localhost:5432/abate",
   databaseUrlPlatformAdmin: "postgres://abate_platform_admin:platform_admin_pw@localhost:5432/abate",
+  databaseUrlPublicIntake: "postgres://abate_public_intake:public_intake_pw@localhost:5432/abate",
   objectStoreEndpoint: "http://localhost:9000",
   objectStoreBucket: "abate-artifacts",
   objectStoreAccessKey: "minioadmin",
@@ -182,6 +184,7 @@ export function buildConfig(inputEnv: NodeJS.ProcessEnv): AppConfig {
     databaseUrlPerformance: env.DATABASE_URL_PERFORMANCE || DEV_DEFAULTS.databaseUrlPerformance,
     databaseUrlOps: env.DATABASE_URL_OPS || DEV_DEFAULTS.databaseUrlOps,
     databaseUrlPlatformAdmin: env.DATABASE_URL_PLATFORM_ADMIN || DEV_DEFAULTS.databaseUrlPlatformAdmin,
+    databaseUrlPublicIntake: env.DATABASE_URL_PUBLIC_INTAKE || DEV_DEFAULTS.databaseUrlPublicIntake,
     connectorWebhookSecret: env.CONNECTOR_WEBHOOK_SECRET || "",
     objectStoreEndpoint: env.OBJECT_STORE_ENDPOINT || DEV_DEFAULTS.objectStoreEndpoint,
     objectStoreBucket: env.OBJECT_STORE_BUCKET || DEV_DEFAULTS.objectStoreBucket,

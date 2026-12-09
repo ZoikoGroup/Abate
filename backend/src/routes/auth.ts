@@ -40,7 +40,7 @@ import {
   verifyAdminOidcSessionCookieToken
 } from "../domains/support";
 import { getTenant } from "../domains/tenant/commands";
-import { withTenant, withPlatformAdmin } from "../platform/db/with-tenant";
+import { withTenant, withPlatformAdmin, withPublicIntake } from "../platform/db/with-tenant";
 import { resolveTenantSectorProfile } from "../domains/lifecycle";
 import { getHeader } from "./helpers";
 
@@ -114,7 +114,7 @@ export function registerAuthRoutes(app: Express): void {
       const id = crypto.randomUUID();
       const createdAt = new Date().toISOString();
 
-      await withPlatformAdmin(async (tx) => {
+      await withPublicIntake(async (tx) => {
         await tx.q(
           `INSERT INTO demo_request (
              id, email, full_name, organization_name, region, area_of_interest,
@@ -152,10 +152,10 @@ export function registerAuthRoutes(app: Express): void {
   });
 
   // -------------------------------------------------------------
-  // Single-Use Signed Invitation Acceptance (/api/v2/auth/invitations/accept)
+  // Single-Use Signed Invitation Acceptance (/api/v2/auth/invitations/accept & /api/v2/public/invitations/accept)
   // Refuses expired, reused, revoked, wrong-email, or wrong-tenant links; requires MFA.
   // -------------------------------------------------------------
-  app.post("/api/v2/auth/invitations/accept", async (req: Request, res: Response) => {
+  const handleAcceptInvitation = async (req: Request, res: Response) => {
     try {
       const cfg = loadConfig();
       const input = AcceptInviteBody.parse(req.body);
@@ -416,7 +416,9 @@ export function registerAuthRoutes(app: Express): void {
     } catch (err) {
       toErrorResponse(err, res);
     }
-  });
+  };
+  app.post("/api/v2/auth/invitations/accept", handleAcceptInvitation);
+  app.post("/api/v2/public/invitations/accept", handleAcceptInvitation);
 
   // -------------------------------------------------------------
   // Authentication Endpoints (/api/v2/auth)

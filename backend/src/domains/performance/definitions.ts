@@ -100,16 +100,18 @@ export async function createOutcomeDefinition(
   tx: Tx,
   input: CreateOutcomeDefinitionInput
 ): Promise<OutcomeDefinitionView> {
+  const id = crypto.randomUUID();
   const hash = calculateDefinitionHash(input.definition);
   const status = "DRAFT";
 
   await tx.q(
     `INSERT INTO outcome_definition (
-      outcome_id, version, outcome_class, family, purpose,
+      id, outcome_id, version, outcome_class, family, purpose,
       prohibited_interpretation, unit, definition, quality_rules,
       privacy_class, status, definition_hash
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
     [
+      id,
       input.outcomeId,
       input.version,
       input.outcomeClass,
@@ -126,6 +128,7 @@ export async function createOutcomeDefinition(
   );
 
   return {
+    id,
     outcomeId: input.outcomeId,
     version: input.version,
     outcomeClass: input.outcomeClass,
@@ -165,6 +168,7 @@ export async function approveOutcomeDefinition(
 
   const row = res.rows[0];
   return {
+    id: row.id,
     outcomeId: row.outcome_id,
     version: row.version,
     outcomeClass: row.outcome_class,
@@ -197,6 +201,7 @@ export async function getOutcomeDefinition(
   }
   const row = res.rows[0];
   return {
+    id: row.id,
     outcomeId: row.outcome_id,
     version: row.version,
     outcomeClass: row.outcome_class,
@@ -222,6 +227,7 @@ export async function listOutcomeDefinitions(
     `SELECT * FROM outcome_definition ORDER BY outcome_id ASC, version DESC`
   );
   return res.rows.map((row: any) => ({
+    id: row.id,
     outcomeId: row.outcome_id,
     version: row.version,
     outcomeClass: row.outcome_class,

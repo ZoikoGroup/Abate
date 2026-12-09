@@ -34,6 +34,7 @@ import { TenantSelectScreen } from "./components/TenantSelectScreen";
 import { AccessDeniedScreen } from "./components/AccessDeniedScreen";
 import { AcceptInviteScreen } from "./components/AcceptInviteScreen";
 import { DemoRequestScreen } from "./components/DemoRequestScreen";
+import { RequestAccessScreen } from "./components/RequestAccessScreen";
 import { PublicSitePage } from "./components/PublicSitePage";
 import { NotFoundScreen } from "./components/NotFoundScreen";
 import { StateView } from "./components/StateView";
@@ -90,7 +91,7 @@ function parseTabFromHash(): TabKey | null {
   return VALID_TAB_KEYS.includes(candidate) ? candidate : null;
 }
 
-type AuthViewMode = "workspace" | "select_tenant" | "access_denied" | "accept_invite" | "request_demo";
+type AuthViewMode = "workspace" | "select_tenant" | "access_denied" | "accept_invite" | "request_demo" | "request_access";
 
 function detectInitialAuthView(): { mode: AuthViewMode; inviteToken: string } {
   if (typeof window === "undefined") return { mode: "workspace", inviteToken: "" };
@@ -103,6 +104,9 @@ function detectInitialAuthView(): { mode: AuthViewMode; inviteToken: string } {
   }
   if (p === "/request-demo" || h === "#request-demo") {
     return { mode: "request_demo", inviteToken: "" };
+  }
+  if (p === "/request-access" || h === "#request-access") {
+    return { mode: "request_access", inviteToken: "" };
   }
   if (p === "/access-denied" || h === "#access-denied") {
     return { mode: "access_denied", inviteToken: "" };
@@ -207,6 +211,9 @@ export default function App() {
       setExplicitLoginScreen(true);
     } else if (nextRoute.kind === "request_demo") {
       setAuthView("request_demo");
+      setExplicitLoginScreen(false);
+    } else if (nextRoute.kind === "request_access") {
+      setAuthView("request_access");
       setExplicitLoginScreen(false);
     } else if (nextRoute.kind === "accept_invite") {
       setAuthView("accept_invite");
@@ -703,6 +710,15 @@ export default function App() {
             if (typeof window !== "undefined") window.history.replaceState(null, "", "/login");
           }}
         />
+      ) : authView === "request_access" ? (
+        <RequestAccessScreen
+          onBackToSignIn={() => {
+            setAuthView("workspace");
+            setExplicitLoginScreen(true);
+            setCurrentPathname("/login");
+            if (typeof window !== "undefined") window.history.replaceState(null, "", "/login");
+          }}
+        />
       ) : authView === "accept_invite" ? (
         <AcceptInviteScreen
           initialToken={initialInviteToken}
@@ -750,6 +766,12 @@ export default function App() {
           onOpenDemo={devTokenEnabled ? () => handleToggleDemo(true) : undefined}
           onOpenAcceptInvite={() => setAuthView("accept_invite")}
           onOpenRequestDemo={() => setAuthView("request_demo")}
+          onOpenRequestAccess={() => {
+            setAuthView("request_access");
+            setExplicitLoginScreen(false);
+            setCurrentPathname("/request-access");
+            if (typeof window !== "undefined") window.history.pushState(null, "", "/request-access");
+          }}
         />
       ) : (
         <>

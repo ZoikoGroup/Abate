@@ -93,6 +93,30 @@ export async function ingestBatch(args: {
         throw new AppError("FORBIDDEN", `Connection is ${conn.state}; further data collection is blocked.`);
       }
 
+      // Step 2b: Ingestion Readiness Guard — refuse until onboarding is complete and required Terms & DPA are accepted
+      const onboardRes = await tx.q(
+        `SELECT status FROM tenant_onboarding WHERE tenant_id = $1`,
+        [args.who.tenantId]
+      );
+      if (!onboardRes.rowCount || onboardRes.rows[0]?.status !== "COMPLETED") {
+        throw new AppError(
+          "FORBIDDEN",
+          "Ingestion is refused until tenant onboarding is complete."
+        );
+      }
+      const termsRes = await tx.q(
+        `SELECT doc_type FROM terms_acceptance WHERE tenant_id = $1`,
+        [args.who.tenantId]
+      );
+      const acceptedDocs = new Set((termsRes.rows || []).map((r: any) => String(r.doc_type)));
+      const missingDocs = ["TERMS_OF_SERVICE", "DPA", "PRIVACY_NOTICE"].filter((d) => !acceptedDocs.has(d));
+      if (missingDocs.length > 0) {
+        throw new AppError(
+          "FORBIDDEN",
+          `Ingestion is refused until required legal documents are accepted (${missingDocs.join(", ")}).`
+        );
+      }
+
       const receiptId = crypto.randomUUID();
       let accepted = 0;
       let duplicate = 0;

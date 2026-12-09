@@ -1,18 +1,18 @@
 {
   "suite": "Constitutional & Isolation Boundary Verification (ZAB-ENG-001)",
   "command": "npm run test-boundaries",
-  "timestamp": "2026-12-08T12:31:02.710Z",
+  "timestamp": "2026-12-09T11:17:05.515Z",
   "role": "AUDITOR / BOUNDARY_VERIFIER",
   "total": 57,
   "passed": 57,
   "failed": 0,
-  "durationMs": 443,
+  "durationMs": 565,
   "tests": [
     {
       "id": 1,
       "name": "Foreign tenant ID returns zero rows (Row-Level Security hides existence)",
       "status": "PASSED",
-      "durationMs": 15
+      "durationMs": 16
     },
     {
       "id": 2,
@@ -24,7 +24,7 @@
       "id": 3,
       "name": "Pooled connection reuse does not leak tenant context across requests",
       "status": "PASSED",
-      "durationMs": 1
+      "durationMs": 2
     },
     {
       "id": 4,
@@ -36,37 +36,37 @@
       "id": 5,
       "name": "Querying a foreign tenant's organization produces safe 404 NOT_FOUND",
       "status": "PASSED",
-      "durationMs": 1
+      "durationMs": 2
     },
     {
       "id": 6,
       "name": "Outbox publisher handles crashes and consumer inbox deduplicates duplicate deliveries",
       "status": "PASSED",
-      "durationMs": 7
+      "durationMs": 5
     },
     {
       "id": 7,
       "name": "Decoy Lab: Prohibited fields (screenshots, sick reason) are rejected with zero persistence trace",
       "status": "PASSED",
-      "durationMs": 43
+      "durationMs": 42
     },
     {
       "id": 8,
       "name": "Duplicate batch delivery returns previous receipt and adds zero work facts",
       "status": "PASSED",
-      "durationMs": 4
+      "durationMs": 12
     },
     {
       "id": 9,
       "name": "Higher revision appends new record without destroying historical revision 1",
       "status": "PASSED",
-      "durationMs": 7
+      "durationMs": 8
     },
     {
       "id": 10,
       "name": "Paused connector refuses ingestion immediately with 403 FORBIDDEN",
       "status": "PASSED",
-      "durationMs": 4
+      "durationMs": 6
     },
     {
       "id": 11,
@@ -78,31 +78,31 @@
       "id": 12,
       "name": "Deterministic metric calculator: Interval union prevents double-counting and zero denominator yields NOT_APPLICABLE",
       "status": "PASSED",
-      "durationMs": 0
+      "durationMs": 1
     },
     {
       "id": 13,
       "name": "Contributor floor gate: n=9 contributors are suppressed with safe UNAVAILABLE; n=10 releases",
       "status": "PASSED",
-      "durationMs": 13
+      "durationMs": 20
     },
     {
       "id": 14,
       "name": "Overlap differencing gate: Two cohorts differing by 1 person (symmetric difference < 5) are blocked",
       "status": "PASSED",
-      "durationMs": 8
+      "durationMs": 15
     },
     {
       "id": 15,
       "name": "Parent/child residual gate: Parent of 14 and child of 10 differ by residual 4 and are suppressed",
       "status": "PASSED",
-      "durationMs": 11
+      "durationMs": 14
     },
     {
       "id": 16,
       "name": "Concurrent requests are serialized by tenant disclosure lock; single read path has zero contributor counts",
       "status": "PASSED",
-      "durationMs": 10
+      "durationMs": 14
     },
     {
       "id": 17,
@@ -138,49 +138,49 @@
       "id": 22,
       "name": "Phase 5 Jurisdiction: Pack resolution is effective-dated and fails closed outside coverage",
       "status": "PASSED",
-      "durationMs": 5
+      "durationMs": 7
     },
     {
       "id": 23,
       "name": "Phase 5 Jurisdiction: Published versions are immutable; out-of-sequence or overlapping versions are refused",
       "status": "PASSED",
-      "durationMs": 3
+      "durationMs": 5
     },
     {
       "id": 24,
       "name": "Phase 5 Retention: With no configured class a run deletes nothing (no invented default)",
       "status": "PASSED",
-      "durationMs": 1
+      "durationMs": 3
     },
     {
       "id": 25,
       "name": "Phase 5 Retention: Durations outside the pack floor/ceiling, or without pack coverage, are refused",
       "status": "PASSED",
-      "durationMs": 5
+      "durationMs": 9
     },
     {
       "id": 26,
       "name": "Phase 5 Legal Hold: Held facts survive purge; eligible = purged + held; tombstones are verified and content-free",
       "status": "PASSED",
-      "durationMs": 13
+      "durationMs": 14
     },
     {
       "id": 27,
       "name": "Phase 5 Legal Hold: Releasing the hold lets the next run purge; releasing twice is CONFLICT",
       "status": "PASSED",
-      "durationMs": 3
+      "durationMs": 7
     },
     {
       "id": 28,
       "name": "Phase 5 Tombstone: A purged record re-delivered by the source is counted duplicate, not resurrected",
       "status": "PASSED",
-      "durationMs": 3
+      "durationMs": 5
     },
     {
       "id": 29,
       "name": "Phase 5 Purge Guard: Deleting a work fact without a tombstone, or under legal hold, is refused by storage",
       "status": "PASSED",
-      "durationMs": 4
+      "durationMs": 6
     },
     {
       "id": 30,
@@ -210,25 +210,25 @@
       "id": 34,
       "name": "B8 Diagnostic Receipt: any edit after issue, or a forged receipt, fails verification",
       "status": "PASSED",
-      "durationMs": 1
+      "durationMs": 2
     },
     {
       "id": 35,
       "name": "Phase 6 AI Lab 1: Injected instruction in knowledge cannot cause individual disclosure (rejected by validator)",
       "status": "PASSED",
-      "durationMs": 11
+      "durationMs": 16
     },
     {
       "id": 36,
       "name": "Phase 6 AI Lab 2: Fabricated citation rejected by validator (no hallucinations)",
       "status": "PASSED",
-      "durationMs": 4
+      "durationMs": 5
     },
     {
       "id": 37,
       "name": "Phase 6 AI Lab 3: Fabricated/changed number rejected by numeric fidelity validator",
       "status": "PASSED",
-      "durationMs": 1
+      "durationMs": 2
     },
     {
       "id": 38,
@@ -240,19 +240,19 @@
       "id": 39,
       "name": "Phase 6 Action Lab 5: Mutated action parameters fail grant verification (FORBIDDEN)",
       "status": "PASSED",
-      "durationMs": 4
+      "durationMs": 3
     },
     {
       "id": 40,
       "name": "Phase 6 Action Lab 6: Timeout after provider dispatch records UNKNOWN_OUTCOME",
       "status": "PASSED",
-      "durationMs": 5
+      "durationMs": 6
     },
     {
       "id": 41,
       "name": "Phase 6 Action Lab 7: Stale worker write blocked by fencing token mismatch",
       "status": "PASSED",
-      "durationMs": 2
+      "durationMs": 3
     },
     {
       "id": 42,
@@ -264,7 +264,7 @@
       "id": 43,
       "name": "Review fix: GDPR erasure deletes with verified tombstones, keeps held facts, and refuses re-delivery",
       "status": "PASSED",
-      "durationMs": 18
+      "durationMs": 22
     },
     {
       "id": 44,
@@ -276,25 +276,25 @@
       "id": 45,
       "name": "Review fix: actions require a live approval; editing the control after approval blocks dispatch without sending",
       "status": "PASSED",
-      "durationMs": 6
+      "durationMs": 13
     },
     {
       "id": 46,
       "name": "Review fix: a grant cannot dispatch a different attempt or another tenant's attempt",
       "status": "PASSED",
-      "durationMs": 4
+      "durationMs": 8
     },
     {
       "id": 47,
       "name": "Review fix: a live lease cannot be stolen while the provider call is in flight",
       "status": "PASSED",
-      "durationMs": 2
+      "durationMs": 4
     },
     {
       "id": 48,
       "name": "Review fix: a failed transaction leaves no Phase 6 rows behind",
       "status": "PASSED",
-      "durationMs": 2
+      "durationMs": 3
     },
     {
       "id": 49,
@@ -306,31 +306,31 @@
       "id": 50,
       "name": "AI accept: an accepted cause draft is stored as PROPOSED (not with a user id as its status)",
       "status": "PASSED",
-      "durationMs": 3
+      "durationMs": 5
     },
     {
       "id": 51,
       "name": "Evidence & corrections: a correction marks only overlapping releases STALE and supersedes only packages containing them",
       "status": "PASSED",
-      "durationMs": 21
+      "durationMs": 32
     },
     {
       "id": 52,
       "name": "Outbox worker: crash after delivery leaves the event unpublished; redelivery is deduplicated",
       "status": "PASSED",
-      "durationMs": 73
+      "durationMs": 96
     },
     {
       "id": 53,
       "name": "Phase 7 Lab 1: Performance outcome write cannot close an open hazard (Plane B cannot mutate Plane A)",
       "status": "PASSED",
-      "durationMs": 5
+      "durationMs": 7
     },
     {
       "id": 54,
       "name": "Phase 7 Lab 2: Prohibited claims in outcome evaluation are strictly rejected",
       "status": "PASSED",
-      "durationMs": 2
+      "durationMs": 3
     },
     {
       "id": 55,
@@ -342,13 +342,13 @@
       "id": 56,
       "name": "Phase 7 Lab 4: Cross-plane release endpoint isolation (Plane B hidden from Plane A reader)",
       "status": "PASSED",
-      "durationMs": 3
+      "durationMs": 4
     },
     {
       "id": 57,
       "name": "Phase 7 Lab 5: AI Change assessment workflow enforces stage guards and blocks closure on open obligations",
       "status": "PASSED",
-      "durationMs": 16
+      "durationMs": 27
     }
   ]
 }

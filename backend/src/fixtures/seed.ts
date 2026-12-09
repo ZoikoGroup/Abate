@@ -506,6 +506,57 @@ export async function seedTwoTenants(opts: SeedTwoTenantsOptions = {}) {
     }
   }
 
+  // Seed completed onboarding + accepted placeholder terms in memDb for fixture tenants A & B
+  // (freshly provisioned tenants start IN_PROGRESS with zero terms acceptance and are blocked from ingestion)
+  const seededStepsObj = {
+    org_profile: true,
+    sector_vocabulary: true,
+    invite_roles: true,
+    connect_source: true,
+    demand_windows: true,
+    notices_checklist: true,
+    retention_placeholders: true,
+    review_activate: true
+  };
+  for (const [tid, pid, subj] of [
+    [tA.id, principalA.id, principalA.external_subject],
+    [tB.id, principalB.id, principalB.external_subject]
+  ] as const) {
+    if (!memDb.tenantOnboardings.has(tid)) {
+      memDb.tenantOnboardings.set(tid, {
+        tenant_id: tid,
+        current_step: 8,
+        steps_completed: { ...seededStepsObj },
+        status: "COMPLETED",
+        completed_by_principal_id: pid,
+        completed_at: validFrom,
+        updated_at: validFrom
+      });
+    }
+    for (const [tvId, docType] of [
+      ["00000000-0000-4000-a0d1-000000000001", "TERMS_OF_SERVICE"],
+      ["00000000-0000-4000-a0d1-000000000002", "DPA"],
+      ["00000000-0000-4000-a0d1-000000000003", "PRIVACY_NOTICE"]
+    ] as const) {
+      const existsAcc = Array.from(memDb.termsAcceptances.values()).some(
+        (a) => a.tenant_id === tid && a.doc_type === docType && a.version === "0.1-pilot-placeholder"
+      );
+      if (!existsAcc) {
+        const accId = crypto.randomUUID();
+        memDb.termsAcceptances.set(accId, {
+          id: accId,
+          tenant_id: tid,
+          terms_version_id: tvId,
+          doc_type: docType,
+          version: "0.1-pilot-placeholder",
+          accepted_by_principal_id: pid,
+          accepted_by_subject: subj,
+          accepted_at: validFrom
+        });
+      }
+    }
+  }
+
   if (opts.persistToPostgres || process.env.ABATE_SEED_PG === "1") {
     const connectionString = process.env.DATABASE_URL_MIGRATOR || process.env.DATABASE_URL_APP;
     if (!connectionString) {
@@ -812,6 +863,42 @@ export async function seedTwoTenants(opts: SeedTwoTenantsOptions = {}) {
                ON CONFLICT (id) DO NOTHING`,
               [pu[0], pu[1], pu[2], pu[3]]
             );
+          }
+          // Seed completed onboarding + placeholder terms acceptance for fixture tenants A & B
+          // (freshly provisioned customer tenants start IN_PROGRESS with zero terms acceptance)
+          const seededSteps = JSON.stringify({
+            org_profile: true,
+            sector_vocabulary: true,
+            invite_roles: true,
+            connect_source: true,
+            demand_windows: true,
+            notices_checklist: true,
+            retention_placeholders: true,
+            review_activate: true
+          });
+          for (const [tid, pid, subj] of [
+            [tA.id, principalA.id, principalA.external_subject],
+            [tB.id, principalB.id, principalB.external_subject]
+          ] as const) {
+            await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tid]);
+            await client.query(
+              `INSERT INTO tenant_onboarding (tenant_id, current_step, steps_completed, status, completed_by_principal_id, completed_at)
+               VALUES ($1, 8, $2::jsonb, 'COMPLETED', $3, $4)
+               ON CONFLICT (tenant_id) DO NOTHING`,
+              [tid, seededSteps, pid, validFrom]
+            );
+            for (const [tvId, docType] of [
+              ["00000000-0000-4000-a0d1-000000000001", "TERMS_OF_SERVICE"],
+              ["00000000-0000-4000-a0d1-000000000002", "DPA"],
+              ["00000000-0000-4000-a0d1-000000000003", "PRIVACY_NOTICE"]
+            ] as const) {
+              await client.query(
+                `INSERT INTO terms_acceptance (id, tenant_id, terms_version_id, doc_type, version, accepted_by_principal_id, accepted_by_subject, accepted_at)
+                 VALUES ($1, $2, $3, $4, '0.1-pilot-placeholder', $5, $6, $7)
+                 ON CONFLICT (tenant_id, doc_type, version) DO NOTHING`,
+                [crypto.randomUUID(), tid, tvId, docType, pid, subj, validFrom]
+              );
+            }
           }
           await client.query("COMMIT");
         } catch (defErr) {

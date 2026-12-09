@@ -2,7 +2,7 @@
 import assert from "node:assert";
 import { CreateOrganizationBody } from "../src/contracts";
 import { createDevToken, authenticate, authorize, canActorPerform } from "../src/domains/tenant/auth";
-import { computeRequestHash } from "../src/platform/command";
+import { computeRequestHash, toPgUuid } from "../src/platform/command";
 import { AppError } from "../src/platform/errors";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
 import jwt from "jsonwebtoken";
@@ -388,6 +388,19 @@ async function runTests() {
       () => authorize(mkActor("RISK_OWNER"), "entitlements.read", { tenantId: GOLDEN_01.tenantB.id }),
       (err: any) => err instanceof AppError && err.code === "NOT_FOUND"
     );
+  });
+
+  it("runCommand toPgUuid preserves valid UUIDs and deterministically hashes text keys into valid RFC-4122 UUIDs", () => {
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const realUuid = GOLDEN_01.tenantA.id;
+    assert.strictEqual(toPgUuid(realUuid), realUuid);
+
+    const a = toPgUuid("outcome_definition:OUTCOME_SIM_WORKLOAD:1");
+    const b = toPgUuid("outcome_definition:OUTCOME_SIM_WORKLOAD:1");
+    const c = toPgUuid("outcome_definition:OUTCOME_SIM_WORKLOAD:2");
+    assert.ok(uuidRe.test(a), `Expected valid UUID, got ${a}`);
+    assert.strictEqual(a, b, "Deterministic UUID mapping must be stable");
+    assert.notStrictEqual(a, c, "Distinct keys must produce distinct UUIDs");
   });
 
   console.log(`\x1b[32m[SUCCESS] ${passed} fast unit and policy tests passed.\x1b[0m`);

@@ -29,6 +29,7 @@ import { drainOnce } from "./worker/outbox-publisher";
 import { seedTwoTenants } from "./fixtures/seed";
 import { getHeader, parseLimit, checkPgHealthSafe } from "./routes/helpers";
 import { registerAuthRoutes } from "./routes/auth";
+import { registerRegistrationRoutes } from "./routes/registration";
 import { registerIngestRoutes } from "./routes/ingest";
 import { registerControlRoutes } from "./routes/control";
 import { registerLifecycleRoutes } from "./routes/lifecycle";
@@ -815,6 +816,7 @@ registerLifecycleRoutes(app);
 registerOpsRoutes(app);
 registerAdminRoutes(app);
 registerTenantAdminRoutes(app);
+registerRegistrationRoutes(app);
 registerAiActionRoutes(app);
 registerPlanesRoutes(app);
 // -------------------------------------------------------------
