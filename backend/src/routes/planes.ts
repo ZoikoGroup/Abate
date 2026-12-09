@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { toErrorResponse, AppError } from "../platform/errors";
-import { runCommand, computeRequestHash, toPgUuid } from "../platform/command";
+import { runCommand, computeRequestHash } from "../platform/command";
 import {
   CreateOutcomeDefinitionInput,
   EvaluateOutcomeInput,
@@ -88,26 +88,31 @@ export function registerPlanesRoutes(app: Express): void {
         body: async (tx) => {
           await requireFeatureFlag(tx, who.tenantId, "outcomes_plane_b");
           const result = await createOutcomeDefinition(tx, input);
-          const defUuid = toPgUuid(`outcome_definition:${result.outcomeId}:${result.version}`);
           return {
             result,
             audit: {
               purpose: who.purpose,
               command: "performance.outcome.define",
               resourceType: "outcome_definition",
-              resourceId: defUuid,
+              resourceId: result.id,
               resourceVersion: result.version,
               result: "SUCCESS",
-              evidenceRefs: [`outcome_definition/${result.outcomeId}`]
+              evidenceRefs: [
+                `outcome_definition/${result.id}`,
+                `outcome_key/${result.outcomeId}@v${result.version}`
+              ]
             },
             events: [{
               aggregate: "outcome_definition",
-              aggregateId: defUuid,
+              aggregateId: result.id,
               aggregateVersion: result.version,
               eventType: "performance.outcome.defined",
               schemaVersion: "v1.0",
               purpose: who.purpose,
-              refs: [`outcome_definition/${result.outcomeId}`]
+              refs: [
+                `outcome_definition/${result.id}`,
+                `outcome_key/${result.outcomeId}@v${result.version}`
+              ]
             }]
           };
         }

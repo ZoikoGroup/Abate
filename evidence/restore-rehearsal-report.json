@@ -1,8 +1,8 @@
 {
   "schema": "abate.restore-rehearsal.v1",
   "success": true,
-  "executedAt": "2026-12-08T12:31:36.994Z",
-  "rtoMs": 1,
+  "executedAt": "2026-12-09T11:17:57.749Z",
+  "rtoMs": 0,
   "rpoMinutes": 0,
   "reconciledDeletions": 10,
   "unknownActionsReconciled": 1,
@@ -15,7 +15,7 @@
     "Verified zero deleted facts resurrected across database and memory index",
     "Reconciled UNKNOWN_OUTCOME action attempts against upstream provider receipts",
     "Outbox integrity verified: 1 pending events queued for ordered drain",
-    "RTO verified: 1 ms (Target: <= 4 hours)",
+    "RTO verified: 0 ms (Target: <= 4 hours)",
     "RPO verified: 0 minutes (Target: <= 15 minutes)"
   ]
 }

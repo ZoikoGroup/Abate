@@ -1,6 +1,6 @@
 {
   "schema": "abate.slo-benchmark.v1",
-  "generatedAt": "2026-11-17T04:00:13.999Z",
+  "generatedAt": "2026-12-09T04:05:51.034Z",
   "manifestAligned": false,
   "evidenceClassification": "CI_INDICATIVE",
   "evidenceNotice": "CI / sandbox indicative numbers only — not fixed-environment measured evidence.",
@@ -18,28 +18,22 @@
     "baselineFactsSeeded": 0,
     "concurrentReleaseRequests": 150,
     "peakConcurrency": 15,
-    "ingestionBatches": 10,
+    "ingestionBatches": 0,
     "mixedReadWriteRequests": 100,
     "noisyTenantBurstReads": 60,
-    "payloadSizeBytes": {
-      "count": 10,
-      "p50Bytes": 4250,
-      "p95Bytes": 68979,
-      "p50Kb": 4.2,
-      "p95Kb": 67.4
-    }
+    "payloadSizeBytes": null
   },
   "worker": {
     "exercised": true,
-    "processed": 60,
+    "processed": 50,
     "failures": 0,
     "deadLetters": 0,
-    "maxQueueLagMs": 1331,
-    "drainDurationMs": 363
+    "maxQueueLagMs": 48,
+    "drainDurationMs": 73
   },
-  "executionBacking": "MEMORY_SANDBOX_HTTP",
+  "executionBacking": "MEMORY_SANDBOX_DIRECT",
   "postgresBacked": false,
-  "httpExercised": true,
+  "httpExercised": false,
   "targets": {
     "readsP95Ms": 500,
     "writesP95Ms": 800,
@@ -48,25 +42,25 @@
   "measured": {
     "reads": {
       "count": 50,
-      "p50Ms": 44,
-      "p95Ms": 64,
-      "p99Ms": 66
+      "p50Ms": 4,
+      "p95Ms": 6,
+      "p99Ms": 6
     },
     "writes": {
-      "count": 60,
-      "p50Ms": 69,
-      "p95Ms": 486,
-      "p99Ms": 487
+      "count": 50,
+      "p50Ms": 4,
+      "p95Ms": 6,
+      "p99Ms": 7
     },
     "releases": {
       "count": 150,
-      "p50Ms": 24,
-      "p95Ms": 45,
-      "p99Ms": 47
+      "p50Ms": 4,
+      "p95Ms": 55,
+      "p99Ms": 55
     },
     "noisyTenantBReads": {
       "count": 10,
-      "p95Ms": 353
+      "p95Ms": 22
     },
     "contributorLeaks": 0,
     "serverErrors5xx": 0

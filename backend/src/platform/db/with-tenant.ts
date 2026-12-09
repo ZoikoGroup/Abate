@@ -20,6 +20,7 @@ export let releaseCompilerPool: Pool | null = null;
 export let performancePool: Pool | null = null;
 export let opsPool: Pool | null = null;
 export let platformAdminPool: Pool | null = null;
+export let publicIntakePool: Pool | null = null;
 
 function createRolePool(connectionString: string, max: number, connectionTimeoutMillis = 5000): Pool {
   const p = new Pool({
@@ -43,6 +44,7 @@ try {
   performancePool = createRolePool(cfg.databaseUrlPerformance, 5, 3000);
   opsPool = createRolePool(cfg.databaseUrlOps, 3, 2000);
   platformAdminPool = createRolePool(cfg.databaseUrlPlatformAdmin, 3, 2000);
+  publicIntakePool = createRolePool(cfg.databaseUrlPublicIntake, 3, 2000);
 } catch {
   // Graceful fallback to embedded store if Postgres is not available
 }
@@ -235,6 +237,58 @@ export async function withOps<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
   try {
     await memClient.query("BEGIN");
     const out = await fn({ q: memClient.query.bind(memClient) as QueryFn, tenantId: "" });
+    await memClient.query("COMMIT");
+    return out;
+  } catch (e) {
+    await memClient.query("ROLLBACK");
+    throw e;
+  } finally {
+    memClient.release();
+  }
+}
+
+/**
+ * withPublicIntake: Strictly insert-only transaction as `abate_public_intake`.
+ * Can INSERT into access_request, email_verification_token, and demo_request only.
+ * Cannot SELECT, UPDATE, or DELETE any table (enforced by PostgreSQL grants + memDb guard).
+ */
+export async function withPublicIntake<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+  const usePg = await checkPgHealth();
+  if (usePg && publicIntakePool) {
+    const client: PoolClient = await publicIntakePool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL statement_timeout = '10000ms'");
+      await client.query("SET LOCAL lock_timeout = '5000ms'");
+      const out = await fn({ q: client.query.bind(client) as QueryFn, tenantId: "" });
+      await client.query("COMMIT");
+      return out;
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => { });
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  const memClient = new MemoryClient(false, true);
+  const insertOnlyQ: QueryFn = async (text: string, params?: any[]) => {
+    const norm = text.trim().replace(/\s+/g, " ").toUpperCase();
+    const allowed =
+      norm.startsWith("INSERT INTO ACCESS_REQUEST ") ||
+      norm.startsWith("INSERT INTO EMAIL_VERIFICATION_TOKEN ") ||
+      norm.startsWith("INSERT INTO DEMO_REQUEST ");
+    if (!allowed) {
+      const err: any = new Error("permission denied for role abate_public_intake (insert-only intake boundary)");
+      err.code = "42501";
+      throw err;
+    }
+    return memClient.query(text, params);
+  };
+
+  try {
+    await memClient.query("BEGIN");
+    const out = await fn({ q: insertOnlyQ, tenantId: "" });
     await memClient.query("COMMIT");
     return out;
   } catch (e) {

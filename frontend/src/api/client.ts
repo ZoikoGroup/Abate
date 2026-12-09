@@ -2953,3 +2953,257 @@ export async function acknowledgeCorrectionApi(
     token
   });
 }
+
+// -------------------------------------------------------------
+// Pilot Registration, Email Verification, Admin Review Queue,
+// Versioned Legal Terms, 8-Step Onboarding Wizard, Account Sessions & Offboarding
+// -------------------------------------------------------------
+
+export interface PublicAccessRequestInput {
+  fullName: string;
+  workEmail: string;
+  organisationName: string;
+  jobTitle: string;
+  sizeBand: "10-49" | "50-249" | "250-999" | "1000+";
+  sectorInterest: "GENERIC" | "LEGAL" | "OTHER";
+  otherSectorNote?: string;
+  country: string;
+  regionInterest: "eu-west-2" | "eu-central-1" | "us-east-1" | "ap-southeast-2";
+  message?: string;
+  consentPrivacy: true;
+  consentContact: true;
+  noEmployeeDataConfirmed: true;
+  website?: string;
+}
+
+export interface PublicAccessRequestReceipt {
+  accepted: boolean;
+  nextStep: "CHECK_EMAIL";
+  message: string;
+  requestId: string | null;
+}
+
+export async function submitPublicAccessRequest(
+  body: PublicAccessRequestInput,
+  idempotencyKey: string
+): Promise<PublicAccessRequestReceipt> {
+  return api<PublicAccessRequestReceipt>("/api/v2/public/access-requests", {
+    method: "POST",
+    body: JSON.stringify(body),
+    idempotencyKey
+  });
+}
+
+export async function confirmEmailVerification(
+  token: string
+): Promise<{ verified: boolean; status: string; message: string }> {
+  return api("/api/v2/public/email-verification/confirm", {
+    method: "POST",
+    body: JSON.stringify({ token })
+  });
+}
+
+export interface AdminAccessRequestRecord {
+  id: string;
+  fullName: string;
+  maskedEmail: string;
+  organisationName: string;
+  jobTitle: string;
+  sizeBand: string;
+  sectorInterest: string;
+  country: string;
+  regionInterest: string;
+  message: string | null;
+  status: "PENDING_VERIFICATION" | "VERIFIED" | "INFO_REQUESTED" | "APPROVED" | "REJECTED" | "PROVISIONED";
+  emailVerifiedAt: string | null;
+  reviewedBy: string | null;
+  reviewReason: string | null;
+  reviewedAt: string | null;
+  provisionedTenantId: string | null;
+  retainUntil: string;
+  createdAt: string;
+}
+
+export async function fetchAdminAccessRequests(
+  adminToken: string,
+  status?: string
+): Promise<{ items: AdminAccessRequestRecord[]; total: number }> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+  return api(`/api/v2/admin/access-requests${qs}`, { token: adminToken });
+}
+
+export async function approveAdminAccessRequest(
+  id: string,
+  body: { reason: string; region?: string; sectorKey?: string; jurisdictionConfigRef?: string; inviteExpiresInHours?: number },
+  idempotencyKey: string,
+  adminToken: string
+): Promise<{
+  accessRequestId: string;
+  status: string;
+  tenantId: string;
+  replayed: boolean;
+  bootstrapInvite: { id: string; maskedEmail: string; domainRole: "EMPLOYER_ADMIN"; expiresAt: string; inviteToken?: string } | null;
+}> {
+  return api(`/api/v2/admin/access-requests/${encodeURIComponent(id)}/approve`, {
+    method: "POST",
+    body: JSON.stringify(body),
+    idempotencyKey,
+    token: adminToken
+  });
+}
+
+export async function rejectAdminAccessRequest(
+  id: string,
+  reason: string,
+  adminToken: string
+): Promise<{ id: string; status: string; reviewedBy: string; reason: string }> {
+  return api(`/api/v2/admin/access-requests/${encodeURIComponent(id)}/reject`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+    token: adminToken
+  });
+}
+
+export async function requestInfoAdminAccessRequest(
+  id: string,
+  reason: string,
+  adminToken: string
+): Promise<{ id: string; status: string; reviewedBy: string; reason: string }> {
+  return api(`/api/v2/admin/access-requests/${encodeURIComponent(id)}/request-info`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+    token: adminToken
+  });
+}
+
+export interface LegalDocumentVersion {
+  id: string;
+  docType: "TERMS_OF_SERVICE" | "DPA" | "PRIVACY_NOTICE";
+  version: string;
+  title: string;
+  summary: string;
+  contentSha256: string;
+  status: "PLACEHOLDER_DRAFT" | "ACTIVE" | "SUPERSEDED";
+  effectiveFrom: string;
+  publishedAt: string;
+}
+
+export async function fetchLegalDocuments(): Promise<{ documents: LegalDocumentVersion[]; notice: string }> {
+  return api("/api/v2/legal/documents");
+}
+
+export async function acceptTenantTermsDocument(
+  termsVersionId: string,
+  idempotencyKey: string,
+  token: string
+): Promise<{ id: string; termsVersionId: string; docType: string; version: string; acceptedAt: string }> {
+  return api("/api/v2/tenant-admin/terms-acceptance", {
+    method: "POST",
+    body: JSON.stringify({ termsVersionId }),
+    idempotencyKey,
+    token
+  });
+}
+
+export interface TenantOnboardingState {
+  tenantId: string;
+  currentStep: number;
+  stepsCompleted: Record<string, boolean>;
+  requiredSteps: string[];
+  missingSteps: string[];
+  status: "IN_PROGRESS" | "COMPLETED";
+  completedByPrincipalId: string | null;
+  completedAt: string | null;
+  updatedAt: string;
+  termsAccepted: Array<{ docType: string; version: string; acceptedAt: string }>;
+  missingTerms: string[];
+  ingestionUnlocked: boolean;
+}
+
+export async function fetchTenantOnboarding(token: string): Promise<TenantOnboardingState> {
+  return api("/api/v2/tenant-admin/onboarding", { token });
+}
+
+export async function saveTenantOnboarding(
+  body: { currentStep: number; stepsCompleted: Record<string, boolean> },
+  idempotencyKey: string,
+  token: string
+): Promise<{ tenantId: string; currentStep: number; stepsCompleted: Record<string, boolean>; status: string }> {
+  return api("/api/v2/tenant-admin/onboarding", {
+    method: "PUT",
+    body: JSON.stringify(body),
+    idempotencyKey,
+    token
+  });
+}
+
+export async function completeTenantOnboarding(
+  idempotencyKey: string,
+  token: string
+): Promise<{ tenantId: string; status: "COMPLETED"; ingestionUnlocked: true; completedAt: string }> {
+  return api("/api/v2/tenant-admin/onboarding/complete", {
+    method: "POST",
+    body: JSON.stringify({}),
+    idempotencyKey,
+    token
+  });
+}
+
+export interface AccountSessionItem {
+  id: string;
+  role: string;
+  authMethod: string;
+  mfaVerified: boolean;
+  createdAt: string;
+  lastSeenAt: string;
+  idleExpiresAt: string;
+  absoluteExpiresAt: string;
+  revokedAt: string | null;
+  revokedReason: string | null;
+  current: boolean;
+}
+
+export async function fetchAccountSessions(
+  token: string
+): Promise<{ subject: string; principalId: string; tenantId: string; sessions: AccountSessionItem[] }> {
+  return api("/api/v2/account/sessions", { token });
+}
+
+export async function revokeAccountSession(
+  sessionId: string,
+  token: string
+): Promise<{ id: string; revoked: boolean; revokedAt: string }> {
+  return api(`/api/v2/account/sessions/${encodeURIComponent(sessionId)}/revoke`, {
+    method: "POST",
+    body: JSON.stringify({}),
+    token
+  });
+}
+
+export interface TenantOffboardingRequestRecord {
+  id: string;
+  reason: string;
+  activeLegalHoldsCount: number;
+  retentionClassesSnapshot: Array<{ dataClass: string; minDays: number; maxDays: number }>;
+  status: string;
+  createdAt: string;
+}
+
+export async function fetchTenantOffboardingRequests(
+  token: string
+): Promise<{ items: TenantOffboardingRequestRecord[] }> {
+  return api("/api/v2/tenant-admin/offboarding-requests", { token });
+}
+
+export async function submitTenantOffboardingRequest(
+  reason: string,
+  idempotencyKey: string,
+  token: string
+): Promise<TenantOffboardingRequestRecord & { workflow: string; message: string }> {
+  return api("/api/v2/tenant-admin/offboarding-requests", {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+    idempotencyKey,
+    token
+  });
+}

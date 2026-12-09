@@ -16,6 +16,7 @@ import crypto from "node:crypto";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
 import { seedTwoTenants } from "../src/fixtures/seed";
 import { compileRelease } from "../src/domains/privacy/compile-release";
+import { boundaryIntrusionShare } from "../src/domains/measure/boundary-intrusion";
 import { registerConnection } from "../src/domains/ingest/connections";
 import { ingestBatch } from "../src/domains/ingest/ingest-batch";
 import { resolveActor } from "../src/domains/tenant/auth";
@@ -471,6 +472,79 @@ async function main() {
           "CalendarCadence non-WORK intervals MUST NOT affect BOUNDARY_INTRUSION_SHARE compiled from WORK facts"
         );
       });
+    }
+  );
+
+  // --------------------------------------------------------------------------
+  // TEST 9: Phase 3 Edge-Case Lab (Approved Night Shift Across Midnight & DST)
+  // --------------------------------------------------------------------------
+  await runTest(
+    "Edge-Case Lab: Approved night shift crossing midnight & DST spring-forward/fall-back preserve exact denominator",
+    () => {
+      // (a) Approved night shift crossing midnight: 22:00 UTC day 1 -> 06:00 UTC day 2 (8 hours)
+      const nightSchedule = [
+        {
+          start: Date.parse("2026-03-10T22:00:00Z"),
+          end: Date.parse("2026-03-11T06:00:00Z")
+        }
+      ];
+      // Work strictly inside the approved night shift across midnight -> 0% intrusion
+      const inShiftWork = [
+        {
+          start: Date.parse("2026-03-10T22:00:00Z"),
+          end: Date.parse("2026-03-11T06:00:00Z")
+        }
+      ];
+      const nightClean = boundaryIntrusionShare(inShiftWork, nightSchedule);
+      assert.strictEqual(nightClean.quality, "VALID");
+      assert.strictEqual(nightClean.value, 0, "Approved night shift crossing midnight must yield 0% intrusion");
+
+      // Work 22:00 -> 08:00 (10h total, 8h inside approved night shift, 2h outside -> 20%)
+      const nightWithOverrun = [
+        {
+          start: Date.parse("2026-03-10T22:00:00Z"),
+          end: Date.parse("2026-03-11T08:00:00Z")
+        }
+      ];
+      const nightOverrunRes = boundaryIntrusionShare(nightWithOverrun, nightSchedule);
+      assert.strictEqual(nightOverrunRes.quality, "VALID");
+      assert.strictEqual(nightOverrunRes.value, 20, "2h overrun on 8h approved night shift must yield exact 20% intrusion");
+
+      // (b) DST Spring-Forward (Europe/London 2026-03-29: 01:00 UTC jumps to 02:00 BST -> 23h local day)
+      // UTC elapsed instants remain exact: 7h scheduled (22:00 UTC -> 05:00 UTC) + 1h outside (05:00 -> 06:00 UTC) = 12.5%
+      const dstSpringSched = [
+        {
+          start: Date.parse("2026-03-28T22:00:00Z"),
+          end: Date.parse("2026-03-29T05:00:00Z")
+        }
+      ];
+      const dstSpringWork = [
+        {
+          start: Date.parse("2026-03-28T22:00:00Z"),
+          end: Date.parse("2026-03-29T06:00:00Z")
+        }
+      ];
+      const springRes = boundaryIntrusionShare(dstSpringWork, dstSpringSched);
+      assert.strictEqual(springRes.quality, "VALID");
+      assert.strictEqual(springRes.value, 12.5, "DST spring-forward UTC math must yield exact 12.5% without phantom hour");
+
+      // (c) DST Fall-Back (Europe/London 2026-10-25: 01:00 BST repeats as 01:00 GMT -> 25h local day)
+      // UTC elapsed instants remain exact: 9h scheduled (22:00 UTC -> 07:00 UTC) + 1h outside (07:00 -> 08:00 UTC) = 10%
+      const dstFallSched = [
+        {
+          start: Date.parse("2026-10-24T22:00:00Z"),
+          end: Date.parse("2026-10-25T07:00:00Z")
+        }
+      ];
+      const dstFallWork = [
+        {
+          start: Date.parse("2026-10-24T22:00:00Z"),
+          end: Date.parse("2026-10-25T08:00:00Z")
+        }
+      ];
+      const fallRes = boundaryIntrusionShare(dstFallWork, dstFallSched);
+      assert.strictEqual(fallRes.quality, "VALID");
+      assert.strictEqual(fallRes.value, 10, "DST fall-back UTC math must yield exact 10% without double-counting repeated hour");
     }
   );
 

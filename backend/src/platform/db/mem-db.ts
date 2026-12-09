@@ -1,5 +1,6 @@
 // backend/src/platform/db/mem-db.ts
 // In-memory PostgreSQL parity store and MemoryClient for local/test runs without a live PG instance.
+import crypto from "node:crypto";
 import { QueryResult } from "pg";
 import { AppError } from "../errors";
 
@@ -110,6 +111,14 @@ class MemoryDatabase {
   public authSessions: Map<string, any> = new Map();
   public adminSessions: Map<string, any> = new Map();
 
+  // Registration, email verification, versioned terms, onboarding & offboarding (0096)
+  public accessRequests: Map<string, any> = new Map();
+  public emailVerificationTokens: Map<string, any> = new Map();
+  public termsVersions: Map<string, any> = new Map();
+  public termsAcceptances: Map<string, any> = new Map();
+  public tenantOnboardings: Map<string, any> = new Map();
+  public tenantOffboardingRequests: Map<string, any> = new Map();
+
   constructor() {
     this.seedDefaults();
   }
@@ -190,6 +199,7 @@ class MemoryDatabase {
     // Seed Phase 7 Prototype Outcome Definitions
     const prototypes = [
       {
+        id: "00000000-0000-4000-e001-000000000001",
         outcome_id: "WORKLOAD_SUSTAINABILITY",
         version: 1,
         outcome_class: "PERFORMANCE_OUTCOME",
@@ -204,6 +214,7 @@ class MemoryDatabase {
         definition_hash: "sha256-outcome-workload-sustainability-v1"
       },
       {
+        id: "00000000-0000-4000-e001-000000000002",
         outcome_id: "ROLE_CLARITY",
         version: 1,
         outcome_class: "PERFORMANCE_OUTCOME",
@@ -218,6 +229,7 @@ class MemoryDatabase {
         definition_hash: "sha256-outcome-role-clarity-v1"
       },
       {
+        id: "00000000-0000-4000-e001-000000000003",
         outcome_id: "FRAGMENTATION_INDEX",
         version: 1,
         outcome_class: "PERFORMANCE_OUTCOME",
@@ -232,6 +244,7 @@ class MemoryDatabase {
         definition_hash: "sha256-outcome-fragmentation-index-v1"
       },
       {
+        id: "00000000-0000-4000-e001-000000000004",
         outcome_id: "AI_REWORK_RATE",
         version: 1,
         outcome_class: "PERFORMANCE_OUTCOME",
@@ -257,6 +270,48 @@ class MemoryDatabase {
       if (!this.outcomeDefinitions.has(key)) {
         this.outcomeDefinitions.set(key, p);
         this.outcomeDefinitions.set(p.outcome_id, p);
+      }
+    }
+
+    // Seed placeholder legal documents matching migration 0096 (awaiting Legal & DPO sign-off per G-07)
+    const defaultTerms = [
+      {
+        id: "00000000-0000-4000-a0d1-000000000001",
+        doc_type: "TERMS_OF_SERVICE",
+        version: "0.1-pilot-placeholder",
+        title: "Pilot Terms of Service (Placeholder — Awaiting Legal Sign-Off)",
+        summary: "Placeholder document reference for pilot onboarding gate testing. Legal counsel must supply and sign final terms before pilot launch (G-07).",
+        content_sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        status: "PLACEHOLDER_DRAFT",
+        effective_from: "2026-03-01T00:00:00.000Z",
+        published_at: "2026-03-01T00:00:00.000Z"
+      },
+      {
+        id: "00000000-0000-4000-a0d1-000000000002",
+        doc_type: "DPA",
+        version: "0.1-pilot-placeholder",
+        title: "Data Processing Agreement (Placeholder — Awaiting Legal & DPO Sign-Off)",
+        summary: "Placeholder DPA reference for pilot onboarding gate testing. Legal and DPO must supply and sign final DPA before customer data ingestion (G-07).",
+        content_sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        status: "PLACEHOLDER_DRAFT",
+        effective_from: "2026-03-01T00:00:00.000Z",
+        published_at: "2026-03-01T00:00:00.000Z"
+      },
+      {
+        id: "00000000-0000-4000-a0d1-000000000003",
+        doc_type: "PRIVACY_NOTICE",
+        version: "0.1-pilot-placeholder",
+        title: "Pilot Privacy Notice (Placeholder — Awaiting DPO Sign-Off)",
+        summary: "Placeholder privacy notice reference for intake and tenant administration. DPO must review and sign before pilot launch (G-07).",
+        content_sha256: "486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7",
+        status: "PLACEHOLDER_DRAFT",
+        effective_from: "2026-03-01T00:00:00.000Z",
+        published_at: "2026-03-01T00:00:00.000Z"
+      }
+    ];
+    for (const tv of defaultTerms) {
+      if (!this.termsVersions.has(tv.id)) {
+        this.termsVersions.set(tv.id, { ...tv });
       }
     }
   }
@@ -318,6 +373,12 @@ class MemoryDatabase {
     this.tenantEntitlements.clear();
     this.tenantInvitations.clear();
     this.platformAuditEvents = [];
+    this.accessRequests.clear();
+    this.emailVerificationTokens.clear();
+    this.termsVersions.clear();
+    this.termsAcceptances.clear();
+    this.tenantOnboardings.clear();
+    this.tenantOffboardingRequests.clear();
     this.seedDefaults();
   }
 }
@@ -399,7 +460,14 @@ export class MemoryClient {
       adminApprovalRequests: Array.from(memDb.adminApprovalRequests.entries()),
       tenantAiQuotaConfigs: Array.from(memDb.tenantAiQuotaConfigs.entries()),
       tenantEntitlements: Array.from(memDb.tenantEntitlements.entries()),
-      tenantInvitations: Array.from(memDb.tenantInvitations.entries())
+      tenantInvitations: Array.from(memDb.tenantInvitations.entries()),
+      tenantSectorSettings: Array.from(memDb.tenantSectorSettings.entries()),
+      platformTenantInvites: Array.from(memDb.platformTenantInvites.entries()),
+      accessRequests: Array.from(memDb.accessRequests.entries()),
+      emailVerificationTokens: Array.from(memDb.emailVerificationTokens.entries()),
+      termsAcceptances: Array.from(memDb.termsAcceptances.entries()),
+      tenantOnboardings: Array.from(memDb.tenantOnboardings.entries()),
+      tenantOffboardingRequests: Array.from(memDb.tenantOffboardingRequests.entries())
       });
   }
 
@@ -479,6 +547,13 @@ export class MemoryClient {
         if (snap.tenantAiQuotaConfigs) memDb.tenantAiQuotaConfigs = new Map(snap.tenantAiQuotaConfigs);
         if (snap.tenantEntitlements) memDb.tenantEntitlements = new Map(snap.tenantEntitlements);
         if (snap.tenantInvitations) memDb.tenantInvitations = new Map(snap.tenantInvitations);
+        if (snap.tenantSectorSettings) memDb.tenantSectorSettings = new Map(snap.tenantSectorSettings);
+        if (snap.platformTenantInvites) memDb.platformTenantInvites = new Map(snap.platformTenantInvites);
+        if (snap.accessRequests) memDb.accessRequests = new Map(snap.accessRequests);
+        if (snap.emailVerificationTokens) memDb.emailVerificationTokens = new Map(snap.emailVerificationTokens);
+        if (snap.termsAcceptances) memDb.termsAcceptances = new Map(snap.termsAcceptances);
+        if (snap.tenantOnboardings) memDb.tenantOnboardings = new Map(snap.tenantOnboardings);
+        if (snap.tenantOffboardingRequests) memDb.tenantOffboardingRequests = new Map(snap.tenantOffboardingRequests);
       }
       this.tenantContext = null;
       this.snapshotState = null;
@@ -2644,11 +2719,26 @@ export class MemoryClient {
       return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
     }
 
-    // Outcome Definition Insert
+    // Outcome Definition Insert (with real stored UUID `id` per Finding #1 / 0096)
     if (upper.includes("INSERT INTO OUTCOME_DEFINITION")) {
-      const [outcomeId, version, outcomeClass, family, purpose, prohibitedInterpretation, unit, definition, qualityRules, privacyClass, status, hash] = params;
+      const hasUid = params.length >= 13;
+      const id = hasUid ? params[0] : crypto.randomUUID();
+      const offset = hasUid ? 1 : 0;
+      const outcomeId = params[offset + 0];
+      const version = params[offset + 1];
+      const outcomeClass = params[offset + 2];
+      const family = params[offset + 3];
+      const purpose = params[offset + 4];
+      const prohibitedInterpretation = params[offset + 5];
+      const unit = params[offset + 6];
+      const definition = params[offset + 7];
+      const qualityRules = params[offset + 8];
+      const privacyClass = params[offset + 9];
+      const status = params[offset + 10];
+      const hash = params[offset + 11];
       const key = `${outcomeId}:${version}`;
       const rec = {
+        id,
         outcome_id: outcomeId,
         version: Number(version),
         outcome_class: outcomeClass,
@@ -3541,6 +3631,262 @@ export class MemoryClient {
         last_success_at: c.last_success_at,
         expected_cadence_seconds: c.expected_cadence_seconds
       }));
+      return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
+    }
+
+    // -------------------------------------------------------------------------
+    // Migration 0096: Access Requests, Email Verification, Terms, Onboarding & Offboarding
+    // -------------------------------------------------------------------------
+    if (upper.includes("INSERT INTO ACCESS_REQUEST")) {
+      const [
+        id, fullName, workEmail, workEmailHash, organisationName, jobTitle,
+        sizeBand, sectorInterest, country, regionInterest, message,
+        consentPrivacy, consentContact, noEmpConfirmed, idempotencyKey, retainUntil
+      ] = params;
+      if (idempotencyKey) {
+        const existing = Array.from(memDb.accessRequests.values()).find((r) => r.idempotency_key === idempotencyKey);
+        if (existing) {
+          const err: any = new Error("duplicate key value violates unique constraint access_request_idempotency_key_key");
+          err.code = "23505";
+          throw err;
+        }
+      }
+      const now = new Date().toISOString();
+      const rec = {
+        id,
+        full_name: fullName,
+        work_email: workEmail,
+        work_email_hash: workEmailHash,
+        organisation_name: organisationName,
+        job_title: jobTitle,
+        size_band: sizeBand,
+        sector_interest: sectorInterest,
+        country,
+        region_interest: regionInterest,
+        message: message ?? null,
+        consent_privacy: Boolean(consentPrivacy),
+        consent_contact: Boolean(consentContact),
+        no_employee_data_confirmed: Boolean(noEmpConfirmed),
+        status: "PENDING_VERIFICATION",
+        email_verified_at: null,
+        reviewed_by: null,
+        review_reason: null,
+        reviewed_at: null,
+        provisioned_tenant_id: null,
+        idempotency_key: idempotencyKey ?? null,
+        retain_until: retainUntil || new Date(Date.now() + 90 * 86400 * 1000).toISOString(),
+        created_at: now,
+        updated_at: now
+      };
+      memDb.accessRequests.set(id, rec);
+      return { rows: [rec], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("UPDATE ACCESS_REQUEST SET")) {
+      const id = params[params.length - 1];
+      const rec = memDb.accessRequests.get(id);
+      if (!rec) return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
+      const now = new Date().toISOString();
+      if (upper.includes("EMAIL_VERIFIED_AT")) {
+        rec.status = params[0];
+        rec.email_verified_at = now;
+        rec.updated_at = now;
+      } else if (upper.includes("PROVISIONED_TENANT_ID")) {
+        rec.status = params[0];
+        rec.reviewed_by = params[1];
+        rec.review_reason = params[2];
+        rec.provisioned_tenant_id = params[3];
+        rec.reviewed_at = now;
+        rec.updated_at = now;
+      } else if (upper.includes("REVIEWED_BY")) {
+        rec.status = params[0];
+        rec.reviewed_by = params[1];
+        rec.review_reason = params[2];
+        rec.reviewed_at = now;
+        rec.updated_at = now;
+      }
+      return { rows: [rec], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("FROM ACCESS_REQUEST")) {
+      let rows = Array.from(memDb.accessRequests.values());
+      if (upper.includes("WHERE ID = $1") && params.length > 0) {
+        rows = rows.filter((r) => r.id === params[0]);
+      } else if (upper.includes("WHERE STATUS = $1") && params.length > 0) {
+        rows = rows.filter((r) => r.status === params[0]);
+      } else if (upper.includes("WHERE IDEMPOTENCY_KEY = $1") && params.length > 0) {
+        rows = rows.filter((r) => r.idempotency_key === params[0]);
+      }
+      rows.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("INSERT INTO EMAIL_VERIFICATION_TOKEN")) {
+      const [id, accessRequestId, tokenHash, expiresAt] = params;
+      const rec = {
+        id,
+        access_request_id: accessRequestId,
+        token_hash: tokenHash,
+        expires_at: expiresAt,
+        used_at: null,
+        created_at: new Date().toISOString()
+      };
+      memDb.emailVerificationTokens.set(id, rec);
+      return { rows: [rec], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("UPDATE EMAIL_VERIFICATION_TOKEN SET USED_AT")) {
+      const id = params[0];
+      const rec = memDb.emailVerificationTokens.get(id);
+      if (!rec || rec.used_at) return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
+      rec.used_at = new Date().toISOString();
+      return { rows: [rec], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("FROM EMAIL_VERIFICATION_TOKEN")) {
+      let rows = Array.from(memDb.emailVerificationTokens.values());
+      if (upper.includes("WHERE TOKEN_HASH = $1") && params.length > 0) {
+        rows = rows.filter((t) => t.token_hash === params[0]);
+      } else if (upper.includes("WHERE ACCESS_REQUEST_ID = $1") && params.length > 0) {
+        rows = rows.filter((t) => t.access_request_id === params[0]);
+      }
+      return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("FROM TERMS_VERSION")) {
+      let rows = Array.from(memDb.termsVersions.values());
+      if (upper.includes("WHERE ID = $1") && params.length > 0) {
+        rows = rows.filter((t) => t.id === params[0]);
+      } else if (upper.includes("WHERE DOC_TYPE = $1 AND VERSION = $2") && params.length >= 2) {
+        rows = rows.filter((t) => t.doc_type === params[0] && t.version === params[1]);
+      }
+      rows.sort((a, b) => String(a.doc_type).localeCompare(String(b.doc_type)));
+      return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("INSERT INTO TERMS_ACCEPTANCE")) {
+      const [id, tId, termsVersionId, docType, version, principalId, subject] = params;
+      if (this.tenantContext && tId !== this.tenantContext) {
+        throw new Error("RLS WITH CHECK violation: cross-tenant terms_acceptance write rejected");
+      }
+      const existing = Array.from(memDb.termsAcceptances.values()).find(
+        (a) => a.tenant_id === tId && a.doc_type === docType && a.version === version
+      );
+      if (existing) {
+        return { rows: [existing], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
+      }
+      const rec = {
+        id,
+        tenant_id: tId,
+        terms_version_id: termsVersionId,
+        doc_type: docType,
+        version,
+        accepted_by_principal_id: principalId,
+        accepted_by_subject: subject,
+        accepted_at: new Date().toISOString()
+      };
+      memDb.termsAcceptances.set(id, rec);
+      return { rows: [rec], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("FROM TERMS_ACCEPTANCE")) {
+      let rows = Array.from(memDb.termsAcceptances.values());
+      if (!this.opsMode) {
+        if (!this.tenantContext) return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
+        rows = rows.filter((a) => a.tenant_id === this.tenantContext);
+      } else if (upper.includes("WHERE TENANT_ID = $1") && params.length > 0) {
+        rows = rows.filter((a) => a.tenant_id === params[0]);
+      }
+      rows.sort((a, b) => new Date(b.accepted_at).getTime() - new Date(a.accepted_at).getTime());
+      return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("INSERT INTO TENANT_ONBOARDING")) {
+      const [tId, currentStep, stepsCompleted, status, completedBy, completedAt] = params;
+      if (this.tenantContext && tId !== this.tenantContext) {
+        throw new Error("RLS WITH CHECK violation: cross-tenant tenant_onboarding write rejected");
+      }
+      const existing = memDb.tenantOnboardings.get(tId);
+      const parsedSteps = typeof stepsCompleted === "string" ? JSON.parse(stepsCompleted) : (stepsCompleted ?? {});
+      if (existing && upper.includes("ON CONFLICT (TENANT_ID) DO NOTHING")) {
+        return { rows: [], rowCount: 0, command: "INSERT", oid: 0, fields: [] };
+      }
+      const rec = {
+        tenant_id: tId,
+        current_step: Number(currentStep ?? existing?.current_step ?? 1),
+        steps_completed: parsedSteps,
+        status: status || existing?.status || "IN_PROGRESS",
+        completed_by_principal_id: completedBy ?? existing?.completed_by_principal_id ?? null,
+        completed_at: completedAt ?? existing?.completed_at ?? null,
+        updated_at: new Date().toISOString()
+      };
+      memDb.tenantOnboardings.set(tId, rec);
+      return { rows: [rec], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("UPDATE TENANT_ONBOARDING SET")) {
+      const tId = params[params.length - 1];
+      if (this.tenantContext && tId !== this.tenantContext) {
+        throw new Error("RLS WITH CHECK violation: cross-tenant tenant_onboarding update rejected");
+      }
+      const rec = memDb.tenantOnboardings.get(tId);
+      if (!rec) return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
+      if (upper.includes("COMPLETED_BY_PRINCIPAL_ID")) {
+        rec.status = "COMPLETED";
+        rec.current_step = 8;
+        rec.completed_by_principal_id = params[0];
+        rec.completed_at = new Date().toISOString();
+        rec.updated_at = new Date().toISOString();
+      } else {
+        rec.current_step = Number(params[0]);
+        rec.steps_completed = typeof params[1] === "string" ? JSON.parse(params[1]) : params[1];
+        rec.updated_at = new Date().toISOString();
+      }
+      return { rows: [rec], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("FROM TENANT_ONBOARDING")) {
+      let rows = Array.from(memDb.tenantOnboardings.values());
+      if (!this.opsMode) {
+        if (!this.tenantContext) return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
+        rows = rows.filter((o) => o.tenant_id === this.tenantContext);
+      } else if (upper.includes("WHERE TENANT_ID = $1") && params.length > 0) {
+        rows = rows.filter((o) => o.tenant_id === params[0]);
+      }
+      return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("INSERT INTO TENANT_OFFBOARDING_REQUEST")) {
+      const [id, tId, principalId, subject, reason, activeHoldsCount, retentionSnap, status] = params;
+      if (this.tenantContext && tId !== this.tenantContext) {
+        throw new Error("RLS WITH CHECK violation: cross-tenant offboarding request rejected");
+      }
+      const now = new Date().toISOString();
+      const rec = {
+        id,
+        tenant_id: tId,
+        requested_by_principal_id: principalId,
+        requested_by_subject: subject,
+        reason,
+        active_legal_holds_count: Number(activeHoldsCount ?? 0),
+        retention_classes_snapshot: typeof retentionSnap === "string" ? JSON.parse(retentionSnap) : (retentionSnap ?? []),
+        status: status || "REQUESTED",
+        created_at: now,
+        updated_at: now
+      };
+      memDb.tenantOffboardingRequests.set(id, rec);
+      return { rows: [rec], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("FROM TENANT_OFFBOARDING_REQUEST")) {
+      let rows = Array.from(memDb.tenantOffboardingRequests.values());
+      if (!this.opsMode) {
+        if (!this.tenantContext) return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
+        rows = rows.filter((o) => o.tenant_id === this.tenantContext);
+      } else if (upper.includes("WHERE TENANT_ID = $1") && params.length > 0) {
+        rows = rows.filter((o) => o.tenant_id === params[0]);
+      }
+      rows.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
       return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
     }
 

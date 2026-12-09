@@ -68,7 +68,7 @@ export async function runIndependentChallenge(
     if (!opts.quiet) console.log(...args);
   };
 
-  log("\x1b[36m=== Abate Stage B Item 4: Automated Independent Challenge Harness ===\x1b[0m");
+  log("\x1b[36m=== Abate Stage B Item 4: In-House Adversarial Challenge Harness (G8 External Review Remains Pending) ===\x1b[0m");
 
   const pgLive = await checkPgHealth().catch(() => false);
   await seedTwoTenants({ persistToPostgres: Boolean(pgLive) });

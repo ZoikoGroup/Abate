@@ -479,6 +479,18 @@ async function main() {
       // Unaffected generic workflow (e.g. evidence.export / lifecycle.retention) continues
       const genericDecision = featureAllowed("evidence.export", ent, resolved);
       assert.strictEqual(genericDecision.allowed, true, "Unaffected generic workflow must continue when an unrelated pack expires");
+
+      // Unrelated feature resolution must ignore expired pack scoped strictly to expPackKey
+      const unrelatedResolved = await resolvePolicy(tx, {
+        tenantId: tenantAId,
+        feature: "INTERVENTION_APPROVAL",
+        at: new Date("2026-06-01T00:00:00.000Z")
+      });
+      assert.strictEqual(
+        unrelatedResolved.restricted.includes(expPackKey),
+        false,
+        "Expired pack scoped to expPackKey must not restrict unrelated INTERVENTION_APPROVAL"
+      );
     });
   });
 

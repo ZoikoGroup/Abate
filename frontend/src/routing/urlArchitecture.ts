@@ -1427,6 +1427,7 @@ export interface ResolvedRoute {
     | "login"
     | "accept_invite"
     | "request_demo"
+    | "request_access"
     | "select_tenant"
     | "access_denied"
     | "demo_console"
@@ -1695,6 +1696,15 @@ export function resolveUrlPath(rawPathname: string): ResolvedRoute {
       noindex: false,
       title: "Request a Demo — Zoiko Abate",
       description: "Request a guided demo and governance scope review for Zoiko Abate."
+    };
+  }
+  if (normalized === "/request-access") {
+    return {
+      kind: "request_access",
+      canonicalPath: "/request-access",
+      noindex: false,
+      title: "Request Access — Zoiko Abate",
+      description: "Request approval-based pilot access to Zoiko Abate."
     };
   }
 

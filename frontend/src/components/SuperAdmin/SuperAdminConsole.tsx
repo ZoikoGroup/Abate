@@ -75,6 +75,7 @@ import {
   StepUpAuthDialog,
   FourEyesApprovalDialog
 } from "../Admin/AdminDialogs";
+import { AccessRequestQueuePanel } from "./AccessRequestQueuePanel";
 
 interface SuperAdminConsoleProps {
   adminToken: string;
@@ -87,6 +88,7 @@ interface SuperAdminConsoleProps {
 type AdminSection =
   | "overview"
   | "tenants"
+  | "access_requests"
   | "platform_users"
   | "approvals"
   | "users"
@@ -893,6 +895,7 @@ export function SuperAdminConsole({
         {([
           ["overview", "Platform Overview"],
           ["tenants", "Tenant Management"],
+          ["access_requests", "Access Requests"],
           ["platform_users", "Platform Users"],
           ["approvals", `Four-Eyes Approvals (${pendingApprovalCount})`],
           ["users", "Users & Access"],
@@ -950,6 +953,17 @@ export function SuperAdminConsole({
         )}
 
         <StateView state={viewState}>
+          {section === "access_requests" && (
+            <AccessRequestQueuePanel
+              adminToken={activeToken}
+              onRequireStepUp={() => {
+                setStepUpError(null);
+                setStepUpOpen(true);
+              }}
+              onTenantProvisioned={() => refreshAll()}
+            />
+          )}
+
           {section === "overview" && overview && (
             <section className="card">
               <h1>Platform Overview</h1>

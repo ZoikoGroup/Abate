@@ -23,6 +23,7 @@
     "test-super-admin": "tsx tools/test-super-admin.ts",
     "test-admin-matrix": "tsx tools/test-admin-matrix.ts",
     "test-auth-lifecycle": "tsx tools/test-auth-lifecycle.ts",
+    "test-registration-onboarding": "tsx tools/test-registration-onboarding.ts",
     "test-completion": "tsx tools/test-completion-gates.ts",
     "test-additive": "tsx tools/test-additive-updates.ts",
     "check:gates": "tsx tools/check-completion-gates.ts",

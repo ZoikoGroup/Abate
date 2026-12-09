@@ -39,9 +39,9 @@ const BANNED_RULES: BannedRule[] = [
   },
   {
     id: "NO_PRODUCTION_READY_CLAIM",
-    pattern: /\b(production[- ]ready|certified\s+compliant|legally\s+compliant)\b/i,
-    allowLinePattern: /\b(not|no|never|no claim of|does not claim|prohibit)\b.{0,40}\b(production[- ]ready|certified\s+compliant|legally\s+compliant)\b/i,
-    message: "Overclaiming production readiness or legal certification (G-33)"
+    pattern: /\b(production[- ]ready|production\s+release|certified\s+compliant|legally\s+compliant)\b/i,
+    allowLinePattern: /\b(not|no|never|no claim of|does not claim|prohibit|claims no)\b.{0,45}\b(production[- ]ready|production\s+release|certified\s+compliant|legally\s+compliant)\b/i,
+    message: "Overclaiming production readiness/release or legal certification; scope to pilot (G-33)"
   },
   {
     id: "NO_COMPLIANT_BADGE_OVERCLAIM",

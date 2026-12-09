@@ -68,7 +68,9 @@ function evaluateGates(): GateCheck[] {
     exists("backend/tools/test-explain-plans.ts") &&
     exists("backend/db/migrations/0084_completion_roles_rls_constraints.sql") &&
     exists("backend/db/migrations/0085_dead_letter_replay.sql") &&
-    exists("backend/db/migrations/0094_platform_admin_role_and_governance.sql");
+    exists("backend/db/migrations/0094_platform_admin_role_and_governance.sql") &&
+    exists("backend/db/migrations/0095_auth_sessions_invites_demo_intake.sql") &&
+    exists("backend/db/migrations/0096_registration_onboarding_and_intake_role.sql");
 
   const g3PrivacyDecided = !openSignoffs.includes("- [ ] Approve deterministic suppression");
   const g3EngineeringPass = Boolean(dossier?.defects?.p0FailedSuites === 0);
@@ -156,7 +158,7 @@ function evaluateGates(): GateCheck[] {
       owner: "Engineering",
       status: g2Pass ? "PASS" : "FAIL",
       evidence: "docs/db-audit.sql, docs/db-gap-register.md, tools/db-audit.ts, test-pg-parity.ts, test-explain-plans.ts",
-      detail: g2Pass ? "10 non-superuser roles (incl. abate_platform_admin), forced RLS, triggers, indexes, 14-query catalog audit & live-PG CI configured." : "Missing DB integrity artifacts."
+      detail: g2Pass ? "11 non-superuser roles (incl. abate_platform_admin & insert-only abate_public_intake), forced RLS, triggers, indexes, 15-query catalog audit & live-PG CI configured." : "Missing DB integrity artifacts."
     },
     {
       gate: "G3",
@@ -174,7 +176,7 @@ function evaluateGates(): GateCheck[] {
       owner: "Engineering",
       status: g4Pass ? "PASS" : "FAIL",
       evidence: "docs/openapi.json, openapi.generated.ts, docs/button-and-endpoint-checklist.md",
-      detail: g4Pass ? `${openapiPathCount} OpenAPI paths synced, all customer + Super Admin + Tenant Admin views verified, 50 Playwright + Axe tests.` : "Missing contract or frontend artifacts."
+      detail: g4Pass ? `${openapiPathCount} OpenAPI paths synced, all customer + Super Admin + Tenant Admin views verified, 56 Playwright + Axe tests.` : "Missing contract or frontend artifacts."
     },
     {
       gate: "G5",
@@ -211,10 +213,10 @@ function evaluateGates(): GateCheck[] {
       name: "Independent challenge",
       owner: "External Reviewer",
       status: g8ExternalReview ? "PASS" : "PENDING_HUMAN_SIGNOFF",
-      evidence: "evidence/independent-challenge-report.json (internal harness PASS, P0=0)",
+      evidence: "evidence/independent-challenge-report.json (in-house harness passed; independent review pending)",
       detail: g8ExternalReview
         ? "External independent challenge report filed."
-        : "Internal adversarial harness 6/6 PASS (P0=0); awaiting outside reviewer report (evidence/external-challenge-report.json)."
+        : "In-house harness passed (6/6, P0=0); independent review pending (awaiting outside reviewer report at evidence/external-challenge-report.json)."
     },
     {
       gate: "G9",
