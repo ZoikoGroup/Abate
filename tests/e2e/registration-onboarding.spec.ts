@@ -47,7 +47,7 @@ test.describe("Pilot Request Access, Email Verification, Admin Review & Guided O
     const verifyToken = resp.headers()["x-abate-dev-verify-token"];
     expect(verifyToken && verifyToken.length >= 20).toBeTruthy();
 
-    await expect(page.getByText("Check Your Email")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("Check Your Email", { exact: true })).toBeVisible({ timeout: 10_000 });
 
     // 2. Confirm verification code in POST JSON body via UI
     await page.getByLabel("Single-Use Verification Code").fill(verifyToken!);
@@ -94,15 +94,15 @@ test.describe("Pilot Request Access, Email Verification, Admin Review & Guided O
     // Open Tenant Admin -> Onboarding Wizard
     await page.locator("nav.tabs-navigation").getByRole("button", { name: "Tenant Admin", exact: true }).click();
     await page.getByRole("tab", { name: "Onboarding Wizard" }).click();
-    await expect(page.getByText("INGESTION LOCKED UNTIL COMPLETE")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("INGESTION LOCKED UNTIL COMPLETE", { exact: true })).toBeVisible({ timeout: 10_000 });
 
     const wizardAxe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
     expect(wizardAxe.violations.filter((v) => v.impact === "critical" || v.impact === "serious")).toEqual([]);
 
-    // Step through 1..7, accepting the 3 legal docs on Step 7, then save Step 8 and Complete Onboarding
+    // Step through 1..6 sequentially, confirming each step advances
     for (let step = 1; step <= 6; step++) {
       await page.getByRole("button", { name: /Save Step & Continue|Saved — Continue/i }).click();
-      await expect(page.getByText(/Saved onboarding progress/i)).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByText(`Saved onboarding progress (Step ${step + 1}).`, { exact: true })).toBeVisible({ timeout: 10_000 });
     }
     // Step 7: accept TERMS_OF_SERVICE, DPA, PRIVACY_NOTICE
     for (const docType of ["TERMS_OF_SERVICE", "DPA", "PRIVACY_NOTICE"]) {
@@ -110,10 +110,12 @@ test.describe("Pilot Request Access, Email Verification, Admin Review & Guided O
       await expect(page.getByText(new RegExp(`Recorded acceptance of ${docType}`, "i"))).toBeVisible({ timeout: 10_000 });
     }
     await page.getByRole("button", { name: /Save Step & Continue|Saved — Continue/i }).click();
+    await expect(page.getByRole("heading", { name: "8. Review & Activate" })).toBeVisible({ timeout: 10_000 });
     // Step 8: save step 8 & click Complete Onboarding
     await page.getByRole("button", { name: /Save Step & Continue|Saved — Continue/i }).click();
+    await expect(page.getByRole("button", { name: "Saved — Continue" })).toBeVisible({ timeout: 10_000 });
     await page.getByRole("button", { name: "Complete Onboarding & Unlock Ingestion" }).click();
-    await expect(page.getByText("INGESTION UNLOCKED")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("INGESTION UNLOCKED", { exact: true })).toBeVisible({ timeout: 10_000 });
 
     // Account & Sessions + Offboarding tabs render cleanly
     await page.getByRole("tab", { name: "Account & Sessions" }).click();
