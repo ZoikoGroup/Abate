@@ -478,6 +478,10 @@ async function main() {
     });
     assert.strictEqual(revRes.status, 200);
     assert.strictEqual(revRes.body.revoked, true);
+    await withTenant(provisionedTenantId, async (tx) => {
+      const audit = (await tx.q("SELECT command, resource_id FROM audit_event WHERE tenant_id = $1 AND command = 'account.session.revoke'", [provisionedTenantId])).rows;
+      assert.ok(audit.some((a: any) => a.resource_id === firstAdminSessionId), "Self-service session revoke must leave an audit_event");
+    });
 
     const offRes = await expressCall("POST", "/api/v2/tenant-admin/offboarding-requests", {
       token: tenantAdminToken,
@@ -487,6 +491,73 @@ async function main() {
     assert.strictEqual(offRes.status, 201);
     assert.strictEqual(offRes.body.workflow, "RETENTION_LEGAL_HOLD_TOMBSTONE");
     assert.strictEqual(offRes.body.status, "REQUESTED");
+  });
+
+
+  // ---------------------------------------------------------------------------
+  // TEST 11: Access-request state machine — a late verification click cannot revive a reviewed request, and an
+  // unverified email can never be approved (even via INFO_REQUESTED)
+  // ---------------------------------------------------------------------------
+  await runTest("Test 11: Verification cannot revive REJECTED requests; approval requires a verified email", async () => {
+    const mk = async (tag: string) => {
+      const org = `State Machine ${tag} ${uniq}`;
+      const r = await expressCall("POST", "/api/v2/public/access-requests", {
+        headers: { "x-abate-test-echo-token": "1" },
+        idempotencyKey: `ar-sm-${tag}-${uniq}`,
+        body: {
+          fullName: "Casey Morgan",
+          workEmail: `sm-${tag}-${uniq}@acme-legal.example`,
+          organisationName: org,
+          jobTitle: "Operations Director",
+          sizeBand: "50-249",
+          sectorInterest: "LEGAL",
+          country: "United Kingdom",
+          regionInterest: "eu-west-2",
+          consentPrivacy: true,
+          consentContact: true,
+          noEmployeeDataConfirmed: true
+        }
+      });
+      assert.strictEqual(r.status, 202);
+      const token = String(r.headers["x-abate-dev-verify-token"] || "");
+      assert.ok(token.length >= 20);
+      const list = await expressCall("GET", "/api/v2/admin/access-requests", { token: adminToken });
+      const item = list.body.items.find((i: any) => i.organisationName === org);
+      assert.ok(item, "request must be listed for review");
+      return { token, id: String(item.id) };
+    };
+    const act = (id: string, action: string, key: string, body: object) =>
+      expressCall("POST", `/api/v2/admin/access-requests/${id}/${action}`, {
+        token: adminToken,
+        headers: { "x-csrf-token": adminCsrf },
+        idempotencyKey: key,
+        body
+      });
+    const statusOf = async (id: string) =>
+      (await expressCall("GET", `/api/v2/admin/access-requests/${id}`, { token: adminToken })).body.status;
+
+    // (a) INFO_REQUESTED on a never-verified request must not be approvable
+    const a = await mk("a");
+    assert.strictEqual((await act(a.id, "request-info", `ri-${uniq}`, { reason: "Please confirm your organisation" })).status, 200);
+    const approveUnverified = await act(a.id, "approve", `ap-a-${uniq}`, { reason: "Trying to approve an unverified email" });
+    assert.strictEqual(approveUnverified.status, 409, "Approval must require a verified email");
+    assert.strictEqual(await statusOf(a.id), "INFO_REQUESTED");
+
+    // (b) Rejected request stays REJECTED when the (still valid) verification link is used afterwards
+    const b = await mk("b");
+    assert.strictEqual((await act(b.id, "reject", `rj-${uniq}`, { reason: "Not an eligible organisation" })).status, 200);
+    const late = await expressCall("POST", "/api/v2/public/email-verification/confirm", { body: { token: b.token } });
+    assert.strictEqual(late.status, 200);
+    assert.strictEqual(late.body.status, "REJECTED", "Verification response must not claim a rejected request is VERIFIED");
+    assert.strictEqual(await statusOf(b.id), "REJECTED", "A late verification click must not revive a rejected request");
+    const approveRejected = await act(b.id, "approve", `ap-b-${uniq}`, { reason: "Approving a rejected request" });
+    assert.strictEqual(approveRejected.status, 409);
+
+    // (c) Normal path still works: verify then approve
+    const c = await mk("c");
+    const ok = await expressCall("POST", "/api/v2/public/email-verification/confirm", { body: { token: c.token } });
+    assert.strictEqual(ok.body.status, "VERIFIED");
+    assert.strictEqual((await act(c.id, "approve", `ap-c-${uniq}`, { reason: "Verified and eligible pilot customer" })).status, 201);
   });
 
   assert.strictEqual(passed, total);

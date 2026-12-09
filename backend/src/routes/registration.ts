@@ -86,7 +86,22 @@ export function setPublicIntakeRateLimitsForTest(override: { ipPerWindow?: numbe
   intakeBuckets.clear();
 }
 
+const INTAKE_BUCKET_MAX = 50_000;
+
+// Drop expired windows so the map cannot grow without bound under a flood of distinct IPs / emails.
+function pruneIntakeBuckets(windowMs: number, now: number): void {
+  for (const [k, v] of intakeBuckets) {
+    if (now - v.start >= windowMs) intakeBuckets.delete(k);
+  }
+  // Still full of live windows: evict oldest-inserted entries (Map iterates in insertion order).
+  for (const k of intakeBuckets.keys()) {
+    if (intakeBuckets.size <= INTAKE_BUCKET_MAX) break;
+    intakeBuckets.delete(k);
+  }
+}
+
 function consumeIntakeBucket(key: string, limit: number, windowMs: number, now: number): { allowed: boolean; retryAfterSec: number } {
+  if (intakeBuckets.size >= INTAKE_BUCKET_MAX) pruneIntakeBuckets(windowMs, now);
   let b = intakeBuckets.get(key);
   if (!b || now - b.start >= windowMs) {
     b = { start: now, count: 0 };
@@ -354,6 +369,7 @@ export function registerRegistrationRoutes(app: Express): void {
       const input = ConfirmEmailVerificationBody.parse(req.body);
       const tokenHash = sha256Hex(input.token);
       const now = new Date();
+      let verifiedStatus = "VERIFIED";
 
       await withPlatformAdmin(async (tx) => {
         const tRes = await tx.q(
@@ -379,15 +395,25 @@ export function registerRegistrationRoutes(app: Express): void {
           throw new AppError("CONFLICT", "Verification code has already been used.");
         }
 
+        // Verifying an address only advances a request that is still waiting for verification. A request an operator
+        // has already rejected / asked for info on / approved must keep that status: otherwise a late click on an old
+        // link would turn a REJECTED request back into an approvable VERIFIED one.
+        const arRes = await tx.q(`SELECT id, status FROM access_request WHERE id = $1 FOR UPDATE`, [tok.access_request_id]);
+        const currentStatus = arRes.rows[0]?.status as string | undefined;
+        if (!currentStatus) {
+          throw new AppError("VALIDATION", "Verification code is invalid, expired, or has already been used.");
+        }
+        const nextStatus: string = currentStatus === "PENDING_VERIFICATION" ? "VERIFIED" : currentStatus;
         await tx.q(
           `UPDATE access_request SET status = $1, email_verified_at = now(), updated_at = now() WHERE id = $2`,
-          ["VERIFIED", tok.access_request_id]
+          [nextStatus, tok.access_request_id]
         );
+        verifiedStatus = nextStatus;
       });
 
       res.status(200).json({
         verified: true,
-        status: "VERIFIED",
+        status: verifiedStatus,
         message: "Email verified. Our onboarding team will review your pilot access request."
       });
     } catch (err) {
@@ -484,7 +510,9 @@ export function registerRegistrationRoutes(app: Express): void {
       const requestId = String(res.locals.requestId || "");
 
       const outcome = await withPlatformAdmin(async (tx) => {
-        const rRes = await tx.q(`SELECT * FROM access_request WHERE id = $1`, [reqId]);
+        // FOR UPDATE: two concurrent approvals of the same request must serialize, otherwise both see VERIFIED and
+        // each provisions a tenant (the loser's tenant is left orphaned).
+        const rRes = await tx.q(`SELECT * FROM access_request WHERE id = $1 FOR UPDATE`, [reqId]);
         if (!rRes.rowCount || rRes.rowCount === 0) {
           throw new AppError("NOT_FOUND", "Access request not found.");
         }
@@ -511,10 +539,12 @@ export function registerRegistrationRoutes(app: Express): void {
           };
         }
 
-        if (ar.status !== "VERIFIED" && ar.status !== "INFO_REQUESTED") {
+        // INFO_REQUESTED can be set on a request whose email was never verified, so the status alone is not proof
+        // that the requester controls the address the first-admin invite is sent to.
+        if ((ar.status !== "VERIFIED" && ar.status !== "INFO_REQUESTED") || !ar.email_verified_at) {
           throw new AppError(
             "CONFLICT",
-            `Access request must be VERIFIED before approval (current status: ${ar.status}).`
+            `Access request must have a verified email before approval (current status: ${ar.status}).`
           );
         }
 
@@ -818,6 +848,9 @@ export function registerRegistrationRoutes(app: Express): void {
             throw new AppError("NOT_FOUND", "Legal document version not found.");
           }
           const tv = tvRes.rows[0];
+          if (tv.status === "SUPERSEDED") {
+            throw new AppError("CONFLICT", "This legal document version has been superseded. Accept the current version instead.");
+          }
           const accId = crypto.randomUUID();
           const ins = await tx.q(
             `INSERT INTO terms_acceptance (
@@ -1133,10 +1166,20 @@ export function registerRegistrationRoutes(app: Express): void {
           throw new AppError("NOT_FOUND", "Session not found.");
         }
         const nowIso = new Date().toISOString();
-        await tx.q(
+        const upd = await tx.q(
           `UPDATE auth_session SET revoked_at = $1, revoked_reason = $2, refresh_token_hash = NULL WHERE id = $3 AND revoked_at IS NULL`,
           [nowIso, "USER_REVOKED", sessionId]
         );
+        if ((upd.rowCount ?? 0) > 0) {
+          await tx.q(
+            `INSERT INTO audit_event (tenant_id, actor_id, purpose, command, resource_type, resource_id, resource_version, result, evidence_refs)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            [
+              who.tenantId, actor.principalId, who.purpose, "account.session.revoke", "auth_session", sessionId, 1, "SUCCESS",
+              JSON.stringify(["revoked:server_session", `current:${Boolean(who.sessionId && who.sessionId === sessionId)}`])
+            ]
+          );
+        }
         return { id: sessionId, revoked: true, revokedAt: nowIso };
       });
       res.status(200).json(out);
@@ -1197,7 +1240,8 @@ export function registerRegistrationRoutes(app: Express): void {
             `SELECT data_category, retention_days, status FROM retention_class WHERE tenant_id = $1`,
             [who.tenantId]
           );
-          const retentionSnap = rcRes.rows.map((c: any) => ({
+          // retention_class keeps superseded versions; only the ACTIVE row per category describes current retention.
+          const retentionSnap = rcRes.rows.filter((c: any) => c.status === "ACTIVE").map((c: any) => ({
             dataClass: c.data_category || c.data_class || "WORK_FACT",
             minDays: Number(c.retention_days ?? c.min_days ?? 0),
             maxDays: Number(c.retention_days ?? c.max_days ?? 0)
