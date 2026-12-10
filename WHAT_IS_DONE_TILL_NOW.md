@@ -74,7 +74,7 @@ To date, **Phase 0 (Foundation)**, **Phase 1 (Tenancy, Identity, Outbox & Audit)
     }
   }
   ```
-- **Dual-Engine DB Client:** Built `withTenant(pool, tenantId, role, runInTx)` supporting both production PostgreSQL clusters (using `SET LOCAL abate.current_tenant_id`) and an in-memory transactional database engine for lightning-fast unit and boundary testing.
+- **Dual-Engine DB Client:** Built `withTenant(pool, tenantId, role, runInTx)` supporting both production PostgreSQL clusters (using `set_config('app.tenant_id', $1, true)`) and an in-memory transactional database engine for lightning-fast unit and boundary testing.
 
 ---
 
