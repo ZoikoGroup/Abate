@@ -5,7 +5,8 @@
 // minimization rules, not regulatory claims.
 // NOT authored here: statutory citations, retention durations, and shift-pattern thresholds for clinical
 // rotas. Those come from the Legal & Policy Lead. Until they are supplied the pack stays PREVIEW:
-// it is selectable, it is not claimed as launched, and the neutral ISO 45003 wording applies.
+// tenants cannot select it (outside test environments), it is not claimed as launched, and the neutral
+// ISO 45003 wording applies.
 //
 // The fatigue rule below is the neutral default (3 consecutive evenings past 20:00 UTC). Clinical night-shift
 // patterns differ from office patterns, so treat it as a placeholder pending that review.

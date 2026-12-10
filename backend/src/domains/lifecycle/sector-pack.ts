@@ -226,8 +226,10 @@ export function validateSectorPack(content: any): void {
 /**
  * BASELINE: the neutral core profile, always present, never matched by binding.
  * LAUNCHED: a commercial pack tenants may be onboarded on. Its regulatory content has been approved.
- * PREVIEW: a real sector pack whose regulatory content is pending policy review. Selectable, never claimed as launched.
- * FIXTURE: portability test pack, selectable but not claimed as launched.
+ * PREVIEW: a real sector pack whose regulatory content is pending policy review. Not selectable by tenants, never claimed as launched.
+ * FIXTURE: portability test pack. Not selectable by tenants, never claimed as launched.
+ * Only BASELINE and LAUNCHED packs can be set for a tenant. Outside hardened environments,
+ * ABATE_ALLOW_PREVIEW_PACK_TESTS=1 lets the API accept PREVIEW and FIXTURE packs for testing.
  */
 export type SectorPackStatus = "BASELINE" | "LAUNCHED" | "PREVIEW" | "FIXTURE";
 
