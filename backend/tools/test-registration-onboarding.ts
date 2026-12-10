@@ -560,11 +560,48 @@ async function main() {
   // TEST 12: Prompt A #1 — Verification & invitation tokens never leak in HTTP responses outside APP_ENV=test
   // ---------------------------------------------------------------------------
   await runTest("Test 12: Verification and invitation tokens never appear in API responses outside APP_ENV=test", async () => {
-    const prevEnv = process.env.APP_ENV;
+    const savedEnvKeys = [
+      "APP_ENV",
+      "AUTH_SECRET",
+      "SUPPORT_AUTH_SECRET",
+      "ACTION_GRANT_SECRET",
+      "PSEUDONYM_SECRET",
+      "OBJECT_STORE_MODE",
+      "OBJECT_STORE_ENDPOINT",
+      "OBJECT_STORE_ACCESS_KEY",
+      "OBJECT_STORE_SECRET_KEY",
+      "OIDC_PUBLIC_KEY_PEM"
+    ] as const;
+    const savedEnv: Record<string, string | undefined> = {};
+    for (const k of savedEnvKeys) savedEnv[k] = process.env[k];
+
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const stagingPublicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+
+    const applyStagingEnv = () => {
+      process.env.APP_ENV = "staging";
+      process.env.AUTH_SECRET = "staging_test_auth_secret_32chars_min_alpha";
+      process.env.SUPPORT_AUTH_SECRET = "staging_test_support_secret_32chars_min_beta";
+      process.env.ACTION_GRANT_SECRET = "staging_test_action_secret_32chars_min_gamma";
+      process.env.PSEUDONYM_SECRET = "staging_test_pseudo_secret_32chars_min_delta";
+      process.env.OBJECT_STORE_MODE = "s3";
+      process.env.OBJECT_STORE_ENDPOINT = "http://127.0.0.1:9000";
+      process.env.OBJECT_STORE_ACCESS_KEY = "staging_test_access_key_1234";
+      process.env.OBJECT_STORE_SECRET_KEY = "staging_test_object_secret_32chars_min_eps";
+      process.env.OIDC_PUBLIC_KEY_PEM = stagingPublicPem;
+      resetConfigCache();
+      resetOidcKeyCache();
+    };
+
     try {
       const envList = pgLive ? (["local", "staging"] as const) : (["local"] as const);
       for (const nonTestEnv of envList) {
-        process.env.APP_ENV = nonTestEnv;
+        if (nonTestEnv === "staging") {
+          applyStagingEnv();
+        } else {
+          process.env.APP_ENV = "local";
+          resetConfigCache();
+        }
         const probeRes = await expressCall("POST", "/api/v2/public/access-requests", {
           idempotencyKey: `nontest-ar-${nonTestEnv}-${uniq}`,
           headers: { "x-abate-test-echo-token": "1", "x-forwarded-for": `198.51.100.${nonTestEnv === "local" ? 50 : 51}` },
@@ -605,120 +642,113 @@ async function main() {
       });
       assert.ok(provisionedOrgId, "Expected provisioned root organization ID");
 
-      const prevOidcPem = process.env.OIDC_PUBLIC_KEY_PEM;
-      try {
-        for (const nonTestEnv of inviteCheckEnvs) {
-          process.env.APP_ENV = nonTestEnv;
-          let activeAdminToken = adminToken;
-          let activeTenantAdminToken = tenantAdminToken;
+      for (const nonTestEnv of inviteCheckEnvs) {
+        let activeAdminToken = adminToken;
+        let activeTenantAdminToken = tenantAdminToken;
 
-          if (nonTestEnv === "staging") {
-            const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
-            process.env.OIDC_PUBLIC_KEY_PEM = publicKey.export({ type: "spki", format: "pem" }).toString();
-            resetConfigCache();
-            resetOidcKeyCache();
+        if (nonTestEnv === "staging") {
+          applyStagingEnv();
 
-            // Confirm HS256 dev tokens fail closed (401) in staging
-            const devRejected = await expressCall("POST", "/api/v2/admin/tenants", {
-              token: adminToken,
-              idempotencyKey: `staging-dev-reject-${uniq}`,
-              headers: { "x-csrf-token": adminCsrf },
-              body: { name: "Should Reject", region: "eu-west-2", sectorKey: "GENERIC", reason: "Staging dev token check" }
-            });
-            assert.strictEqual(devRejected.status, 401, "HS256 dev token must be refused (401) in APP_ENV=staging");
-
-            const liveCfg = loadConfig();
-            const nowSec = Math.floor(Date.now() / 1000);
-            activeAdminToken = jwt.sign(
-              {
-                sub: "oidc|staging-super-admin",
-                email: "staging.admin@zoikoabate.dev",
-                role: "SUPER_ADMIN",
-                scope: SUPER_ADMIN_SCOPE,
-                amr: ["pwd", "mfa"],
-                auth_time: nowSec
-              },
-              privateKey,
-              {
-                algorithm: "RS256",
-                issuer: liveCfg.authIssuer,
-                audience: `${liveCfg.authAudience}:support`,
-                expiresIn: 600
-              }
-            );
-            activeTenantAdminToken = jwt.sign(
-              {
-                sub: workEmail,
-                tenant_id: provisionedTenantId,
-                role: "EMPLOYER_ADMIN",
-                amr: ["pwd", "mfa"],
-                auth_time: nowSec
-              },
-              privateKey,
-              {
-                algorithm: "RS256",
-                issuer: liveCfg.authIssuer,
-                audience: liveCfg.authAudience,
-                expiresIn: 600
-              }
-            );
-          } else {
-            resetConfigCache();
-          }
-
-          const adminCreateTenant = await expressCall("POST", "/api/v2/admin/tenants", {
-            token: activeAdminToken,
-            idempotencyKey: `nontest-tenant-${nonTestEnv}-${uniq}`,
+          // Confirm HS256 dev tokens fail closed (401) in staging
+          const devRejected = await expressCall("POST", "/api/v2/admin/tenants", {
+            token: adminToken,
+            idempotencyKey: `staging-dev-reject-${uniq}`,
             headers: { "x-csrf-token": adminCsrf },
-            body: {
-              name: `Non-Test Token Isolation Org ${nonTestEnv} ${uniq}`,
-              region: "eu-west-2",
-              sectorKey: "GENERIC",
-              firstAdminEmail: `nontest-admin-${nonTestEnv}-${uniq}@example-corp.example`,
-              reason: "Verify bootstrap inviteToken is omitted outside APP_ENV=test"
-            }
+            body: { name: "Should Reject", region: "eu-west-2", sectorKey: "GENERIC", reason: "Staging dev token check" }
           });
-          assert.strictEqual(adminCreateTenant.status, 201);
-          assert.ok(adminCreateTenant.body.bootstrapInvite, "Expected bootstrapInvite metadata");
-          assert.strictEqual(
-            adminCreateTenant.body.bootstrapInvite.inviteToken,
-            undefined,
-            `bootstrapInvite.inviteToken must be omitted in APP_ENV=${nonTestEnv}`
-          );
+          assert.strictEqual(devRejected.status, 401, "HS256 dev token must be refused (401) in APP_ENV=staging");
 
-          const tenantInviteNonTest = await expressCall("POST", "/api/v2/tenant-admin/invitations", {
-            token: activeTenantAdminToken,
-            idempotencyKey: `nontest-mem-inv-${nonTestEnv}-${uniq}`,
-            body: {
-              organizationId: provisionedOrgId,
-              email: `nontest-member-${nonTestEnv}-${uniq}@example-corp.example`,
-              domainRole: "RISK_OWNER",
-              reason: "Verify member inviteToken is omitted outside APP_ENV=test"
+          const liveCfg = loadConfig();
+          const nowSec = Math.floor(Date.now() / 1000);
+          activeAdminToken = jwt.sign(
+            {
+              sub: "oidc|staging-super-admin",
+              email: "staging.admin@zoikoabate.dev",
+              role: "SUPER_ADMIN",
+              scope: SUPER_ADMIN_SCOPE,
+              amr: ["pwd", "mfa"],
+              auth_time: nowSec
+            },
+            privateKey,
+            {
+              algorithm: "RS256",
+              issuer: liveCfg.authIssuer,
+              audience: `${liveCfg.authAudience}:support`,
+              expiresIn: 600
             }
-          });
-          assert.strictEqual(
-            tenantInviteNonTest.status,
-            201,
-            `Expected 201 Created from POST /api/v2/tenant-admin/invitations, got ${tenantInviteNonTest.status}`
           );
-          assert.strictEqual(
-            tenantInviteNonTest.body.inviteToken,
-            undefined,
-            `member inviteToken must be omitted in APP_ENV=${nonTestEnv}`
+          activeTenantAdminToken = jwt.sign(
+            {
+              sub: workEmail,
+              tenant_id: provisionedTenantId,
+              role: "EMPLOYER_ADMIN",
+              amr: ["pwd", "mfa"],
+              auth_time: nowSec
+            },
+            privateKey,
+            {
+              algorithm: "RS256",
+              issuer: liveCfg.authIssuer,
+              audience: liveCfg.authAudience,
+              expiresIn: 600
+            }
           );
+        } else {
+          process.env.APP_ENV = "local";
+          resetConfigCache();
         }
-      } finally {
-        if (prevOidcPem === undefined) delete process.env.OIDC_PUBLIC_KEY_PEM;
-        else process.env.OIDC_PUBLIC_KEY_PEM = prevOidcPem;
-        resetConfigCache();
-        resetOidcKeyCache();
+
+        const adminCreateTenant = await expressCall("POST", "/api/v2/admin/tenants", {
+          token: activeAdminToken,
+          idempotencyKey: `nontest-tenant-${nonTestEnv}-${uniq}`,
+          headers: { "x-csrf-token": adminCsrf },
+          body: {
+            name: `Non-Test Token Isolation Org ${nonTestEnv} ${uniq}`,
+            region: "eu-west-2",
+            sectorKey: "GENERIC",
+            firstAdminEmail: `nontest-admin-${nonTestEnv}-${uniq}@example-corp.example`,
+            reason: "Verify bootstrap inviteToken is omitted outside APP_ENV=test"
+          }
+        });
+        assert.strictEqual(adminCreateTenant.status, 201);
+        assert.ok(adminCreateTenant.body.bootstrapInvite, "Expected bootstrapInvite metadata");
+        assert.strictEqual(
+          adminCreateTenant.body.bootstrapInvite.inviteToken,
+          undefined,
+          `bootstrapInvite.inviteToken must be omitted in APP_ENV=${nonTestEnv}`
+        );
+
+        const tenantInviteNonTest = await expressCall("POST", "/api/v2/tenant-admin/invitations", {
+          token: activeTenantAdminToken,
+          idempotencyKey: `nontest-mem-inv-${nonTestEnv}-${uniq}`,
+          body: {
+            organizationId: provisionedOrgId,
+            email: `nontest-member-${nonTestEnv}-${uniq}@example-corp.example`,
+            domainRole: "RISK_OWNER",
+            reason: "Verify member inviteToken is omitted outside APP_ENV=test"
+          }
+        });
+        assert.strictEqual(
+          tenantInviteNonTest.status,
+          201,
+          `Expected 201 Created from POST /api/v2/tenant-admin/invitations, got ${tenantInviteNonTest.status}`
+        );
+        assert.strictEqual(
+          tenantInviteNonTest.body.inviteToken,
+          undefined,
+          `member inviteToken must be omitted in APP_ENV=${nonTestEnv}`
+        );
       }
       console.log(
         `    [Test 12 mode] pgLive=${pgLive} -> verified HTTP token omission in: ${inviteCheckEnvs.join(", ")}`
       );
     } finally {
-      if (prevEnv === undefined) delete process.env.APP_ENV;
-      else process.env.APP_ENV = prevEnv;
+      for (const k of savedEnvKeys) {
+        if (savedEnv[k] === undefined) delete process.env[k];
+        else process.env[k] = savedEnv[k];
+      }
+      resetConfigCache();
+      resetOidcKeyCache();
     }
   });
 
