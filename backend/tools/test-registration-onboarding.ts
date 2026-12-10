@@ -570,7 +570,12 @@ async function main() {
       "OBJECT_STORE_ENDPOINT",
       "OBJECT_STORE_ACCESS_KEY",
       "OBJECT_STORE_SECRET_KEY",
-      "OIDC_PUBLIC_KEY_PEM"
+      "OIDC_PUBLIC_KEY_PEM",
+      "DATABASE_URL_MIGRATOR",
+      "DATABASE_URL_APP",
+      "DATABASE_URL_WORKER",
+      "DATABASE_URL_PLATFORM_ADMIN",
+      "DATABASE_URL_PUBLIC_INTAKE"
     ] as const;
     const savedEnv: Record<string, string | undefined> = {};
     for (const k of savedEnvKeys) savedEnv[k] = process.env[k];
@@ -589,6 +594,18 @@ async function main() {
       process.env.OBJECT_STORE_ACCESS_KEY = "staging_test_access_key_1234";
       process.env.OBJECT_STORE_SECRET_KEY = "staging_test_object_secret_32chars_min_eps";
       process.env.OIDC_PUBLIC_KEY_PEM = stagingPublicPem;
+      for (const dbKey of [
+        "DATABASE_URL_MIGRATOR",
+        "DATABASE_URL_APP",
+        "DATABASE_URL_WORKER",
+        "DATABASE_URL_PLATFORM_ADMIN",
+        "DATABASE_URL_PUBLIC_INTAKE"
+      ] as const) {
+        const cur = savedEnv[dbKey];
+        if (cur && !cur.includes("application_name=")) {
+          process.env[dbKey] = `${cur}${cur.includes("?") ? "&" : "?"}application_name=abate_staging_test`;
+        }
+      }
       resetConfigCache();
       resetOidcKeyCache();
     };
