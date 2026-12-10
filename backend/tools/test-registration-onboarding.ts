@@ -562,6 +562,7 @@ async function main() {
   await runTest("Test 12: Verification and invitation tokens never appear in API responses outside APP_ENV=test", async () => {
     const savedEnvKeys = [
       "APP_ENV",
+      "ABATE_DISABLE_DEV_TOKEN",
       "AUTH_SECRET",
       "SUPPORT_AUTH_SECRET",
       "ACTION_GRANT_SECRET",
@@ -674,39 +675,50 @@ async function main() {
       assert.strictEqual(isHardenedEnv(stagingCfg.appEnv), true);
       assert.strictEqual(isDevTokenEnabled(stagingCfg), false);
 
-      // Verify inviteToken is omitted from HTTP responses outside APP_ENV=test (local always; staging with RS256 OIDC when PG live)
-      const inviteCheckEnvs = pgLive ? (["local", "staging"] as const) : (["local"] as const);
+      // Verify inviteToken is omitted from HTTP responses outside APP_ENV=test:
+      // - "local" (standard non-test dev mode)
+      // - "oidc-hardened" (ABATE_DISABLE_DEV_TOKEN=1 with RS256 OIDC, runs in BOTH local memDb and live PG)
+      // - "staging" (full APP_ENV=staging with RS256 OIDC on live PG)
+      const inviteCheckModes = pgLive
+        ? (["local", "staging"] as const)
+        : (["local", "oidc-hardened"] as const);
       const provisionedOrgId = await withPlatformAdmin(async (tx) => {
         const orgRow = await tx.q(`SELECT id FROM organization WHERE tenant_id = $1 LIMIT 1`, [provisionedTenantId]);
         return String(orgRow.rows[0]?.id || "");
       });
       assert.ok(provisionedOrgId, "Expected provisioned root organization ID");
 
-      for (const nonTestEnv of inviteCheckEnvs) {
+      for (const nonTestEnv of inviteCheckModes) {
         let activeAdminToken = adminToken;
         let activeTenantAdminToken = tenantAdminToken;
 
-        if (nonTestEnv === "staging") {
-          applyStagingEnv();
+        if (nonTestEnv === "staging" || nonTestEnv === "oidc-hardened") {
+          if (nonTestEnv === "staging") {
+            applyStagingEnv();
+          } else {
+            process.env.APP_ENV = "local";
+            process.env.ABATE_DISABLE_DEV_TOKEN = "1";
+            process.env.OIDC_PUBLIC_KEY_PEM = stagingPublicPem;
+            resetConfigCache();
+            resetOidcKeyCache();
+          }
 
-          // Confirm HS256 dev tokens fail closed (401) in staging
+          // Confirm HS256 dev tokens fail closed (401) when dev tokens are disabled
           const devRejected = await expressCall("POST", "/api/v2/admin/tenants", {
             token: adminToken,
-            idempotencyKey: `staging-dev-reject-${uniq}`,
+            idempotencyKey: `staging-dev-reject-${nonTestEnv}-${uniq}`,
             headers: { "x-csrf-token": adminCsrf },
-            body: { name: "Should Reject", region: "eu-west-2", sectorKey: "GENERIC", reason: "Staging dev token check" }
+            body: { name: "Should Reject", region: "eu-west-2", sectorKey: "GENERIC", reason: "Hardened dev token check" }
           });
-          assert.strictEqual(devRejected.status, 401, "HS256 dev token must be refused (401) in APP_ENV=staging");
+          assert.strictEqual(devRejected.status, 401, `HS256 dev token must be refused (401) in mode=${nonTestEnv}`);
 
           const liveCfg = loadConfig();
           const nowSec = Math.floor(Date.now() / 1000);
           activeAdminToken = jwt.sign(
             {
-              sub: "oidc|staging-super-admin",
-              email: "staging.admin@zoikoabate.dev",
-              role: "SUPER_ADMIN",
+              sub: "alice.oidc@zoikoabate.dev",
               scope: SUPER_ADMIN_SCOPE,
-              amr: ["pwd", "mfa"],
+              amr: ["mfa", "hwk"],
               auth_time: nowSec
             },
             privateKey,
@@ -714,7 +726,7 @@ async function main() {
               algorithm: "RS256",
               issuer: liveCfg.authIssuer,
               audience: `${liveCfg.authAudience}:support`,
-              expiresIn: 600
+              expiresIn: "15m"
             }
           );
           activeTenantAdminToken = jwt.sign(
@@ -722,7 +734,7 @@ async function main() {
               sub: workEmail,
               tenant_id: provisionedTenantId,
               role: "EMPLOYER_ADMIN",
-              amr: ["pwd", "mfa"],
+              amr: ["mfa", "hwk"],
               auth_time: nowSec
             },
             privateKey,
@@ -730,11 +742,12 @@ async function main() {
               algorithm: "RS256",
               issuer: liveCfg.authIssuer,
               audience: liveCfg.authAudience,
-              expiresIn: 600
+              expiresIn: "15m"
             }
           );
         } else {
           process.env.APP_ENV = "local";
+          delete process.env.ABATE_DISABLE_DEV_TOKEN;
           resetConfigCache();
         }
 
@@ -750,12 +763,16 @@ async function main() {
             reason: "Verify bootstrap inviteToken is omitted outside APP_ENV=test"
           }
         });
-        assert.strictEqual(adminCreateTenant.status, 201);
+        assert.strictEqual(
+          adminCreateTenant.status,
+          201,
+          `Expected 201 from POST /api/v2/admin/tenants in mode=${nonTestEnv}, got ${adminCreateTenant.status}: ${adminCreateTenant.raw}`
+        );
         assert.ok(adminCreateTenant.body.bootstrapInvite, "Expected bootstrapInvite metadata");
         assert.strictEqual(
           adminCreateTenant.body.bootstrapInvite.inviteToken,
           undefined,
-          `bootstrapInvite.inviteToken must be omitted in APP_ENV=${nonTestEnv}`
+          `bootstrapInvite.inviteToken must be omitted in mode=${nonTestEnv}`
         );
 
         const tenantInviteNonTest = await expressCall("POST", "/api/v2/tenant-admin/invitations", {
@@ -771,16 +788,16 @@ async function main() {
         assert.strictEqual(
           tenantInviteNonTest.status,
           201,
-          `Expected 201 Created from POST /api/v2/tenant-admin/invitations, got ${tenantInviteNonTest.status}`
+          `Expected 201 Created from POST /api/v2/tenant-admin/invitations in mode=${nonTestEnv}, got ${tenantInviteNonTest.status}: ${tenantInviteNonTest.raw}`
         );
         assert.strictEqual(
           tenantInviteNonTest.body.inviteToken,
           undefined,
-          `member inviteToken must be omitted in APP_ENV=${nonTestEnv}`
+          `member inviteToken must be omitted in mode=${nonTestEnv}`
         );
       }
       console.log(
-        `    [Test 12 mode] pgLive=${pgLive} -> verified HTTP token omission in: ${inviteCheckEnvs.join(", ")}`
+        `    [Test 12 mode] pgLive=${pgLive} -> verified HTTP token omission in: ${inviteCheckModes.join(", ")}`
       );
     } finally {
       for (const k of savedEnvKeys) {
