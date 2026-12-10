@@ -84,8 +84,33 @@ const DOMAIN_ROLES = [
   "WORKER_REP"
 ] as const;
 
+/** Plain-language name and one-line duty for each role, written to match PERMISSION_REGISTRY in backend/src/domains/tenant/auth.ts. */
+const ROLE_INFO: Record<string, { label: string; duty: string }> = {
+  EMPLOYER_ADMIN: { label: "Employer Admin", duty: "Manages people, invitations and teams. Cannot approve hazards or controls." },
+  RISK_OWNER: { label: "Risk Owner", duty: "Owns workplace risk: records hazards, decides on them and approves controls." },
+  CONTROL_OWNER: { label: "Control Owner", duty: "Creates controls (the fixes for a hazard) and proposes actions." },
+  APPROVER: { label: "Approver", duty: "Approves controls and decides on hazards." },
+  REVIEWER: { label: "Reviewer", duty: "Records hazards and checks that controls worked." },
+  IMPLEMENTATION_OWNER: { label: "Implementation Owner", duty: "Puts approved controls into practice." },
+  DPO: { label: "Data Protection Officer", duty: "Looks after personal data: retention, legal holds and erasure requests." },
+  PRIVACY_OFFICER: { label: "Privacy Officer", duty: "Handles retention, legal holds and erasure requests." },
+  VIEWER: { label: "Viewer", duty: "Can read records. Cannot change anything." },
+  WORKER_REP: { label: "Worker Representative", duty: "Represents workers and can read records." },
+  INGESTION_OPERATOR: { label: "Data Import Operator", duty: "Imports work data from connected systems." },
+  MEMBER: { label: "Team Member", duty: "Part of the team. No admin powers; counted only in team-level figures, never individually." }
+};
+const roleLabel = (role: string) => ROLE_INFO[role]?.label ?? role;
+
 const fmt = (iso: string | null | undefined) =>
   iso ? new Date(iso).toISOString().slice(0, 19).replace("T", " ") + " UTC" : "—";
+/** A date a person can read at a glance, such as "2 Dec 2025". The exact UTC time stays in the tooltip via fmt. */
+const fmtDay = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+/** "auth0|user-123" -> { name: "user-123", provider: "auth0" }. */
+const splitSubject = (subject: string) => {
+  const bar = subject.indexOf("|");
+  return bar > 0 ? { name: subject.slice(bar + 1), provider: subject.slice(0, bar) } : { name: subject, provider: null };
+};
 const newKey = () => `idem-${crypto.randomUUID()}`;
 
 export function TenantAdminTab({
@@ -475,12 +500,33 @@ export function TenantAdminTab({
         <StateView state={viewState}>
           {section === "users" && (
             <section>
-              <h3>Tenant Users &amp; Effective-Dated Role Memberships</h3>
+              <h3>People &amp; Roles</h3>
+              <p className="card-desc" style={{ marginBottom: "0.75rem" }}>
+                Everyone who belongs to this workspace, what they are allowed to do, and since when.
+                {" "}{users.length} {users.length === 1 ? "person" : "people"}
+                {" · "}{users.filter((u) => u.active).length} can sign in
+                {" · "}{users.filter((u) => u.hasApprovalAuthorityNow).length} can approve hazards and controls.
+              </p>
               {!canManageUsers && (
                 <div className="callout-info" style={{ marginBottom: "1rem" }}>
-                  Read-only view: switch to <code>EMPLOYER_ADMIN</code> to assign or end memberships or deactivate users.
+                  You can view this list but not change it. Only an <strong>Employer Admin</strong> can give or end roles, sign people out, or deactivate accounts.
                 </div>
               )}
+
+              <details style={{ marginBottom: "1rem" }}>
+                <summary style={{ cursor: "pointer", fontWeight: 600 }}>How to read this table</summary>
+                <ul style={{ margin: "0.5rem 0 0 1.25rem", lineHeight: 1.6 }}>
+                  <li><strong>Person</strong>: the login ID from your company sign-in. A service account is a system, not a person.</li>
+                  <li><strong>Can sign in?</strong>: a deactivated account cannot sign in, but its past actions stay in the audit log.</li>
+                  <li><strong>Can approve?</strong>: only a Risk Owner or Approver can approve hazards and controls. Being an admin does not give this power.</li>
+                  <li><strong>Role</strong>: what the person does here and the dates it applies. "Since" with no end date means the role is ongoing. Ended roles stay listed so the history is never lost.</li>
+                </ul>
+                <ul style={{ margin: "0.5rem 0 0 1.25rem", lineHeight: 1.6 }}>
+                  {Object.entries(ROLE_INFO).map(([code, info]) => (
+                    <li key={code}><strong>{info.label}</strong>: {info.duty}</li>
+                  ))}
+                </ul>
+              </details>
 
               {canManageUsers && (
                 <form onSubmit={handleAssignRole} style={{ display: "grid", gridTemplateColumns: "1.5fr 1.2fr 1fr 1fr 1fr 1.5fr auto", gap: "0.5rem", alignItems: "end", marginBottom: "1.25rem" }}>
@@ -497,7 +543,7 @@ export function TenantAdminTab({
                   <div>
                     <label htmlFor="ta-role-name" className="context-label">Role</label>
                     <select id="ta-role-name" className="select-control" style={{ width: "100%" }} value={roleName} onChange={(e) => setRoleName(e.target.value)}>
-                      {DOMAIN_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                      {DOMAIN_ROLES.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
                     </select>
                   </div>
                   <div>
@@ -518,27 +564,52 @@ export function TenantAdminTab({
 
               <table className="data-table">
                 <thead>
-                  <tr><th>Subject</th><th>Account Status</th><th>Approval Authority</th><th>Effective-Dated Memberships</th><th>Account Action</th></tr>
+                  <tr><th>Person</th><th>Can sign in?</th><th>Can approve?</th><th>Role</th><th>Actions</th></tr>
                 </thead>
                 <tbody>
-                  {users.map((u) => (
+                  {users.map((u) => {
+                    const { name, provider } = splitSubject(u.externalSubject);
+                    return (
                     <tr key={u.principalId}>
-                      <td className="monospace-badge">{u.externalSubject}<br /><small>{u.kind} · v{u.version}</small></td>
-                      <td><span className={`badge ${u.active ? "badge-success" : "badge-dark"}`}>{u.active ? "ACTIVE" : "DEACTIVATED"}</span></td>
-                      <td>
-                        <span className={`badge ${u.hasApprovalAuthorityNow ? "badge-aubergine" : "badge-dark"}`}>
-                          {u.hasApprovalAuthorityNow ? `YES (${u.activeApproverRoles.join(", ")})` : "NO"}
-                        </span>
+                      <td title={`${u.externalSubject} (record version ${u.version})`}>
+                        <code>{name}</code>
+                        <br />
+                        <small style={{ color: "var(--muted-text)" }}>
+                          {u.kind === "WORKLOAD" ? "Service account (a system, not a person)" : provider ? `Signs in with ${provider}` : "Person"}
+                        </small>
                       </td>
                       <td>
-                        {u.memberships.map((m) => (
-                          <div key={m.membershipId} style={{ display: "flex", gap: "0.4rem", alignItems: "center", marginBottom: "0.25rem", flexWrap: "wrap" }}>
-                            <code>{m.domainRole}</code>
-                            <small>({fmt(m.validFrom)} → {m.validTo ? fmt(m.validTo) : "open"})</small>
+                        <span className={`badge ${u.active ? "badge-success" : "badge-dark"}`}>{u.active ? "Yes" : "No"}</span>
+                        {!u.active && u.deactivatedAt && (
+                          <><br /><small style={{ color: "var(--muted-text)" }} title={fmt(u.deactivatedAt)}>Deactivated {fmtDay(u.deactivatedAt)}</small></>
+                        )}
+                      </td>
+                      <td>
+                        <span className={`badge ${u.hasApprovalAuthorityNow ? "badge-aubergine" : "badge-dark"}`}>
+                          {u.hasApprovalAuthorityNow ? "Yes" : "No"}
+                        </span>
+                        {u.hasApprovalAuthorityNow && (
+                          <><br /><small style={{ color: "var(--muted-text)" }}>as {u.activeApproverRoles.map(roleLabel).join(", ")}</small></>
+                        )}
+                      </td>
+                      <td>
+                        {u.memberships.length === 0 && <small style={{ color: "var(--muted-text)" }}>No role</small>}
+                        {u.memberships.map((m) => {
+                          const upcoming = !m.activeNow && new Date(m.validFrom).getTime() > Date.now();
+                          return (
+                          <div key={m.membershipId} style={{ marginBottom: "0.4rem", opacity: m.activeNow ? 1 : 0.65 }}>
+                            <div style={{ display: "flex", gap: "0.4rem", alignItems: "center", flexWrap: "wrap" }}>
+                              <strong title={`${m.domainRole}: ${ROLE_INFO[m.domainRole]?.duty ?? ""}`}>{roleLabel(m.domainRole)}</strong>
+                              {!m.activeNow && <span className="badge badge-dark">{upcoming ? "Not started" : "Ended"}</span>}
+                            </div>
+                            <small style={{ color: "var(--muted-text)" }} title={`${fmt(m.validFrom)} → ${m.validTo ? fmt(m.validTo) : "no end date"}`}>
+                              {m.validTo ? `${fmtDay(m.validFrom)} – ${fmtDay(m.validTo)}` : `Since ${fmtDay(m.validFrom)}`}
+                            </small>
                             {canManageUsers && m.activeNow && (
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-sm"
+                                style={{ marginLeft: "0.5rem" }}
                                 onClick={() =>
                                   setConfirmDialog({
                                     title: `End Role Membership (${m.domainRole})`,
@@ -562,11 +633,13 @@ export function TenantAdminTab({
                               </button>
                             )}
                           </div>
-                        ))}
+                          );
+                        })}
                       </td>
-                      <td style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                      <td>
+                        {!canManageUsers && <small style={{ color: "var(--muted-text)" }}>Employer Admin only</small>}
                         {canManageUsers && (
-                          <>
+                          <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
@@ -624,11 +697,12 @@ export function TenantAdminTab({
                             >
                               {u.active ? "Deactivate" : "Reactivate"}
                             </button>
-                          </>
+                          </div>
                         )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </section>
@@ -652,7 +726,7 @@ export function TenantAdminTab({
                   <div>
                     <label htmlFor="inv-role" className="context-label">Assigned Role</label>
                     <select id="inv-role" className="select-control" style={{ width: "100%" }} value={invRole} onChange={(e) => setInvRole(e.target.value)}>
-                      {DOMAIN_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                      {DOMAIN_ROLES.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
                     </select>
                   </div>
                   <div>
@@ -715,7 +789,8 @@ export function TenantAdminTab({
                         <td><code>{inv.domainRole}</code></td>
                         <td><span className={`badge ${inv.status === "PENDING" ? "badge-warning" : inv.status === "ACCEPTED" ? "badge-success" : "badge-dark"}`}>{inv.status}</span></td>
                         <td>{fmt(inv.expiresAt)}</td>
-                        <td style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                        <td>
+                          <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
                           {canManageInvites && inv.status === "PENDING" && (
                             <>
                               <button
@@ -756,6 +831,7 @@ export function TenantAdminTab({
                               </button>
                             </>
                           )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -892,7 +968,8 @@ export function TenantAdminTab({
                       <td><strong>{c.source}</strong><br /><small className="monospace-badge">{c.id.slice(0, 12)}...</small></td>
                       <td><span className={`badge ${c.state === "ACTIVE" || c.state === "RESUMED" ? "badge-success" : "badge-dark"}`}>{c.state}</span></td>
                       <td>{fmt(c.last_success_at)}</td>
-                      <td style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                      <td>
+                        <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
                         {c.state !== "DISCONNECTED" && c.state !== "REVOKED" && (
                           <>
                             <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleConnectionTransition(c, "suspend")} disabled={busy}>Suspend</button>
@@ -900,6 +977,7 @@ export function TenantAdminTab({
                             <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleConnectionTransition(c, "disconnect")} disabled={busy}>Disconnect Permanently</button>
                           </>
                         )}
+                        </div>
                       </td>
                     </tr>
                   ))}
