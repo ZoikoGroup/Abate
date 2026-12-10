@@ -110,7 +110,7 @@ const fmt = (iso: string | null | undefined) =>
 /** A date a person can read at a glance, such as "2 Dec 2025". The exact UTC time stays in the tooltip via fmt. */
 const fmtDay = (iso: string) =>
   new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-/** "auth0|user-123" -> { name: "user-123", provider: "auth0" }. */
+/** "auth0|user-123" -> { name: "user-123", provider: "auth0" }: the provider says how the person signs in. */
 const splitSubject = (subject: string) => {
   const bar = subject.indexOf("|");
   return bar > 0 ? { name: subject.slice(bar + 1), provider: subject.slice(0, bar) } : { name: subject, provider: null };
@@ -535,7 +535,7 @@ export function TenantAdminTab({
               <details style={{ marginBottom: "1rem" }}>
                 <summary style={{ cursor: "pointer", fontWeight: 600 }}>How to read this table</summary>
                 <ul style={{ margin: "0.5rem 0 0 1.25rem", lineHeight: 1.6 }}>
-                  <li><strong>Person</strong>: the login ID from your company sign-in. A service account is a system, not a person.</li>
+                  <li><strong>Person</strong>: the login ID from your company sign-in, such as <code>auth0|…</code>. Use it exactly as shown when assigning a role. A service account is a system, not a person.</li>
                   <li><strong>Can sign in?</strong>: a deactivated account cannot sign in, but its past actions stay in the audit log.</li>
                   <li><strong>Can approve?</strong>: only a Risk Owner or Approver can approve hazards and controls. Being an admin does not give this power.</li>
                   <li><strong>Role</strong>: what the person does here and the dates it applies. "Since" with no end date means the role is ongoing. Ended roles stay listed so the history is never lost.</li>
@@ -587,11 +587,12 @@ export function TenantAdminTab({
                 </thead>
                 <tbody>
                   {users.map((u) => {
-                    const { name, provider } = splitSubject(u.externalSubject);
+                    const { provider } = splitSubject(u.externalSubject);
                     return (
                     <tr key={u.principalId}>
-                      <td title={`${u.externalSubject} (record version ${u.version})`}>
-                        <code>{name}</code>
+                      <td title={`Record version ${u.version}`}>
+                        {/* The full login ID stays visible: the Assign Role form needs it exactly as shown. */}
+                        <code>{u.externalSubject}</code>
                         <br />
                         <small style={{ color: "var(--muted-text)" }}>
                           {u.kind === "WORKLOAD" ? "Service account (a system, not a person)" : provider ? `Signs in with ${provider}` : "Person"}
