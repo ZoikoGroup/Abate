@@ -1,6 +1,6 @@
 # ABATE — Complete Implementation Tracker
 
-**Last Updated:** 2026-12-09
+**Last Updated:** 2026-12-10
 **Complete E2E Guide:** [ABATE_COMPLETE_END_TO_END_WORKFLOW_AND_DEMO_GUIDE.md](./ABATE_COMPLETE_END_TO_END_WORKFLOW_AND_DEMO_GUIDE.md)
 **Source Roadmap:** `Abate_Playbook_Analysis_and_Backend_Roadmap.pdf`, `Abate_Completion_Plan_DB_Backend_Frontend.pdf`, `docs/gap-register.md`, `docs/architecture/ADR-007-admin-model-stepup-foureyes.md`, `Zoiko_Abate_URL_Path_Architecture_v1.0.docx`
 **Honesty Rule:** Items are marked `COMPLETED` only when implemented in code **and** verified by executed tests/builds. External human sign-offs (`docs/governance/open-signoffs.md`) and fixed-host staging runs (`check:gates` `4/10 PASS | 6/10 PENDING | 0/10 FAIL`) remain `BLOCKED` on their named owners/infrastructure.
@@ -12,8 +12,8 @@
 | Wave | Scope | Status | Notes |
 |---|---|---|---|
 | **Wave 0** | Audit, baseline, CI (`test-super-admin` & `test-admin-matrix` wired into both live-PG and offline jobs), merge hygiene | **COMPLETED (Green `main` CI)** | Both GitHub Actions jobs (`verify` & `e2e-a11y`) passed green on `main` (`5b7dea5` / `2e9e928`); `evidence/db-audit-report.json` & `evidence/explain-plans-report.json` added to CI artifacts |
-| **Wave 1** | Authentication, tenancy, DB integrity, RLS, `abate_platform_admin` (`0092`–`0094`), auth sessions/invites/demo intake (`0095`) | **COMPLETED (Code & Migrations `0001`–`0095`)** | Verified `db:audit`, `verify-pg`, `test-pg-parity`, `test-auth-lifecycle`, `test-super-admin`, `test-admin-matrix`, `docs/db-gap-register.md` |
-| **Wave 2** | Backend domains, OpenAPI (`174` paths / `149` client calls), hardened Super Admin (`/api/v2/admin/*`), Tenant Admin (`/api/v2/tenant-admin/*`), OIDC/session routes | **COMPLETED (Code & OpenAPI `0` Drift)** | Real OIDC `amr`/`auth_time` step-up (`POST /api/v2/admin/session/oidc/exchange` + hardened `/step-up`), four-eyes (`202`/`403`/`409`) + min-2 deadlock guard (`409`), `SameSite=Strict` admin cookies + CSRF (`403`), preview pack lockdown (`403`), cross-tenant revoke `404`, Tenant Admin self-assign `APPROVER`/`RISK_OWNER` refusal (`403`), `generate:openapi -- --check` `0` drift |
+| **Wave 1** | Authentication, tenancy, DB integrity, RLS, `abate_platform_admin` (`0092`–`0094`), auth sessions/invites (`0095`), insert-only `abate_public_intake` & onboarding/terms tables (`0096`) | **COMPLETED (Code & Migrations `0001`–`0096`)** | Verified `db:audit`, `verify-pg`, `test-pg-parity`, `test-auth-lifecycle`, `test-registration-onboarding`, `test-super-admin`, `test-admin-matrix`, `docs/db-gap-register.md` |
+| **Wave 2** | Backend domains, OpenAPI (`190` paths / `165` client calls), hardened Super Admin (`/api/v2/admin/*`), Tenant Admin (`/api/v2/tenant-admin/*`), Registration/Onboarding/Legal/Offboarding routes | **COMPLETED (Code & OpenAPI `0` Drift)** | Real OIDC `amr`/`auth_time` step-up, four-eyes (`202`/`403`/`409`) + min-2 deadlock guard (`409`), `SameSite=Strict` admin cookies + CSRF (`403`), approval-based intake (`self_serve_signup` OFF), ingestion readiness guard, short-retention prune, `generate:openapi -- --check` `0` drift |
 | **Wave 3** | Ingestion, deterministic measurement & Privacy Release | **COMPLETED (Code)** | `test-ingest` (`9/9`) & `test-privacy` (`9/9`, incl. night-shift & DST edge-case lab) pass; privacy method human sign-off (`G-03`) pending |
 | **Wave 4** | Hazard -> Cause -> Control -> Approval -> Implementation -> Verification | **COMPLETED (Code)** | `test-control` passes on live PG CI; `EMPLOYER_ADMIN` refused `403` on approval & disposition; control owner cannot approve own control outside local/test; `BE-007` human reconciliation (`G-04`) pending |
 | **Wave 5** | Governance, evidence manifests, lifecycle, retention & tombstones | **COMPLETED (Code)** | `test-retention` (`13/13`) & `test-planes` (`9/9`, incl. 4-family Phase 3 disclosure tests) pass; real retention durations (`G-07`) pending |
@@ -33,6 +33,7 @@
 | Core schema & RLS (`0001`–`0088`) | COMPLETED | `backend/db/migrations/0001..0088` | `migrate`, `db:audit` | None |
 | Outbox pruning, migrator policy, views, Super Admin & governance (`0089`–`0094`) | COMPLETED | `backend/db/migrations/0089..0094` | `test-worker`, `db:audit`, `test-pg-parity` | `ADR-006` & `ADR-007` Security Owner sign-off |
 | Server-side `auth_session`, `admin_session`, `tenant_invitation` & `demo_request` (`0095`) | COMPLETED | `backend/db/migrations/0095_auth_sessions_invites_demo_intake.sql` | `test-auth-lifecycle`, `e2e/auth-lifecycle.spec.ts` | None |
+| Approval-based `access_request`, `email_verification_token`, `terms_version`/`acceptance`, `tenant_onboarding`, `tenant_offboarding_request`, `abate_public_intake`, `outcome_definition.id` (`0096`) | COMPLETED | `backend/db/migrations/0096_registration_onboarding_and_intake_role.sql` | `test-registration-onboarding`, `e2e/registration-onboarding.spec.ts`, `db:audit` | Owner decisions in `docs/governance/registration-onboarding-decisions.md` |
 
 ### B. Authentication & Authorization (`backend/src/routes/auth.ts`, `domains/tenant/auth.ts`, `domains/support/support-auth.ts`)
 | Item | Status | Location | Tests / Validation | Remaining Issues |

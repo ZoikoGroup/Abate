@@ -1,6 +1,6 @@
 // backend/tools/preflight-staging.ts
 // Fixed-Staging Pre-Flight Verifier (G-08, G-09, G-10, G-20, G-23):
-// Verifies runtime config hardening, all 9 non-superuser PostgreSQL pools,
+// Verifies runtime config hardening, all 10 non-superuser PostgreSQL pools (incl. abate_public_intake),
 // WAL/PITR archiving readiness, and S3-compatible object store health + versioning + round-trip integrity.
 // Pass --allow-local to rehearse against local Docker PG + MinIO without staging secrets.
 
@@ -53,7 +53,7 @@ async function main() {
     );
   }
 
-  // 2. Verify all 9 PostgreSQL runtime/migrator pools connect as non-superuser NOBYPASSRLS
+  // 2. Verify all 10 PostgreSQL runtime/migrator pools connect as non-superuser NOBYPASSRLS
   const rolePools: Array<[string, string]> = [
     ["abate_migrator", cfg.databaseUrlMigrator],
     ["abate_app", cfg.databaseUrlApp],
@@ -63,7 +63,8 @@ async function main() {
     ["abate_release_compiler", cfg.databaseUrlReleaseCompiler],
     ["abate_performance", cfg.databaseUrlPerformance],
     ["abate_ops", cfg.databaseUrlOps],
-    ["abate_platform_admin", cfg.databaseUrlPlatformAdmin]
+    ["abate_platform_admin", cfg.databaseUrlPlatformAdmin],
+    ["abate_public_intake", cfg.databaseUrlPublicIntake]
   ];
 
   const badPools: string[] = [];
@@ -91,9 +92,9 @@ async function main() {
     }
   }
   record(
-    "PostgreSQL 9-role non-superuser pool connectivity",
+    "PostgreSQL 10-role non-superuser pool connectivity",
     badPools.length === 0,
-    badPools.length === 0 ? "All 9 pools connected as expected non-superuser NOBYPASSRLS roles" : badPools.join("; ")
+    badPools.length === 0 ? "All 10 pools (incl. abate_public_intake) connected as expected non-superuser NOBYPASSRLS roles" : badPools.join("; ")
   );
 
   // 3. WAL / PITR & Forced RLS check on live Postgres

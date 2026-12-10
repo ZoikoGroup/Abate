@@ -177,7 +177,7 @@ export async function assembleDossier() {
   console.log(`  ✔ Scripted 30-Day HTTP Simulation: ${simReport.summary.passedSteps}/${simReport.summary.totalSteps} PASS`);
 
   const restoreRes = await runRecoveryRehearsal();
-  console.log(`  ✔ Timed Restore Rehearsal: RTO ${restoreRes.rtoMs}ms, RPO ${restoreRes.rpoMinutes}m, 0 resurrected records`);
+  console.log(`  ✔ Restore Rehearsal [SIMULATED]: simulatedRto ${restoreRes.rtoMs}ms, simulatedRpo ${restoreRes.rpoMinutes}m, 0 resurrected records (in-memory only; not measured staging recovery evidence)`);
 
   // Preserve an existing FIXED_ENV_MEASURED human-operated kill-switch drill report on disk
   // so rebuilding the dossier at final HEAD never clobbers the human staging drill artifact.
@@ -289,17 +289,21 @@ export async function assembleDossier() {
       status: allGatesGreen ? "CLEAR (ZERO OPEN P0 DEFECTS)" : "BLOCKED"
     },
     recoveryRehearsal: {
+      evidenceClassification: "SIMULATED",
+      note: "In-memory reconciliation rehearsal only; NOT measured recovery evidence. Only infra/run-staging-evidence.sh on a fixed staging host may produce MEASURED values.",
       reconcileTool: "backend/tools/reconcile-after-restore.ts",
       executedAt: restoreRes.executedAt,
       targetRtoHours: 4,
       targetRpoMinutes: 15,
-      measuredRtoMs: restoreRes.rtoMs,
-      measuredRpoMinutes: restoreRes.rpoMinutes,
+      simulatedRtoMs: restoreRes.rtoMs,
+      simulatedRpoMinutes: restoreRes.rpoMinutes,
+      measuredRtoMs: null,
+      measuredRpoMinutes: null,
       reconciledDeletions: restoreRes.reconciledDeletions,
       unknownActionsReconciled: restoreRes.unknownActionsReconciled,
       outboxPendingCount: restoreRes.outboxPendingCount,
       checksPassed: restoreRes.checks.length,
-      status: restoreRes.success ? "PASSED" : "FAILED"
+      status: restoreRes.success ? "SIMULATED_PASSED" : "FAILED"
     },
     killSwitches: killSwitchReport.results.map((r) => ({
       scope: r.scope,

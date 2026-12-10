@@ -19,6 +19,7 @@
     "test-ai-evals": "tsx tools/test-ai-evals.ts",
     "test-explain": "tsx tools/test-explain-plans.ts",
     "seed-demo": "tsx tools/seed-demo.ts",
+    "smoke": "tsx tools/smoke.ts",
     "test-fast": "tsx tools/test-fast.ts",
     "test-super-admin": "tsx tools/test-super-admin.ts",
     "test-admin-matrix": "tsx tools/test-admin-matrix.ts",

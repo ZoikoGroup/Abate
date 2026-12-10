@@ -38,8 +38,9 @@ import { RequestAccessScreen } from "./components/RequestAccessScreen";
 import { PublicSitePage } from "./components/PublicSitePage";
 import { NotFoundScreen } from "./components/NotFoundScreen";
 import { StateView } from "./components/StateView";
+import { Sidebar } from "./components/Sidebar";
 import { OrganizationsTab } from "./components/Tabs/OrganizationsTab";
-import { getSectorUi, isSectorPackActive } from "./utils/vocabulary";
+import { isSectorPackActive } from "./utils/vocabulary";
 import { resolveUrlPath, applyDocumentMetadata } from "./routing/urlArchitecture";
 import "./index.css";
 
@@ -179,7 +180,6 @@ export default function App() {
   const cookieSessionActiveRef = useRef(false);
 
   const devTokenEnabled = oidcConfig ? oidcConfig.devTokenEnabled : true;
-  const isNavAllowed = (navKey: string): boolean => !allowedNav || allowedNav.includes(navKey);
 
   const [showDemoConsole, setShowDemoConsole] = useState(() => {
     if (typeof window !== "undefined") {
@@ -774,163 +774,16 @@ export default function App() {
           }}
         />
       ) : (
-        <>
-          <nav className="tabs-navigation" aria-label="Abate Workspaces">
-            {devTokenEnabled && (
-              <button
-                type="button"
-                className="tab-button demo-tab-btn"
-                onClick={() => handleToggleDemo(true)}
-                style={{ borderColor: "#A83828", color: "#A83828", fontWeight: 700 }}
-              >
-                ✨ Live Demo Console
-              </button>
-            )}
-            {isNavAllowed("DASHBOARD") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "dashboard" ? "active" : ""}`}
-                onClick={() => setActiveTab("dashboard")}
-              >
-                Dashboard
-              </button>
-            )}
-            {isNavAllowed("ORGANIZATIONS") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "organizations" ? "active" : ""}`}
-                onClick={() => setActiveTab("organizations")}
-              >
-                {devTokenEnabled ? "Organizations & Idempotency" : "Organizations"}
-              </button>
-            )}
-            {isNavAllowed("TENANT_ADMIN") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "tenant_admin" ? "active" : ""}`}
-                onClick={() => setActiveTab("tenant_admin")}
-              >
-                Tenant Admin
-              </button>
-            )}
-            {isNavAllowed("INGESTION") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "ingestion" ? "active" : ""}`}
-                onClick={() => setActiveTab("ingestion")}
-              >
-                {devTokenEnabled ? "Ingestion & Work Ledger (Phase 2)" : "Connections & Work Ledger"}
-              </button>
-            )}
-            {isNavAllowed("COHORT_ANALYTICS") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "analytics" ? "active" : ""}`}
-                onClick={() => setActiveTab("analytics")}
-              >
-                {devTokenEnabled ? "Cohort Analytics & Privacy (Phase 3)" : "Cohort Analytics & Privacy"}
-              </button>
-            )}
-            {isNavAllowed("HAZARD_CONTROL") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "hazards" ? "active" : ""}`}
-                onClick={() => setActiveTab("hazards")}
-              >
-                {devTokenEnabled ? "Hazards & Controls (Phase 4)" : "Hazards & Controls"}
-              </button>
-            )}
-            {isNavAllowed("RETENTION") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "retention" ? "active" : ""}`}
-                onClick={() => setActiveTab("retention")}
-              >
-                {devTokenEnabled ? "Retention & Legal Hold (Phase 5)" : "Retention, Holds & Rights"}
-              </button>
-            )}
-            {isNavAllowed("BOUNDED_AI") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "ai" ? "active" : ""}`}
-                onClick={() => setActiveTab("ai")}
-              >
-                {devTokenEnabled ? "Bounded AI & Actions (Phase 6)" : "Bounded AI & Actions"}
-              </button>
-            )}
-            {isNavAllowed("OUTCOMES") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "outcomes" ? "active" : ""}`}
-                onClick={() => setActiveTab("outcomes")}
-              >
-                {devTokenEnabled ? "Outcomes & AI Change (Phase 7)" : "Work-Design Outcomes & AI Change"}
-              </button>
-            )}
-            {isSectorPackActive(sectorProfile) && (isNavAllowed("SECTOR_PACK") || isNavAllowed("LEGAL_PRACTICE")) && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "sector" ? "active" : ""}`}
-                onClick={() => setActiveTab("sector")}
-              >
-                {getSectorUi(sectorProfile).navLabel}
-              </button>
-            )}
-            {isNavAllowed("OPS") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "operations" ? "active" : ""}`}
-                onClick={() => setActiveTab("operations")}
-              >
-                {devTokenEnabled ? "Operations & Support (B8)" : "Operations & Support"}
-              </button>
-            )}
-            {devTokenEnabled && isNavAllowed("ISOLATION") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "isolation" ? "active" : ""}`}
-                onClick={() => setActiveTab("isolation")}
-              >
-                Tenant Isolation & Attack Lab
-              </button>
-            )}
-            {devTokenEnabled && isNavAllowed("OUTBOX") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "outbox" ? "active" : ""}`}
-                onClick={() => setActiveTab("outbox")}
-              >
-                Transactional Outbox
-              </button>
-            )}
-            {isNavAllowed("AUDIT") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "audit" ? "active" : ""}`}
-                onClick={() => setActiveTab("audit")}
-              >
-                Append-Only Audit Trail
-              </button>
-            )}
-            {isNavAllowed("VERIFIER") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "verifier" ? "active" : ""}`}
-                onClick={() => setActiveTab("verifier")}
-              >
-                Audit Verifier &amp; Merkle
-              </button>
-            )}
-            {isNavAllowed("CONSTITUTIONAL") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "constitutional" ? "active" : ""}`}
-                onClick={() => setActiveTab("constitutional")}
-              >
-                Constitutional Invariants
-              </button>
-            )}
-          </nav>
+        <div className="workspace-shell">
+          <Sidebar
+            activeTab={activeTab}
+            onSelectTab={(nextTab) => setActiveTab(nextTab)}
+            allowedNav={allowedNav}
+            devTokenEnabled={devTokenEnabled}
+            sectorProfile={sectorProfile}
+            tenantName={currentTenant?.name}
+            onOpenDemo={() => handleToggleDemo(true)}
+          />
 
           <main className="app-main" id="content">
             {errorMsg && (
@@ -1081,7 +934,7 @@ export default function App() {
               )}
             </Suspense>
           </main>
-        </>
+        </div>
       )}
 
       <footer className="app-footer">

@@ -1,0 +1,66 @@
+// frontend/tests/sidebar.test.tsx
+import assert from "node:assert";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Sidebar } from "../src/components/Sidebar";
+
+const genericProfile = {
+  tenantId: "t-1",
+  sector: "GENERIC",
+  packKey: "generic-baseline",
+  packActive: false,
+  hasLegalPack: false,
+  displayName: "Generic Baseline"
+} as any;
+
+const legalProfile = {
+  tenantId: "t-2",
+  sector: "LEGAL",
+  packKey: "legal-uk-sra",
+  packActive: true,
+  hasLegalPack: true,
+  displayName: "UK Legal Sector Pack",
+  ui: { navLabel: "Legal Sector Pack (SRA 2023)" }
+} as any;
+
+// 1. Viewer with restricted allowedNav sees WORKSPACE only, zero ADMINISTRATION, zero DEMO when devTokenEnabled=false
+const viewerHtml = renderToStaticMarkup(
+  React.createElement(Sidebar, {
+    activeTab: "analytics",
+    onSelectTab: () => {},
+    allowedNav: ["DASHBOARD", "COHORT_ANALYTICS", "HAZARD_CONTROL"],
+    devTokenEnabled: false,
+    sectorProfile: genericProfile,
+    tenantName: "Pilot Org",
+    onOpenDemo: () => {}
+  })
+);
+assert.ok(viewerHtml.includes('aria-label="Abate Workspaces"'), "Must render labelled nav landmark");
+assert.ok(viewerHtml.includes('aria-current="page"'), "Active item must carry aria-current=page");
+assert.ok(viewerHtml.includes("WORKSPACE"), "Workspace group must render");
+assert.ok(!viewerHtml.includes("ADMINISTRATION"), "Viewer must not see Administration group");
+assert.ok(!viewerHtml.includes("Live Demo Console"), "Demo group must be hidden in staging/pilot (devTokenEnabled=false)");
+assert.ok(!viewerHtml.includes("Synthetic demo data"), "Synthetic demo banner must be hidden when devTokenEnabled=false");
+assert.ok(!viewerHtml.includes("Legal Sector Pack"), "Generic tenant must not see Legal pack item");
+
+// 2. Tenant Admin with LEGAL pack in demo mode sees WORKSPACE, ADMINISTRATION, Legal item, and DEMO + synthetic banner
+const adminHtml = renderToStaticMarkup(
+  React.createElement(Sidebar, {
+    activeTab: "tenant_admin",
+    onSelectTab: () => {},
+    allowedNav: ["DASHBOARD", "ORGANIZATIONS", "TENANT_ADMIN", "RETENTION", "AUDIT", "SECTOR_PACK"],
+    devTokenEnabled: true,
+    sectorProfile: legalProfile,
+    tenantName: "Apex Legal Partners",
+    onOpenDemo: () => {}
+  })
+);
+assert.ok(adminHtml.includes("WORKSPACE"));
+assert.ok(adminHtml.includes("ADMINISTRATION"));
+assert.ok(adminHtml.includes("Tenant Admin"));
+assert.ok(adminHtml.includes("Legal Sector Pack"));
+assert.ok(adminHtml.includes("DEMO"));
+assert.ok(adminHtml.includes("Synthetic demo data. Not customer data."));
+assert.ok(adminHtml.includes('aria-expanded="true"'));
+
+console.log("✔ Sidebar component unit tests passed (role-driven allowedNav, sector pack, demo lockdown, ARIA).");

@@ -9,7 +9,12 @@ import {
 
 export { OPENAPI_PATHS, OPENAPI_SERVER_BASE, OPENAPI_SPEC_VERSION, type OpenApiMethod, type OpenApiPath };
 
-export const BACKEND_URL = typeof window !== "undefined" ? "" : "http://127.0.0.1:5000";
+const ENV_API_BASE =
+  typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_API_BASE_URL
+    ? String((import.meta as any).env.VITE_API_BASE_URL).replace(/\/+$/, "")
+    : "";
+
+export const BACKEND_URL = typeof window !== "undefined" ? ENV_API_BASE : "http://127.0.0.1:5000";
 
 export interface ApiErrorPayload {
   code: "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "VALIDATION" | "RATE_LIMITED" | "UNAVAILABLE";
@@ -41,19 +46,47 @@ export interface ApiRequestOptions extends RequestInit {
   idempotencyKey?: string;
   ifMatch?: string;
   adminCsrfToken?: string;
+  timeoutMs?: number;
+  retries?: number;
 }
 
 /**
- * api: Universal API client connecting to Abate backend with safe error decoding
+ * checkBackendHealth: Probes GET /api/health directly against the configured backend.
+ * Never returns ok=true unless the live backend responds with HTTP 200.
+ */
+export async function checkBackendHealth(timeoutMs = 5000): Promise<{ ok: boolean; status: number; detail?: string }> {
+  const url = `${BACKEND_URL}/api/health`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { method: "GET", credentials: "same-origin", signal: controller.signal });
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    return { ok: false, status: 0, detail: err instanceof Error ? err.message : "Backend unreachable" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * api: Universal API client connecting automatically to the Abate backend with timeout,
+ * safe GET startup-retry, and structured error decoding. Never hides failures with fake data.
  */
 export async function api<T>(endpoint: string, options: ApiRequestOptions = {}): Promise<T> {
-  // Use relative endpoint if in browser (Vite proxy forwards /api to backend)
+  // Use same-origin relative endpoint by default in browser (Vite dev proxy / NGINX prod proxy forwards /api)
   const url = endpoint.startsWith("http")
     ? endpoint
-    : (typeof window !== "undefined" ? endpoint : `http://127.0.0.1:5000${endpoint}`);
+    : `${BACKEND_URL}${endpoint}`;
+
+  const method = (options.method || "GET").toUpperCase();
+  const isSafeRead = method === "GET" || method === "HEAD";
+  const maxRetries = options.retries ?? (isSafeRead ? 2 : 0);
+  const timeoutMs = options.timeoutMs ?? 15_000;
 
   const headers = new Headers(options.headers);
-  headers.set("Content-Type", "application/json");
+  if (options.body !== undefined || !isSafeRead) {
+    headers.set("Content-Type", "application/json");
+  }
 
   if (options.token && options.token !== COOKIE_SESSION_TOKEN) {
     headers.set("Authorization", `Bearer ${options.token}`);
@@ -71,17 +104,48 @@ export async function api<T>(endpoint: string, options: ApiRequestOptions = {}):
     headers.set("X-Admin-Csrf", options.adminCsrfToken);
   }
 
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      ...options,
-      credentials: "same-origin",
-      headers
-    });
-  } catch {
+  const { token: _t, idempotencyKey: _ik, ifMatch: _im, adminCsrfToken: _ac, timeoutMs: _tm, retries: _r, ...fetchOpts } = options;
+
+  let res: Response | null = null;
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      res = await fetch(url, {
+        ...fetchOpts,
+        credentials: "same-origin",
+        headers,
+        signal: options.signal || controller.signal
+      });
+      clearTimeout(timer);
+      if (isSafeRead && (res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, attempt === 0 ? 350 : 900));
+        continue;
+      }
+      break;
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err;
+      if (attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, attempt === 0 ? 350 : 900));
+        continue;
+      }
+      const isTimeout = err instanceof Error && err.name === "AbortError";
+      throw new ApiError(0, {
+        code: "UNAVAILABLE",
+        message: isTimeout
+          ? `Request to Abate backend (${endpoint}) timed out after ${timeoutMs}ms.`
+          : `Cannot reach Abate backend at ${endpoint}. Ensure the backend service is running.`,
+        requestId: "offline"
+      });
+    }
+  }
+
+  if (!res) {
     throw new ApiError(0, {
       code: "UNAVAILABLE",
-      message: `Cannot reach Abate backend at ${endpoint}. Ensure the backend service is running.`,
+      message: `Cannot reach Abate backend at ${endpoint}: ${lastErr instanceof Error ? lastErr.message : "offline"}`,
       requestId: "offline"
     });
   }
@@ -3070,6 +3134,17 @@ export async function requestInfoAdminAccessRequest(
   adminToken: string
 ): Promise<{ id: string; status: string; reviewedBy: string; reason: string }> {
   return api(`/api/v2/admin/access-requests/${encodeURIComponent(id)}/request-info`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+    token: adminToken
+  });
+}
+
+export async function pruneExpiredAdminAccessRequests(
+  reason: string,
+  adminToken: string
+): Promise<{ prunedRequests: number; prunedTokens: number; asOf: string }> {
+  return api("/api/v2/admin/access-requests/prune", {
     method: "POST",
     body: JSON.stringify({ reason }),
     token: adminToken

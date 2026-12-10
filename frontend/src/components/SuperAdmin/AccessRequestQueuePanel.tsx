@@ -8,6 +8,7 @@ import {
   approveAdminAccessRequest,
   rejectAdminAccessRequest,
   requestInfoAdminAccessRequest,
+  pruneExpiredAdminAccessRequests,
   ApiError,
   type AdminAccessRequestRecord
 } from "../../api/client";
@@ -32,8 +33,8 @@ export function AccessRequestQueuePanel({
   const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [issuedInviteToken, setIssuedInviteToken] = useState<{ tenantId: string; maskedEmail: string; token: string } | null>(null);
   const [dialog, setDialog] = useState<{
-    mode: "approve" | "reject" | "request-info";
-    item: AdminAccessRequestRecord;
+    mode: "approve" | "reject" | "request-info" | "prune";
+    item: AdminAccessRequestRecord | null;
   } | null>(null);
 
   const load = useCallback(async (showSpinner = false) => {
@@ -76,6 +77,17 @@ export function AccessRequestQueuePanel({
     setIssuedInviteToken(null);
     const { mode, item } = dialog;
     try {
+      if (mode === "prune") {
+        const res = await pruneExpiredAdminAccessRequests(reason, adminToken);
+        setFeedback({
+          kind: "success",
+          text: `Short-retention sweep removed ${res.prunedRequests} expired access request(s) and ${res.prunedTokens} expired token(s).`
+        });
+        setDialog(null);
+        await load();
+        return;
+      }
+      if (!item) return;
       if (mode === "approve") {
         const res = await approveAdminAccessRequest(
           item.id,
@@ -145,6 +157,9 @@ export function AccessRequestQueuePanel({
             </select>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load(true)}>
               Refresh
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDialog({ mode: "prune", item: null })}>
+              Prune Expired
             </button>
           </div>
         </div>
@@ -252,23 +267,33 @@ export function AccessRequestQueuePanel({
         <ConfirmWithReasonDialog
           open={true}
           title={
-            dialog.mode === "approve"
-              ? `Approve & Provision ${dialog.item.organisationName}`
-              : dialog.mode === "reject"
-                ? `Reject Access Request (${dialog.item.organisationName})`
-                : `Request Additional Info (${dialog.item.organisationName})`
+            dialog.mode === "prune"
+              ? "Prune Expired Unapproved Access Requests"
+              : dialog.mode === "approve"
+                ? `Approve & Provision ${dialog.item?.organisationName || ""}`
+                : dialog.mode === "reject"
+                  ? `Reject Access Request (${dialog.item?.organisationName || ""})`
+                  : `Request Additional Info (${dialog.item?.organisationName || ""})`
           }
           impactText={
-            dialog.mode === "approve"
-              ? "Atomically creates the tenant, root organization, launched/baseline sector pack setting, IN_PROGRESS onboarding record, and single-use first EMPLOYER_ADMIN invitation."
-              : dialog.mode === "reject"
-                ? "Marks this pilot access request REJECTED and logs the operator ID and reason to the append-only platform audit trail."
-                : "Marks this pilot access request INFO_REQUESTED so follow-up scoping questions can be tracked."
+            dialog.mode === "prune"
+              ? "Deletes unapproved/rejected access requests past retain_until and expired email verification tokens while preserving PROVISIONED records. Logged to platform audit."
+              : dialog.mode === "approve"
+                ? "Atomically creates the tenant, root organization, launched/baseline sector pack setting, IN_PROGRESS onboarding record, and single-use first EMPLOYER_ADMIN invitation."
+                : dialog.mode === "reject"
+                  ? "Marks this pilot access request REJECTED and logs the operator ID and reason to the append-only platform audit trail."
+                  : "Marks this pilot access request INFO_REQUESTED so follow-up scoping questions can be tracked."
           }
           confirmLabel={
-            dialog.mode === "approve" ? "Approve & Provision Tenant" : dialog.mode === "reject" ? "Reject Request" : "Mark Info Requested"
+            dialog.mode === "prune"
+              ? "Run Short-Retention Prune"
+              : dialog.mode === "approve"
+                ? "Approve & Provision Tenant"
+                : dialog.mode === "reject"
+                  ? "Reject Request"
+                  : "Mark Info Requested"
           }
-          destructive={dialog.mode === "reject"}
+          destructive={dialog.mode === "reject" || dialog.mode === "prune"}
           onConfirm={handleConfirm}
           onCancel={() => setDialog(null)}
         />

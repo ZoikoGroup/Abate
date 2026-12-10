@@ -14,7 +14,7 @@
 import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { loadConfig, isDevTokenEnabled } from "../platform/config";
+import { loadConfig, isDevTokenEnabled, isHardenedEnv } from "../platform/config";
 import { toErrorResponse, AppError } from "../platform/errors";
 import { sha256Hex } from "../platform/canonical";
 import { runCommand, computeRequestHash } from "../platform/command";
@@ -75,14 +75,21 @@ interface IntakeBucket {
 }
 const intakeBuckets = new Map<string, IntakeBucket>();
 let intakeLimitOverride: { ipPerWindow?: number; emailPerWindow?: number; windowMs?: number } | null = null;
+let verifyLimitOverride: { ipPerWindow?: number; perRequest?: number; windowMs?: number } | null = null;
 
 export function resetPublicIntakeRateLimits(): void {
   intakeBuckets.clear();
   intakeLimitOverride = null;
+  verifyLimitOverride = null;
 }
 
 export function setPublicIntakeRateLimitsForTest(override: { ipPerWindow?: number; emailPerWindow?: number; windowMs?: number } | null): void {
   intakeLimitOverride = override;
+  intakeBuckets.clear();
+}
+
+export function setVerifyAttemptLimitsForTest(override: { ipPerWindow?: number; perRequest?: number; windowMs?: number } | null): void {
+  verifyLimitOverride = override;
   intakeBuckets.clear();
 }
 
@@ -326,9 +333,9 @@ export function registerRegistrationRoutes(app: Express): void {
 
       await padTiming();
 
-      // Strictly opt-in header ONLY in local/test when automated test suite explicitly asks for it
-      // (never returned in response body and never active in staging/production).
-      if (inserted && isDevTokenEnabled(cfg) && getHeader(req, "x-abate-test-echo-token") === "1") {
+      // Strictly opt-in header ONLY in APP_ENV=test when automated test suite explicitly asks for it
+      // (never emitted in local, staging, or production, and never returned in response body).
+      if (inserted && cfg.appEnv === "test" && isDevTokenEnabled(cfg) && getHeader(req, "x-abate-test-echo-token") === "1") {
         res.setHeader("X-Abate-Dev-Verify-Token", rawVerifyToken);
       }
 
@@ -348,12 +355,48 @@ export function registerRegistrationRoutes(app: Express): void {
   // -------------------------------------------------------------
   // 2. POST /api/v2/public/email-verification/confirm
   // Token strictly in JSON body (never URL), hashed lookup, single-use, short expiry.
+  // Enforces per-IP and per-request brute-force attempt limits (429 + Retry-After).
+  // Verification codes are never logged in any environment.
   // -------------------------------------------------------------
   app.post("/api/v2/public/email-verification/confirm", async (req: Request, res: Response) => {
     try {
+      const cfg = loadConfig();
+      const xff = getHeader(req, "x-forwarded-for");
+      const ip = (xff ? xff.split(",")[0].trim() : (req.ip || req.socket.remoteAddress || "unknown")).replace(/^::ffff:/, "");
+      const nowMs = Date.now();
+      const windowMs = verifyLimitOverride?.windowMs ?? 15 * 60 * 1000;
+      const ipLimit = verifyLimitOverride?.ipPerWindow ?? (cfg.appEnv === "test" ? 25 : 10);
+      const perReqLimit = verifyLimitOverride?.perRequest ?? 5;
+
+      const ipCheck = consumeIntakeBucket(`verify:ip:${ip}`, ipLimit, windowMs, nowMs);
+      if (!ipCheck.allowed) {
+        res.setHeader("Retry-After", String(ipCheck.retryAfterSec));
+        res.status(429).json({
+          code: "RATE_LIMITED",
+          message: "Too many verification attempts from this network. Please wait and try again.",
+          retryAfterSeconds: ipCheck.retryAfterSec,
+          requestId: res.locals.requestId || null
+        });
+        return;
+      }
+
       const input = ConfirmEmailVerificationBody.parse(req.body);
       const tokenHash = sha256Hex(input.token);
+
+      const tokCheck = consumeIntakeBucket(`verify:tok:${tokenHash}`, perReqLimit, windowMs, nowMs);
+      if (!tokCheck.allowed) {
+        res.setHeader("Retry-After", String(tokCheck.retryAfterSec));
+        res.status(429).json({
+          code: "RATE_LIMITED",
+          message: "Too many verification attempts for this request. Please request a new verification code.",
+          retryAfterSeconds: tokCheck.retryAfterSec,
+          requestId: res.locals.requestId || null
+        });
+        return;
+      }
+
       const now = new Date();
+      let requestRateLimited: { retryAfterSec: number } | null = null;
 
       await withPlatformAdmin(async (tx) => {
         const tRes = await tx.q(
@@ -364,6 +407,11 @@ export function registerRegistrationRoutes(app: Express): void {
           throw new AppError("VALIDATION", "Verification code is invalid, expired, or has already been used.");
         }
         const tok = tRes.rows[0];
+        const reqCheck = consumeIntakeBucket(`verify:req:${tok.access_request_id}`, perReqLimit, windowMs, nowMs);
+        if (!reqCheck.allowed) {
+          requestRateLimited = { retryAfterSec: reqCheck.retryAfterSec };
+          return;
+        }
         if (tok.used_at) {
           throw new AppError("CONFLICT", "Verification code has already been used.");
         }
@@ -384,6 +432,18 @@ export function registerRegistrationRoutes(app: Express): void {
           ["VERIFIED", tok.access_request_id]
         );
       });
+
+      if (requestRateLimited) {
+        const rl = requestRateLimited as { retryAfterSec: number };
+        res.setHeader("Retry-After", String(rl.retryAfterSec));
+        res.status(429).json({
+          code: "RATE_LIMITED",
+          message: "Too many verification attempts for this request. Please request a new verification code.",
+          retryAfterSeconds: rl.retryAfterSec,
+          requestId: res.locals.requestId || null
+        });
+        return;
+      }
 
       res.status(200).json({
         verified: true,
@@ -646,12 +706,23 @@ export function registerRegistrationRoutes(app: Express): void {
         });
       }
 
+      const cfg = loadConfig();
+      const responseBootstrapInvite =
+        outcome.bootstrapInvite && cfg.appEnv !== "test"
+          ? {
+              id: outcome.bootstrapInvite.id,
+              maskedEmail: outcome.bootstrapInvite.maskedEmail,
+              domainRole: outcome.bootstrapInvite.domainRole,
+              expiresAt: outcome.bootstrapInvite.expiresAt
+            }
+          : outcome.bootstrapInvite;
+
       res.status(outcome.replayed ? 200 : 201).json({
         accessRequestId: outcome.accessRequestId,
         status: outcome.status,
         tenantId: outcome.tenantId,
         replayed: outcome.replayed,
-        bootstrapInvite: outcome.bootstrapInvite
+        bootstrapInvite: responseBootstrapInvite
       });
     } catch (err) {
       toErrorResponse(err, res);
@@ -740,6 +811,53 @@ export function registerRegistrationRoutes(app: Express): void {
         return { id: reqId, status: "INFO_REQUESTED", reviewedBy: admin.operator, reason: body.reason };
       });
       res.status(200).json(out);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  app.post("/api/v2/admin/access-requests/prune", async (req: Request, res: Response) => {
+    try {
+      const admin = await authenticateSuperAdminRequest(req);
+      assertStepUpRecent(admin);
+      const body = ReviewAccessRequestBody.parse(req.body);
+      const requestId = String(res.locals.requestId || "");
+      const asOfIso = new Date().toISOString();
+
+      const result = await withPlatformAdmin(async (tx) => {
+        const delTokens = await tx.q(
+          `DELETE FROM email_verification_token WHERE expires_at <= $1`,
+          [asOfIso]
+        );
+        const delReqs = await tx.q(
+          `DELETE FROM access_request WHERE status <> 'PROVISIONED' AND retain_until <= $1 RETURNING id`,
+          [asOfIso]
+        );
+        const prunedRequests = delReqs.rowCount ?? (delReqs.rows?.length || 0);
+        const prunedTokens = delTokens.rowCount ?? 0;
+
+        await tx.q(
+          `INSERT INTO platform_audit_event (
+             id, operator, role, action, target_type, target_id, reason, details, request_id, step_up_verified
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [
+            crypto.randomUUID(),
+            admin.operator,
+            admin.role,
+            "access_request.retention_pruned",
+            "access_request",
+            "retention-sweep",
+            body.reason,
+            JSON.stringify({ prunedRequests, prunedTokens, asOf: asOfIso }),
+            requestId || null,
+            true
+          ]
+        );
+
+        return { prunedRequests, prunedTokens, asOf: asOfIso };
+      });
+
+      res.status(200).json(result);
     } catch (err) {
       toErrorResponse(err, res);
     }

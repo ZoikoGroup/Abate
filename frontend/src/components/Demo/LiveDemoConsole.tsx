@@ -796,6 +796,20 @@ export const LiveDemoConsole: React.FC<LiveDemoConsoleProps> = ({ onClose }) => 
 
   return (
     <div className="live-demo-console" role="region" aria-label="Abate Live Demo Console">
+      <div
+        role="note"
+        style={{
+          background: "#FEF3C7",
+          color: "#2B1B38",
+          borderBottom: "1px solid #D97706",
+          padding: "0.45rem 1.25rem",
+          fontSize: "0.84rem",
+          fontWeight: 600,
+          textAlign: "center"
+        }}
+      >
+        Synthetic demo data. Not customer data. Every step calls the live backend and computes PASS/FAIL from the real response.
+      </div>
       {/* Top Presenter Bar */}
       <header className="demo-topbar">
         <div className="brand-section">
@@ -1343,7 +1357,7 @@ export const LiveDemoConsole: React.FC<LiveDemoConsoleProps> = ({ onClose }) => 
                     <span className="r-phase">Phase 8 &bull; Operations &amp; Release Dossier</span>
                     <span className="r-status-badge live">LIVE &amp; VERIFIED</span>
                   </div>
-                  <p>Signed SLO manifest, 150 peak concurrency load validation, zero-leak guarantees, and ratified dossier.</p>
+                  <p>Signed SLO manifest, 150 peak concurrency load validation, zero-leak guarantees, and READY FOR REVIEW dossier (awaiting named human sign-off).</p>
                 </div>
 
                 <div className="roadmap-item verified">

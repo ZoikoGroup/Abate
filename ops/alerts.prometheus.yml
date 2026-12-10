@@ -50,6 +50,7 @@ groups:
         labels:
           severity: critical
           service: abate-privacy
+          oncall_route: oncall-privacy-engine
         annotations:
           summary: "Privacy release compiler unexpected execution error (NOT normal k-anonymity suppression)"
           description: "Ordinary floor<10 / overlap / residual suppressions increment abate_privacy_suppressed_total and never page."
@@ -60,6 +61,7 @@ groups:
         labels:
           severity: critical
           service: abate-worker
+          oncall_route: oncall-outbox-worker
         annotations:
           summary: "Abate outbox worker moved events to dead_letter_event"
           description: "Inspect GET /api/v2/ops/jobs and resolve failing downstream handlers before replay."
@@ -70,9 +72,21 @@ groups:
         labels:
           severity: warning
           service: abate-worker
+          oncall_route: oncall-outbox-worker
         annotations:
           summary: "Abate worker outbox lag exceeded 60s"
           description: "Verify worker daemon liveness and Postgres connection pool health."
+
+      - alert: AbateWorkerQueueLagCritical
+        expr: abate_worker_queue_lag_ms > 300000
+        for: 2m
+        labels:
+          severity: critical
+          service: abate-worker
+          oncall_route: oncall-outbox-worker
+        annotations:
+          summary: "Abate worker outbox lag exceeded 5m (300000ms) critical threshold"
+          description: "Page on-call worker/SRE owner immediately; inspect worker daemon, DB locks, and outbox_event backlog."
 
       - alert: AbateDependencyDown
         expr: abate_dependencies_up == 0
@@ -110,9 +124,21 @@ groups:
         labels:
           severity: warning
           service: abate-ai
+          oncall_route: oncall-ai-cost
         annotations:
           summary: "Bounded AI monthly budget utilization reached >= 80%"
           description: "Review AI spend via GET /api/v2/ai/quota; manual risk-control workflows continue unaffected."
+
+      - alert: AbateAiBudgetExhausted
+        expr: abate_ai_budget_utilization_ratio >= 1.0
+        for: 1m
+        labels:
+          severity: critical
+          service: abate-ai
+          oncall_route: oncall-ai-cost
+        annotations:
+          summary: "Bounded AI monthly budget reached >= 100% (AI fail-closed active)"
+          description: "Page AI-cost on-call owner; verify quota enforcement and consider all_ai kill switch if anomalous."
 
       - alert: AbateTenantRateLimitBurst
         expr: increase(abate_http_rate_limited_total[5m]) >= 25

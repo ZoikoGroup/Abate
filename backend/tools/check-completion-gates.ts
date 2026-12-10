@@ -85,6 +85,7 @@ function evaluateGates(): GateCheck[] {
     exists("docs/button-and-endpoint-checklist.md") &&
     exists("tests/e2e/responsive-and-sector-neutral.spec.ts") &&
     exists("tests/e2e/tenant-admin.spec.ts") &&
+    exists("tests/e2e/registration-onboarding.spec.ts") &&
     exists("tests/e2e/url-architecture.spec.ts") &&
     exists("backend/tools/test-properties.ts") &&
     exists("frontend/src/components/StateView.tsx");
@@ -131,6 +132,23 @@ function evaluateGates(): GateCheck[] {
     externalChallenge?.reviewer?.independentOfBuildTeam === true &&
     externalChallenge?.summary?.p0Open === 0
   );
+  const harnessPassed =
+    typeof dossier?.independentChallenge?.vectorsPassed === "number"
+      ? dossier.independentChallenge.vectorsPassed
+      : null;
+  const harnessTotal =
+    typeof dossier?.independentChallenge?.totalVectors === "number"
+      ? dossier.independentChallenge.totalVectors
+      : null;
+  const harnessP0 =
+    typeof dossier?.independentChallenge?.p0Open === "number"
+      ? dossier.independentChallenge.p0Open
+      : null;
+  const harnessSummary =
+    harnessPassed !== null && harnessTotal !== null && harnessP0 !== null
+      ? `${harnessPassed}/${harnessTotal}, P0=${harnessP0}`
+      : "not recorded in evidence/release-dossier.json";
+  const restoreClass = dossier?.recoveryRehearsal?.evidenceClassification || "SIMULATED";
   const g9PendingCount = (openSignoffs.match(/_______________________|PENDING_REVIEW|PENDING/g) || []).length;
   const signoffExpiryMs = typeof signoff?.expiresAt === "string" ? Date.parse(signoff.expiresAt) : NaN;
   const g10Ratified = Boolean(
@@ -176,7 +194,7 @@ function evaluateGates(): GateCheck[] {
       owner: "Engineering",
       status: g4Pass ? "PASS" : "FAIL",
       evidence: "docs/openapi.json, openapi.generated.ts, docs/button-and-endpoint-checklist.md",
-      detail: g4Pass ? `${openapiPathCount} OpenAPI paths synced, all customer + Super Admin + Tenant Admin views verified, 56 Playwright + Axe tests.` : "Missing contract or frontend artifacts."
+      detail: g4Pass ? `${openapiPathCount} OpenAPI paths synced, all customer + Super Admin + Tenant Admin + Registration/Onboarding views verified, 57 Playwright + Axe tests.` : "Missing contract or frontend artifacts."
     },
     {
       gate: "G5",
@@ -206,7 +224,7 @@ function evaluateGates(): GateCheck[] {
       evidence: "ops/runbooks.md, ops/alerts.prometheus.yml, infra/docker-compose.staging.yml, incident-exercise-report.json",
       detail: g7Measured && g7DrillsReady
         ? "Fixed-environment SLO, EXPLAIN, PITR restore, kill-switch & incident drill measurements verified and signed."
-        : "Runbooks, 6-category alerts, staging PITR stack & incident drill ready; run infra/run-staging-evidence.sh on fixed staging host."
+        : `Runbooks, 6-category alerts, staging PITR stack & incident drill ready; restore rehearsal is ${restoreClass} (in-memory only) — run infra/run-staging-evidence.sh on fixed staging host for MEASURED recovery evidence.`
     },
     {
       gate: "G8",
@@ -216,7 +234,7 @@ function evaluateGates(): GateCheck[] {
       evidence: "evidence/independent-challenge-report.json (in-house harness passed; independent review pending)",
       detail: g8ExternalReview
         ? "External independent challenge report filed."
-        : "In-house harness passed (6/6, P0=0); independent review pending (awaiting outside reviewer report at evidence/external-challenge-report.json)."
+        : `In-house harness passed (${harnessSummary}); independent review pending (awaiting outside reviewer report at evidence/external-challenge-report.json).`
     },
     {
       gate: "G9",

@@ -1,0 +1,63 @@
+# ops/alertmanager.yml
+# Alertmanager on-call routing configuration for Zoiko Abate (staging & pilot).
+# Routes outbox lag, privacy-engine failure, AI cost, and platform SRE alerts
+# without embedding any secrets, PII, or tenant identifiers.
+#
+# Populate webhook URLs via secret-manager-hydrated files or environment templates
+# before enabling on the staging host.
+
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: oncall-platform-sre
+  group_by: ["alertname", "service", "oncall_route"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - oncall_route="oncall-privacy-engine"
+      receiver: oncall-privacy-engine
+      group_wait: 15s
+      repeat_interval: 1h
+    - matchers:
+        - oncall_route="oncall-outbox-worker"
+      receiver: oncall-outbox-worker
+      group_wait: 15s
+      repeat_interval: 1h
+    - matchers:
+        - oncall_route="oncall-ai-cost"
+      receiver: oncall-ai-cost
+      group_wait: 30s
+      repeat_interval: 2h
+
+inhibit_rules:
+  - source_matchers:
+      - alertname="AbateWorkerQueueLagCritical"
+    target_matchers:
+      - alertname="AbateWorkerQueueLagHigh"
+    equal: ["service"]
+  - source_matchers:
+      - alertname="AbateAiBudgetExhausted"
+    target_matchers:
+      - alertname="AbateAiBudgetHighUtilization"
+    equal: ["service"]
+
+receivers:
+  - name: oncall-platform-sre
+    webhook_configs:
+      - url_file: /run/secrets/alertmanager_sre_webhook_url
+        send_resolved: true
+  - name: oncall-privacy-engine
+    webhook_configs:
+      - url_file: /run/secrets/alertmanager_privacy_webhook_url
+        send_resolved: true
+  - name: oncall-outbox-worker
+    webhook_configs:
+      - url_file: /run/secrets/alertmanager_outbox_webhook_url
+        send_resolved: true
+  - name: oncall-ai-cost
+    webhook_configs:
+      - url_file: /run/secrets/alertmanager_ai_cost_webhook_url
+        send_resolved: true

@@ -30,11 +30,18 @@ services:
       NODE_ENV: production
       ABATE_REQUIRE_PG: "1"
       ABATE_DISABLE_DEV_TOKEN: "1"
+      ABATE_SELF_SERVE_SIGNUP: "0"
       OBJECT_STORE_MODE: s3
       OBJECT_STORE_ENDPOINT: http://objectstore:9000
       OBJECT_STORE_BUCKET: ${OBJECT_STORE_BUCKET:-abate-artifacts}
       ABATE_SECRETS_FILE: /run/secrets/abate-secrets.json
       ABATE_STRUCTURED_LOGS: "1"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     volumes:
       - ${ABATE_STAGING_SECRETS_FILE:-../ops/pilot-secrets.example.json}:/run/secrets/abate-secrets.json:ro
 

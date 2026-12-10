@@ -8,7 +8,7 @@ import { ZoikoTimeBatch } from "../../contracts/sources/zoikotime.v1";
 import { CalendarCadenceBatch } from "../../contracts/sources/calendar-cadence.v1";
 import { SourceAdapterName } from "../../contracts/ingest";
 import { partition, partitionCalendarCadence } from "./validate";
-import { derivePseudonym } from "../work/pseudonym";
+import { derivePseudonym, deriveTenantPseudonymKey } from "../work/pseudonym";
 import { recordKeyDigest } from "../work/record-key";
 import { loadConfig } from "../../platform/config";
 import { isKillSwitchActive } from "../ai/kill-switch";
@@ -130,8 +130,8 @@ export async function ingestBatch(args: {
         [receiptId, tx.tenantId, conn.id, args.batch.batchId, 0, 0, rejected, 0]
       );
 
-      // Tenant secret for HMAC pseudonym derivation
-      const tenantSecret = `${cfg.pseudonymSecret}:${args.who.tenantId}`;
+      // Per-tenant HKDF-SHA256 key for HMAC pseudonym & tombstone derivation
+      const tenantSecret = deriveTenantPseudonymKey(cfg.pseudonymSecret, args.who.tenantId);
 
       // Step 3b: Process validated items into work_fact_revision (identity_map & metric_snapshot use their dedicated roles after commit)
       const mappedSubjects = new Set<string>();

@@ -1,0 +1,14 @@
+{
+  "name": "zoiko-abate",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zoiko Abate — Workplace Psychosocial-Risk & Work-Design Platform",
+  "scripts": {
+    "dev": "node scripts/start-abate.mjs",
+    "start": "node scripts/start-abate.mjs",
+    "start:docker": "docker compose --profile fullstack up --build",
+    "smoke": "npm --prefix backend run smoke",
+    "verify:connection": "node scripts/verify-live-connection.mjs",
+    "verify": "npm --prefix backend run build && npm --prefix frontend run build"
+  }
+}

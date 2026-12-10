@@ -13,7 +13,7 @@ import { isPostgresRequired, withTenant, withPerformance } from "../src/platform
 import { computeRequestHash, type Actor } from "../src/platform/command";
 import { authorize, createDevToken, resolveActor } from "../src/domains/tenant/auth";
 import { createSupportToken } from "../src/domains/support";
-import { derivePseudonym } from "../src/domains/work/pseudonym";
+import { derivePseudonym, deriveTenantPseudonymKey } from "../src/domains/work/pseudonym";
 import { recordKeyDigest } from "../src/domains/work/record-key";
 import { union as unionIntervals, type Interval } from "../src/domains/measure/intervals";
 import { boundaryIntrusionShare } from "../src/domains/measure/boundary-intrusion";
@@ -83,13 +83,16 @@ async function main() {
       const org2 = deterministicUuid(rng);
       const subjectRef = `emp-${i}-${randInt(rng, 1000, 9999)}`;
 
-      // Tenant-scoped pseudonyms and record keys must never collide across tenants
-      const pseudoA = derivePseudonym(`${cfg.pseudonymSecret}:${tA}`, subjectRef);
-      const pseudoB = derivePseudonym(`${cfg.pseudonymSecret}:${tB}`, subjectRef);
+      // Tenant-scoped HKDF-SHA256 pseudonyms and record keys must never collide across tenants
+      const tenantKeyA = deriveTenantPseudonymKey(cfg.pseudonymSecret, tA);
+      const tenantKeyB = deriveTenantPseudonymKey(cfg.pseudonymSecret, tB);
+      assert.strictEqual(tenantKeyA.equals(tenantKeyB), false, "Cross-tenant HKDF key collision");
+      const pseudoA = derivePseudonym(tenantKeyA, subjectRef);
+      const pseudoB = derivePseudonym(tenantKeyB, subjectRef);
       assert.notStrictEqual(pseudoA, pseudoB, "Cross-tenant pseudonym collision");
 
-      const keyA = recordKeyDigest(`${cfg.pseudonymSecret}:${tA}`, { connectionId: org1, sourceRecordId: subjectRef, revision: 1 });
-      const keyB = recordKeyDigest(`${cfg.pseudonymSecret}:${tB}`, { connectionId: org1, sourceRecordId: subjectRef, revision: 1 });
+      const keyA = recordKeyDigest(tenantKeyA, { connectionId: org1, sourceRecordId: subjectRef, revision: 1 });
+      const keyB = recordKeyDigest(tenantKeyB, { connectionId: org1, sourceRecordId: subjectRef, revision: 1 });
       assert.notStrictEqual(keyA, keyB, "Cross-tenant recordKeyDigest collision");
 
       // Cross-tenant authorize always fails closed with NOT_FOUND
