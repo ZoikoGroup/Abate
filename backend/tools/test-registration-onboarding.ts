@@ -585,7 +585,28 @@ async function main() {
     const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
     const stagingPublicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
 
+    // Restore the exact pre-Test-12 environment (original secrets, DB URLs, OIDC key, clock) so that
+    // HS256 dev tokens minted earlier in the suite (signed with the baseline SUPPORT_AUTH_SECRET /
+    // AUTH_SECRET) remain verifiable after a previous iteration switched to staging secrets.
+    const restoreBaselineEnv = () => {
+      for (const k of savedEnvKeys) {
+        if (savedEnv[k] === undefined) delete process.env[k];
+        else process.env[k] = savedEnv[k];
+      }
+      resetConfigCache();
+      resetOidcKeyCache();
+    };
+
+    const applyLocalEnv = () => {
+      restoreBaselineEnv();
+      process.env.APP_ENV = "local";
+      delete process.env.ABATE_DISABLE_DEV_TOKEN;
+      resetConfigCache();
+      resetOidcKeyCache();
+    };
+
     const applyStagingEnv = () => {
+      restoreBaselineEnv();
       process.env.APP_ENV = "staging";
       process.env.AUTH_SECRET = "staging_test_auth_secret_32chars_min_alpha";
       process.env.SUPPORT_AUTH_SECRET = "staging_test_support_secret_32chars_min_beta";
@@ -619,8 +640,7 @@ async function main() {
         if (nonTestEnv === "staging") {
           applyStagingEnv();
         } else {
-          process.env.APP_ENV = "local";
-          resetConfigCache();
+          applyLocalEnv();
         }
         const probeRes = await expressCall("POST", "/api/v2/public/access-requests", {
           idempotencyKey: `nontest-ar-${nonTestEnv}-${uniq}`,
@@ -696,7 +716,7 @@ async function main() {
           if (nonTestEnv === "staging") {
             applyStagingEnv();
           } else {
-            process.env.APP_ENV = "local";
+            applyLocalEnv();
             process.env.ABATE_DISABLE_DEV_TOKEN = "1";
             process.env.OIDC_PUBLIC_KEY_PEM = stagingPublicPem;
             resetConfigCache();
@@ -746,9 +766,9 @@ async function main() {
             }
           );
         } else {
-          process.env.APP_ENV = "local";
-          delete process.env.ABATE_DISABLE_DEV_TOKEN;
-          resetConfigCache();
+          // mode=local: must use baseline secrets, otherwise the HS256 adminToken / tenantAdminToken
+          // minted before Test 12 fail verification with 401 "Invalid or expired platform operator token".
+          applyLocalEnv();
         }
 
         const adminCreateTenant = await expressCall("POST", "/api/v2/admin/tenants", {
@@ -800,12 +820,7 @@ async function main() {
         `    [Test 12 mode] pgLive=${pgLive} -> verified HTTP token omission in: ${inviteCheckModes.join(", ")}`
       );
     } finally {
-      for (const k of savedEnvKeys) {
-        if (savedEnv[k] === undefined) delete process.env[k];
-        else process.env[k] = savedEnv[k];
-      }
-      resetConfigCache();
-      resetOidcKeyCache();
+      restoreBaselineEnv();
     }
   });
 
