@@ -12,7 +12,7 @@ import { GOLDEN_01 } from "../src/fixtures/golden01";
 import { seedTwoTenants } from "../src/fixtures/seed";
 import { checkPgHealth, withPublicIntake, withPlatformAdmin, withTenant } from "../src/platform/db/with-tenant";
 import { sha256Hex } from "../src/platform/canonical";
-import { buildConfig, isDevTokenEnabled, isHardenedEnv, loadConfig, resetConfigCache } from "../src/platform/config";
+import { buildConfig, isDevTokenEnabled, isHardenedEnv, loadConfig, resetConfigCache, validateRuntimeConfig } from "../src/platform/config";
 import { resetOidcKeyCache } from "../src/platform/oidc";
 import { SUPER_ADMIN_SCOPE } from "../src/domains/support";
 import {
@@ -571,6 +571,7 @@ async function main() {
       "OBJECT_STORE_ACCESS_KEY",
       "OBJECT_STORE_SECRET_KEY",
       "OIDC_PUBLIC_KEY_PEM",
+      "FIXED_CLOCK",
       "DATABASE_URL_MIGRATOR",
       "DATABASE_URL_APP",
       "DATABASE_URL_WORKER",
@@ -590,10 +591,11 @@ async function main() {
       process.env.ACTION_GRANT_SECRET = "staging_test_action_secret_32chars_min_gamma";
       process.env.PSEUDONYM_SECRET = "staging_test_pseudo_secret_32chars_min_delta";
       process.env.OBJECT_STORE_MODE = "s3";
-      process.env.OBJECT_STORE_ENDPOINT = "http://127.0.0.1:9000";
+      process.env.OBJECT_STORE_ENDPOINT = "https://s3.eu-west-2.staging-test.abate.internal";
       process.env.OBJECT_STORE_ACCESS_KEY = "staging_test_access_key_1234";
       process.env.OBJECT_STORE_SECRET_KEY = "staging_test_object_secret_32chars_min_eps";
       process.env.OIDC_PUBLIC_KEY_PEM = stagingPublicPem;
+      delete process.env.FIXED_CLOCK;
       for (const dbKey of [
         "DATABASE_URL_MIGRATOR",
         "DATABASE_URL_APP",
@@ -646,8 +648,29 @@ async function main() {
         assert.strictEqual((probeRes.body as any).verificationToken, undefined);
       }
 
-      // Always verify hardened staging config disables dev token echo
-      const stagingCfg = buildConfig({ ...process.env, APP_ENV: "staging" });
+      // Always verify hardened staging config passes validateRuntimeConfig with 0 errors and disables dev token echo
+      const simulatedCiStagingEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        APP_ENV: "staging",
+        ABATE_REQUIRE_PG: "1",
+        AUTH_SECRET: "staging_test_auth_secret_32chars_min_alpha",
+        SUPPORT_AUTH_SECRET: "staging_test_support_secret_32chars_min_beta",
+        ACTION_GRANT_SECRET: "staging_test_action_secret_32chars_min_gamma",
+        PSEUDONYM_SECRET: "staging_test_pseudo_secret_32chars_min_delta",
+        OBJECT_STORE_MODE: "s3",
+        OBJECT_STORE_ENDPOINT: "https://s3.eu-west-2.staging-test.abate.internal",
+        OBJECT_STORE_ACCESS_KEY: "staging_test_access_key_1234",
+        OBJECT_STORE_SECRET_KEY: "staging_test_object_secret_32chars_min_eps",
+        OIDC_PUBLIC_KEY_PEM: stagingPublicPem,
+        FIXED_CLOCK: undefined,
+        DATABASE_URL_MIGRATOR: "postgres://abate_migrator:migrator_pw@localhost:5432/abate?application_name=abate_staging_test",
+        DATABASE_URL_APP: "postgres://abate_app:app_pw@localhost:5432/abate?application_name=abate_staging_test",
+        DATABASE_URL_WORKER: "postgres://abate_worker:worker_pw@localhost:5432/abate?application_name=abate_staging_test",
+        DATABASE_URL_PLATFORM_ADMIN: "postgres://abate_platform_admin:platform_admin_pw@localhost:5432/abate?application_name=abate_staging_test",
+        DATABASE_URL_PUBLIC_INTAKE: "postgres://abate_public_intake:public_intake_pw@localhost:5432/abate?application_name=abate_staging_test"
+      };
+      const stagingCfg = buildConfig(simulatedCiStagingEnv);
+      assert.deepStrictEqual(validateRuntimeConfig(stagingCfg, simulatedCiStagingEnv), []);
       assert.strictEqual(isHardenedEnv(stagingCfg.appEnv), true);
       assert.strictEqual(isDevTokenEnabled(stagingCfg), false);
 
