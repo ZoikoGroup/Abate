@@ -150,6 +150,7 @@ async function run() {
         DATABASE_URL_APP: "postgres://a:x@pg.internal:5432/abate",
         DATABASE_URL_WORKER: "postgres://w:x@pg.internal:5432/abate",
         DATABASE_URL_PLATFORM_ADMIN: "postgres://pa:x@pg.internal:5432/abate",
+        DATABASE_URL_PUBLIC_INTAKE: "postgres://pi:x@pg.internal:5432/abate",
         ABATE_REQUIRE_PG: "1",
         OIDC_JWKS_URI: "https://idp.pilot.example/.well-known/jwks.json"
       };
@@ -410,6 +411,21 @@ async function run() {
       assert.strictEqual(opsAlerts.status, 200);
       assert.strictEqual(opsAlerts.body.overallStatus, "OK");
       assert.strictEqual(opsAlerts.body.summary.firingCount, 0);
+      // B8 privacy-safety guarantee: /api/v2/ops/alerts carries zero tenant IDs, small counts, subjects, or payloads
+      const alertsJson = JSON.stringify(opsAlerts.body);
+      assert.ok(!alertsJson.includes(GOLDEN_01.tenantA.id), "/ops/alerts must never leak tenantA ID");
+      assert.ok(!alertsJson.includes(GOLDEN_01.tenantB.id), "/ops/alerts must never leak tenantB ID");
+      for (const forbidden of ["p-1", "p-2", "p-3", "auth0|", "contributor_count", "contributorCount", "cohortSize", "payload"]) {
+        assert.ok(!alertsJson.includes(forbidden), `/ops/alerts must never contain '${forbidden}'`);
+      }
+      const allowedKeys = new Set(["id", "severity", "state", "oncallRoute", "summary", "value", "threshold", "runbookHint"]);
+      assert.ok(Array.isArray(opsAlerts.body.alerts) && opsAlerts.body.alerts.length >= 12);
+      for (const alert of opsAlerts.body.alerts as Array<Record<string, unknown>>) {
+        for (const k of Object.keys(alert)) {
+          assert.ok(allowedKeys.has(k), `Unexpected key '${k}' in /ops/alerts item`);
+        }
+        assert.ok(typeof alert.oncallRoute === "string" && alert.oncallRoute.startsWith("oncall-"));
+      }
 
       // Support OIDC token still cannot access tenant routes (B8)
       const supTenantAttempt = await callApp("GET", "/api/v2/organizations", { token: rs256SupportJwt });

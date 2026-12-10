@@ -40,7 +40,7 @@ export interface Simulation30dReport {
 export async function expressCall(
   method: string,
   urlPath: string,
-  opts: { token?: string; body?: any; headers?: Record<string, string> } = {}
+  opts: { token?: string; idempotencyKey?: string; body?: any; headers?: Record<string, string> } = {}
 ): Promise<{ status: number; body: any; raw: string; headers: Record<string, string> }> {
   const payload = opts.body !== undefined ? JSON.stringify(opts.body) : "";
   const reqHeaders: Record<string, string> = {
@@ -48,6 +48,9 @@ export async function expressCall(
   };
   for (const [k, v] of Object.entries(opts.headers || {})) {
     reqHeaders[k.toLowerCase()] = v;
+  }
+  if (opts.idempotencyKey) {
+    reqHeaders["idempotency-key"] = opts.idempotencyKey;
   }
   if (opts.token) {
     reqHeaders["authorization"] = `Bearer ${opts.token}`;

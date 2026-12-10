@@ -34,11 +34,13 @@ import { TenantSelectScreen } from "./components/TenantSelectScreen";
 import { AccessDeniedScreen } from "./components/AccessDeniedScreen";
 import { AcceptInviteScreen } from "./components/AcceptInviteScreen";
 import { DemoRequestScreen } from "./components/DemoRequestScreen";
+import { RequestAccessScreen } from "./components/RequestAccessScreen";
 import { PublicSitePage } from "./components/PublicSitePage";
 import { NotFoundScreen } from "./components/NotFoundScreen";
 import { StateView } from "./components/StateView";
+import { Sidebar } from "./components/Sidebar";
 import { OrganizationsTab } from "./components/Tabs/OrganizationsTab";
-import { getSectorUi, isSectorPackActive } from "./utils/vocabulary";
+import { isSectorPackActive } from "./utils/vocabulary";
 import { resolveUrlPath, applyDocumentMetadata } from "./routing/urlArchitecture";
 import "./index.css";
 
@@ -90,7 +92,7 @@ function parseTabFromHash(): TabKey | null {
   return VALID_TAB_KEYS.includes(candidate) ? candidate : null;
 }
 
-type AuthViewMode = "workspace" | "select_tenant" | "access_denied" | "accept_invite" | "request_demo";
+type AuthViewMode = "workspace" | "select_tenant" | "access_denied" | "accept_invite" | "request_demo" | "request_access";
 
 function detectInitialAuthView(): { mode: AuthViewMode; inviteToken: string } {
   if (typeof window === "undefined") return { mode: "workspace", inviteToken: "" };
@@ -103,6 +105,9 @@ function detectInitialAuthView(): { mode: AuthViewMode; inviteToken: string } {
   }
   if (p === "/request-demo" || h === "#request-demo") {
     return { mode: "request_demo", inviteToken: "" };
+  }
+  if (p === "/request-access" || h === "#request-access") {
+    return { mode: "request_access", inviteToken: "" };
   }
   if (p === "/access-denied" || h === "#access-denied") {
     return { mode: "access_denied", inviteToken: "" };
@@ -175,7 +180,6 @@ export default function App() {
   const cookieSessionActiveRef = useRef(false);
 
   const devTokenEnabled = oidcConfig ? oidcConfig.devTokenEnabled : true;
-  const isNavAllowed = (navKey: string): boolean => !allowedNav || allowedNav.includes(navKey);
 
   const [showDemoConsole, setShowDemoConsole] = useState(() => {
     if (typeof window !== "undefined") {
@@ -207,6 +211,9 @@ export default function App() {
       setExplicitLoginScreen(true);
     } else if (nextRoute.kind === "request_demo") {
       setAuthView("request_demo");
+      setExplicitLoginScreen(false);
+    } else if (nextRoute.kind === "request_access") {
+      setAuthView("request_access");
       setExplicitLoginScreen(false);
     } else if (nextRoute.kind === "accept_invite") {
       setAuthView("accept_invite");
@@ -485,7 +492,7 @@ export default function App() {
       await fetchTenantData(activeTenantId, activeRole, oidcConfig);
     } catch (err: any) {
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
-        setAccessDeniedReason(err.message);
+        setAccessDeniedReason(err.requestId ? `${err.message} (Reference: ${err.requestId})` : err.message);
         setAuthView("access_denied");
       } else {
         setOidcLoginError(err?.message || "OIDC verification failed.");
@@ -510,7 +517,7 @@ export default function App() {
       await loadTenantWorkspace(COOKIE_SESSION_TOKEN);
     } catch (err: any) {
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
-        setAccessDeniedReason(err.message);
+        setAccessDeniedReason(err.requestId ? `${err.message} (Reference: ${err.requestId})` : err.message);
         setAuthView("access_denied");
       } else {
         setOidcLoginError(err?.message || "Could not switch tenant workspace.");
@@ -703,6 +710,15 @@ export default function App() {
             if (typeof window !== "undefined") window.history.replaceState(null, "", "/login");
           }}
         />
+      ) : authView === "request_access" ? (
+        <RequestAccessScreen
+          onBackToSignIn={() => {
+            setAuthView("workspace");
+            setExplicitLoginScreen(true);
+            setCurrentPathname("/login");
+            if (typeof window !== "undefined") window.history.replaceState(null, "", "/login");
+          }}
+        />
       ) : authView === "accept_invite" ? (
         <AcceptInviteScreen
           initialToken={initialInviteToken}
@@ -750,165 +766,24 @@ export default function App() {
           onOpenDemo={devTokenEnabled ? () => handleToggleDemo(true) : undefined}
           onOpenAcceptInvite={() => setAuthView("accept_invite")}
           onOpenRequestDemo={() => setAuthView("request_demo")}
+          onOpenRequestAccess={() => {
+            setAuthView("request_access");
+            setExplicitLoginScreen(false);
+            setCurrentPathname("/request-access");
+            if (typeof window !== "undefined") window.history.pushState(null, "", "/request-access");
+          }}
         />
       ) : (
-        <>
-          <nav className="tabs-navigation" aria-label="Abate Workspaces">
-            {devTokenEnabled && (
-              <button
-                type="button"
-                className="tab-button demo-tab-btn"
-                onClick={() => handleToggleDemo(true)}
-                style={{ borderColor: "#A83828", color: "#A83828", fontWeight: 700 }}
-              >
-                ✨ Live Demo Console
-              </button>
-            )}
-            {isNavAllowed("DASHBOARD") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "dashboard" ? "active" : ""}`}
-                onClick={() => setActiveTab("dashboard")}
-              >
-                Dashboard
-              </button>
-            )}
-            {isNavAllowed("ORGANIZATIONS") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "organizations" ? "active" : ""}`}
-                onClick={() => setActiveTab("organizations")}
-              >
-                {devTokenEnabled ? "Organizations & Idempotency" : "Organizations"}
-              </button>
-            )}
-            {isNavAllowed("TENANT_ADMIN") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "tenant_admin" ? "active" : ""}`}
-                onClick={() => setActiveTab("tenant_admin")}
-              >
-                Tenant Admin
-              </button>
-            )}
-            {isNavAllowed("INGESTION") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "ingestion" ? "active" : ""}`}
-                onClick={() => setActiveTab("ingestion")}
-              >
-                {devTokenEnabled ? "Ingestion & Work Ledger (Phase 2)" : "Connections & Work Ledger"}
-              </button>
-            )}
-            {isNavAllowed("COHORT_ANALYTICS") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "analytics" ? "active" : ""}`}
-                onClick={() => setActiveTab("analytics")}
-              >
-                {devTokenEnabled ? "Cohort Analytics & Privacy (Phase 3)" : "Cohort Analytics & Privacy"}
-              </button>
-            )}
-            {isNavAllowed("HAZARD_CONTROL") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "hazards" ? "active" : ""}`}
-                onClick={() => setActiveTab("hazards")}
-              >
-                {devTokenEnabled ? "Hazards & Controls (Phase 4)" : "Hazards & Controls"}
-              </button>
-            )}
-            {isNavAllowed("RETENTION") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "retention" ? "active" : ""}`}
-                onClick={() => setActiveTab("retention")}
-              >
-                {devTokenEnabled ? "Retention & Legal Hold (Phase 5)" : "Retention, Holds & Rights"}
-              </button>
-            )}
-            {isNavAllowed("BOUNDED_AI") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "ai" ? "active" : ""}`}
-                onClick={() => setActiveTab("ai")}
-              >
-                {devTokenEnabled ? "Bounded AI & Actions (Phase 6)" : "Bounded AI & Actions"}
-              </button>
-            )}
-            {isNavAllowed("OUTCOMES") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "outcomes" ? "active" : ""}`}
-                onClick={() => setActiveTab("outcomes")}
-              >
-                {devTokenEnabled ? "Outcomes & AI Change (Phase 7)" : "Work-Design Outcomes & AI Change"}
-              </button>
-            )}
-            {isSectorPackActive(sectorProfile) && (isNavAllowed("SECTOR_PACK") || isNavAllowed("LEGAL_PRACTICE")) && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "sector" ? "active" : ""}`}
-                onClick={() => setActiveTab("sector")}
-              >
-                {getSectorUi(sectorProfile).navLabel}
-              </button>
-            )}
-            {isNavAllowed("OPS") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "operations" ? "active" : ""}`}
-                onClick={() => setActiveTab("operations")}
-              >
-                {devTokenEnabled ? "Operations & Support (B8)" : "Operations & Support"}
-              </button>
-            )}
-            {devTokenEnabled && isNavAllowed("ISOLATION") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "isolation" ? "active" : ""}`}
-                onClick={() => setActiveTab("isolation")}
-              >
-                Tenant Isolation & Attack Lab
-              </button>
-            )}
-            {devTokenEnabled && isNavAllowed("OUTBOX") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "outbox" ? "active" : ""}`}
-                onClick={() => setActiveTab("outbox")}
-              >
-                Transactional Outbox
-              </button>
-            )}
-            {isNavAllowed("AUDIT") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "audit" ? "active" : ""}`}
-                onClick={() => setActiveTab("audit")}
-              >
-                Append-Only Audit Trail
-              </button>
-            )}
-            {isNavAllowed("VERIFIER") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "verifier" ? "active" : ""}`}
-                onClick={() => setActiveTab("verifier")}
-              >
-                Audit Verifier &amp; Merkle
-              </button>
-            )}
-            {isNavAllowed("CONSTITUTIONAL") && (
-              <button
-                type="button"
-                className={`tab-button ${activeTab === "constitutional" ? "active" : ""}`}
-                onClick={() => setActiveTab("constitutional")}
-              >
-                Constitutional Invariants
-              </button>
-            )}
-          </nav>
+        <div className="workspace-shell">
+          <Sidebar
+            activeTab={activeTab}
+            onSelectTab={(nextTab) => setActiveTab(nextTab)}
+            allowedNav={allowedNav}
+            devTokenEnabled={devTokenEnabled}
+            sectorProfile={sectorProfile}
+            tenantName={currentTenant?.name}
+            onOpenDemo={() => handleToggleDemo(true)}
+          />
 
           <main className="app-main" id="content">
             {errorMsg && (
@@ -1059,12 +934,20 @@ export default function App() {
               )}
             </Suspense>
           </main>
-        </>
+        </div>
       )}
 
       <footer className="app-footer">
         <p>
           Zoiko Abate &copy; 2026 &bull; Architecture Specification ZAB-ENG-001 v1.0 &bull; Two-Plane Separation Verified &bull; Synthetic Baseline ABATE-GOLDEN-01
+          {" · "}
+          <a href="/privacy" onClick={(e) => { e.preventDefault(); handleNavigatePath("/privacy"); }}>Privacy</a>
+          {" · "}
+          <a href="/accessibility" onClick={(e) => { e.preventDefault(); handleNavigatePath("/accessibility"); }}>Accessibility</a>
+          {" · "}
+          <a href="/cookies" onClick={(e) => { e.preventDefault(); handleNavigatePath("/cookies"); }}>Cookies</a>
+          {" · "}
+          <a href="/sitemap" onClick={(e) => { e.preventDefault(); handleNavigatePath("/sitemap"); }}>Sitemap</a>
         </p>
       </footer>
     </div>

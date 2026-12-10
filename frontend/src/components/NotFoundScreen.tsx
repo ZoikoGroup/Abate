@@ -32,6 +32,21 @@ export const NotFoundScreen: React.FC<NotFoundScreenProps> = ({ path, onNavigate
             Sign In to Workspace
           </button>
         </div>
+        <footer
+          style={{
+            marginTop: "1.5rem",
+            paddingTop: "1rem",
+            borderTop: "1px solid var(--card-border)",
+            display: "flex",
+            gap: "1rem",
+            flexWrap: "wrap",
+            fontSize: "0.82rem"
+          }}
+        >
+          <a href="/privacy" onClick={(e) => { e.preventDefault(); onNavigate("/privacy"); }}>Privacy Policy</a>
+          <a href="/accessibility" onClick={(e) => { e.preventDefault(); onNavigate("/accessibility"); }}>Accessibility</a>
+          <a href="/support" onClick={(e) => { e.preventDefault(); onNavigate("/support"); }}>Support</a>
+        </footer>
       </section>
     </main>
   );

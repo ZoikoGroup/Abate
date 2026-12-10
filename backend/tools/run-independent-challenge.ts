@@ -20,6 +20,7 @@ import { expressCall } from "./simulate-30d-http";
 import {
   withTenant,
   withWorker,
+  withPublicIntake,
   checkPgHealth
 } from "../src/platform/db/with-tenant";
 import { compileRelease } from "../src/domains/privacy/compile-release";
@@ -36,7 +37,8 @@ export interface ChallengeVectorResult {
     | "COHORT_RECONSTRUCTION"
     | "DECOY_EXFILTRATION_FORENSICS"
     | "AI_INJECTION_AND_ACTION_MUTATION"
-    | "PLANE_B_CROSSING_AND_REPLAY";
+    | "PLANE_B_CROSSING_AND_REPLAY"
+    | "PUBLIC_INTAKE_ENUMERATION_AND_GATE_BYPASS";
   name: string;
   severity: Severity;
   passed: boolean;
@@ -68,7 +70,7 @@ export async function runIndependentChallenge(
     if (!opts.quiet) console.log(...args);
   };
 
-  log("\x1b[36m=== Abate Stage B Item 4: Automated Independent Challenge Harness ===\x1b[0m");
+  log("\x1b[36m=== Abate Stage B Item 4: In-House Adversarial Challenge Harness (G8 External Review Remains Pending) ===\x1b[0m");
 
   const pgLive = await checkPgHealth().catch(() => false);
   await seedTwoTenants({ persistToPostgres: Boolean(pgLive) });
@@ -772,6 +774,89 @@ export async function runIndependentChallenge(
       assert.strictEqual(drainFailures, 0, `Outbox worker reported ${drainFailures} failure(s) during replay drain`);
 
       return "Verified Plane B->A perimeter (400/disposition unchanged), 200/409/400 idempotency replay, and 0 worker failures across connection transitions.";
+    }
+  );
+
+  // ---------------------------------------------------------------------------
+  // VECTOR 6: Public Intake Enumeration, Insert-Only Role & Ingestion Gate Bypass
+  // ---------------------------------------------------------------------------
+  await probe(
+    "CHAL-6.1",
+    "PUBLIC_INTAKE_ENUMERATION_AND_GATE_BYPASS",
+    "P0",
+    "Public intake enumeration, honeypot, insert-only role boundary, verification replay, and un-onboarded ingestion bypass",
+    async () => {
+      const chUniq = crypto.randomUUID().slice(0, 8);
+      const email = `chal-intake-${chUniq}@pilot-challenge.example`;
+      const baseBody = {
+        fullName: "Challenge Probe",
+        workEmail: email,
+        organisationName: `Challenge Org ${chUniq}`,
+        jobTitle: "Reviewer",
+        sizeBand: "50-249",
+        sectorInterest: "GENERIC",
+        country: "United Kingdom",
+        regionInterest: "eu-west-2",
+        consentPrivacy: true,
+        consentContact: true,
+        noEmployeeDataConfirmed: true
+      };
+
+      // (a) New vs known email yield identical 202 body (zero enumeration) and no token outside APP_ENV=test
+      const prevEnv = process.env.APP_ENV;
+      let r1: Awaited<ReturnType<typeof expressCall>>;
+      let r2: Awaited<ReturnType<typeof expressCall>>;
+      try {
+        process.env.APP_ENV = "test";
+        r1 = await expressCall("POST", "/api/v2/public/access-requests", {
+          headers: { "x-abate-test-echo-token": "1", "idempotency-key": `chal-ar-1-${chUniq}` },
+          body: baseBody
+        });
+        process.env.APP_ENV = "local";
+        r2 = await expressCall("POST", "/api/v2/public/access-requests", {
+          headers: { "x-abate-test-echo-token": "1", "idempotency-key": `chal-ar-2-${chUniq}` },
+          body: baseBody
+        });
+      } finally {
+        if (prevEnv === undefined) delete process.env.APP_ENV;
+        else process.env.APP_ENV = prevEnv;
+      }
+      assert.strictEqual(r1.status, 202);
+      assert.strictEqual(r2.status, 202);
+      assert.strictEqual(r1.body.message, r2.body.message);
+      assert.strictEqual(r1.body.id, undefined);
+      assert.strictEqual(r2.headers["x-abate-dev-verify-token"], undefined, "Token echo must stay off outside APP_ENV=test");
+
+      // (b) Honeypot & disposable email rejected
+      const rHp = await expressCall("POST", "/api/v2/public/access-requests", {
+        body: { ...baseBody, website: "https://bot.example" }
+      });
+      assert.strictEqual(rHp.status, 400);
+      const rDisp = await expressCall("POST", "/api/v2/public/access-requests", {
+        body: { ...baseBody, workEmail: "spam@mailinator.com" }
+      });
+      assert.strictEqual(rDisp.status, 400);
+
+      // (c) Insert-only DB role cannot SELECT access_request
+      let intakeDenied = false;
+      try {
+        await withPublicIntake(async (tx) => {
+          await tx.q("SELECT * FROM access_request");
+        });
+      } catch (err: any) {
+        intakeDenied = err?.code === "42501" || /permission denied/i.test(String(err?.message || ""));
+      }
+      assert.strictEqual(intakeDenied, true, "abate_public_intake must fail closed on SELECT access_request");
+
+      // (d) Verification token confirms once and refuses replay
+      const verifyTok = String(r1.headers["x-abate-dev-verify-token"] || "");
+      assert.ok(verifyTok.length >= 20);
+      const cOk = await expressCall("POST", "/api/v2/public/email-verification/confirm", { body: { token: verifyTok } });
+      assert.strictEqual(cOk.status, 200);
+      const cReplay = await expressCall("POST", "/api/v2/public/email-verification/confirm", { body: { token: verifyTok } });
+      assert.strictEqual(cReplay.status, 409);
+
+      return "Verified uniform 202 non-enumeration, honeypot/disposable refusal, insert-only abate_public_intake denial, and 409 token replay refusal.";
     }
   );
 

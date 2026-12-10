@@ -9,7 +9,12 @@ import {
 
 export { OPENAPI_PATHS, OPENAPI_SERVER_BASE, OPENAPI_SPEC_VERSION, type OpenApiMethod, type OpenApiPath };
 
-export const BACKEND_URL = typeof window !== "undefined" ? "" : "http://127.0.0.1:5000";
+const ENV_API_BASE =
+  typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_API_BASE_URL
+    ? String((import.meta as any).env.VITE_API_BASE_URL).replace(/\/+$/, "")
+    : "";
+
+export const BACKEND_URL = typeof window !== "undefined" ? ENV_API_BASE : "http://127.0.0.1:5000";
 
 export interface ApiErrorPayload {
   code: "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "VALIDATION" | "RATE_LIMITED" | "UNAVAILABLE";
@@ -41,19 +46,47 @@ export interface ApiRequestOptions extends RequestInit {
   idempotencyKey?: string;
   ifMatch?: string;
   adminCsrfToken?: string;
+  timeoutMs?: number;
+  retries?: number;
 }
 
 /**
- * api: Universal API client connecting to Abate backend with safe error decoding
+ * checkBackendHealth: Probes GET /api/health directly against the configured backend.
+ * Never returns ok=true unless the live backend responds with HTTP 200.
+ */
+export async function checkBackendHealth(timeoutMs = 5000): Promise<{ ok: boolean; status: number; detail?: string }> {
+  const url = `${BACKEND_URL}/api/health`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { method: "GET", credentials: "same-origin", signal: controller.signal });
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    return { ok: false, status: 0, detail: err instanceof Error ? err.message : "Backend unreachable" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * api: Universal API client connecting automatically to the Abate backend with timeout,
+ * safe GET startup-retry, and structured error decoding. Never hides failures with fake data.
  */
 export async function api<T>(endpoint: string, options: ApiRequestOptions = {}): Promise<T> {
-  // Use relative endpoint if in browser (Vite proxy forwards /api to backend)
+  // Use same-origin relative endpoint by default in browser (Vite dev proxy / NGINX prod proxy forwards /api)
   const url = endpoint.startsWith("http")
     ? endpoint
-    : (typeof window !== "undefined" ? endpoint : `http://127.0.0.1:5000${endpoint}`);
+    : `${BACKEND_URL}${endpoint}`;
+
+  const method = (options.method || "GET").toUpperCase();
+  const isSafeRead = method === "GET" || method === "HEAD";
+  const maxRetries = options.retries ?? (isSafeRead ? 2 : 0);
+  const timeoutMs = options.timeoutMs ?? 15_000;
 
   const headers = new Headers(options.headers);
-  headers.set("Content-Type", "application/json");
+  if (options.body !== undefined || !isSafeRead) {
+    headers.set("Content-Type", "application/json");
+  }
 
   if (options.token && options.token !== COOKIE_SESSION_TOKEN) {
     headers.set("Authorization", `Bearer ${options.token}`);
@@ -71,30 +104,66 @@ export async function api<T>(endpoint: string, options: ApiRequestOptions = {}):
     headers.set("X-Admin-Csrf", options.adminCsrfToken);
   }
 
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      ...options,
-      credentials: "same-origin",
-      headers
-    });
-  } catch {
+  const { token: _t, idempotencyKey: _ik, ifMatch: _im, adminCsrfToken: _ac, timeoutMs: _tm, retries: _r, ...fetchOpts } = options;
+
+  let res: Response | null = null;
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      res = await fetch(url, {
+        ...fetchOpts,
+        credentials: "same-origin",
+        headers,
+        signal: options.signal || controller.signal
+      });
+      clearTimeout(timer);
+      if (isSafeRead && (res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, attempt === 0 ? 350 : 900));
+        continue;
+      }
+      break;
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err;
+      if (attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, attempt === 0 ? 350 : 900));
+        continue;
+      }
+      const isTimeout = err instanceof Error && err.name === "AbortError";
+      throw new ApiError(0, {
+        code: "UNAVAILABLE",
+        message: isTimeout
+          ? `Request to Abate backend (${endpoint}) timed out after ${timeoutMs}ms.`
+          : `Cannot reach Abate backend at ${endpoint}. Ensure the backend service is running.`,
+        requestId: "offline"
+      });
+    }
+  }
+
+  if (!res) {
     throw new ApiError(0, {
       code: "UNAVAILABLE",
-      message: `Cannot reach Abate backend at ${endpoint}. Ensure the backend service is running.`,
+      message: `Cannot reach Abate backend at ${endpoint}: ${lastErr instanceof Error ? lastErr.message : "offline"}`,
       requestId: "offline"
     });
   }
 
   if (!res.ok) {
     let errorData: ApiErrorPayload;
+    const headerRequestId = res.headers.get("X-Request-Id") || res.headers.get("x-request-id") || undefined;
     try {
-      errorData = await res.json();
+      const parsed = await res.json();
+      errorData = {
+        ...parsed,
+        requestId: parsed?.requestId || headerRequestId || "unknown"
+      };
     } catch {
       errorData = {
         code: "UNAVAILABLE",
         message: `HTTP ${res.status}: ${res.statusText}`,
-        requestId: "network-error"
+        requestId: headerRequestId || "network-error"
       };
     }
     throw new ApiError(res.status, errorData, res.headers.get("Retry-After") || undefined);
@@ -610,7 +679,7 @@ export type ReleaseView =
     cohortRef: string;
     periodStart: string;
     periodEnd: string;
-    quality: "VALID" | "DEGRADED" | "NOT_APPLICABLE" | "PARTIAL";
+    quality: "VALID" | "PARTIAL" | "STALE" | "INSUFFICIENT_DATA" | "NOT_APPLICABLE" | "DEGRADED";
     releasedAt: string;
     freshness: "FRESH" | "SUPERSEDED" | "REVOKED";
     assuranceLabel: string;
@@ -877,9 +946,36 @@ export async function updateControl(
 export async function approveControl(
   controlId: string,
   ifMatch: string | number,
+  token: string,
+  idempotencyKey?: string
+): Promise<ControlDetailView> {
+  const key = idempotencyKey || (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `approve-${controlId}-v${ifMatch}`);
+  return api<ControlDetailView>(`/api/v2/controls/${controlId}/approve`, {
+    method: "POST",
+    ifMatch: String(ifMatch),
+    idempotencyKey: key,
+    token
+  });
+}
+
+export async function startControlImplementation(
+  controlId: string,
+  ifMatch: string | number,
   token: string
 ): Promise<ControlDetailView> {
-  return api<ControlDetailView>(`/api/v2/controls/${controlId}/approve`, {
+  return api<ControlDetailView>(`/api/v2/controls/${controlId}/start`, {
+    method: "POST",
+    ifMatch: String(ifMatch),
+    token
+  });
+}
+
+export async function reopenControl(
+  controlId: string,
+  ifMatch: string | number,
+  token: string
+): Promise<ControlDetailView> {
+  return api<ControlDetailView>(`/api/v2/controls/${controlId}/reopen`, {
     method: "POST",
     ifMatch: String(ifMatch),
     token
@@ -1110,10 +1206,17 @@ export async function runRetention(idempotencyKey: string, token: string): Promi
 }
 
 export async function placeLegalHold(
-  input: { dataCategory: DataCategory; scopeConnectionId?: string; caseRef: string; reason: string },
+  input: {
+    dataCategory: DataCategory;
+    scopeConnectionId?: string;
+    caseRef: string;
+    reason: string;
+    authority?: string;
+    reviewDate?: string;
+  },
   idempotencyKey: string,
   token: string
-): Promise<{ id: string; placedAt: string }> {
+): Promise<{ id: string; placedAt: string; authority?: string | null; reviewDate?: string | null }> {
   return api("/api/v2/legal-holds", {
     method: "POST",
     body: JSON.stringify(input),
@@ -1215,6 +1318,18 @@ export async function verifyDiagnosticReceipt(
   supportToken: string
 ): Promise<{ valid: boolean; receiptId: string | null; tenantId: string | null; generatedAt: string | null }> {
   return api("/api/v2/ops/diagnostic-receipts/verify", { method: "POST", body: JSON.stringify(receipt), token: supportToken });
+}
+
+export async function fetchOpsConnectors(supportToken: string): Promise<{ connectors?: any[]; items?: any[]; summary?: Record<string, unknown> }> {
+  return api("/api/v2/ops/connectors", { token: supportToken });
+}
+
+export async function fetchOpsAlerts(supportToken: string): Promise<{ alerts?: any[]; items?: any[] }> {
+  return api("/api/v2/ops/alerts", { token: supportToken });
+}
+
+export async function fetchOpsReleaseReadiness(supportToken: string): Promise<Record<string, unknown>> {
+  return api("/api/v2/ops/release-readiness", { token: supportToken });
 }
 
 // ==========================================
@@ -1409,6 +1524,43 @@ export async function dispatchAction(
   return api(`/api/v2/actions/${attemptId}/dispatch`, {
     method: "POST",
     body: JSON.stringify({ params, grantToken }),
+    token
+  });
+}
+
+export async function fetchActionAttempts(token?: string): Promise<ActionAttemptView[]> {
+  const res = await api<{ items: ActionAttemptView[] }>("/api/v2/actions", { token });
+  return res.items || [];
+}
+
+export async function reconcileActionAttempt(
+  attemptId: string,
+  token?: string
+): Promise<{ attemptId: string; state: string; reconciled: boolean; receipt?: any }> {
+  return api(`/api/v2/actions/${attemptId}/reconcile`, {
+    method: "POST",
+    token
+  });
+}
+
+export async function verifyEvidencePackageServer(
+  packageId: string,
+  token?: string
+): Promise<{ valid: boolean; packageId?: string; manifestHash?: string; errors?: string[]; itemsVerified?: number }> {
+  return api(`/api/v2/evidence-packages/${encodeURIComponent(packageId)}/verify`, {
+    method: "POST",
+    token
+  });
+}
+
+export async function suggestAiChangeHazards(
+  assessmentId: string,
+  baselineReleaseId: string,
+  token?: string
+): Promise<AiRunView> {
+  return api<AiRunView>(`/api/v2/ai-changes/${encodeURIComponent(assessmentId)}/suggest-hazards`, {
+    method: "POST",
+    body: JSON.stringify({ baselineReleaseId }),
     token
   });
 }
@@ -1929,8 +2081,10 @@ export async function fetchOpsAiQuota(supportToken: string, tenantId?: string): 
 export interface TenantEntitlementsView {
   tenantId: string;
   entitlements: {
-    plan: string;
+    tier?: string;
+    plan?: string;
     features: string[];
+    suspendedFeatures?: string[];
     [key: string]: unknown;
   };
 }
@@ -1940,6 +2094,13 @@ export interface PolicyResolutionResult {
   entitled?: boolean;
   policyAllowed?: boolean;
   reason?: string | null;
+  commercial?: { allowed: boolean; reason?: string };
+  policy?: {
+    applied?: Array<{ packKey: string; version: number; kind?: string }>;
+    restricted?: string[];
+    ambiguous?: boolean;
+    [key: string]: unknown;
+  };
   appliedPacks?: Array<{ packKey: string; version: number; kind?: string }>;
   resolution?: Record<string, unknown>;
 }
@@ -2852,6 +3013,271 @@ export async function acknowledgeCorrectionApi(
   return api<LateCorrectionRecord>(`/api/v2/corrections/${encodeURIComponent(correctionId)}/acknowledge`, {
     method: "POST",
     body: JSON.stringify({ reviewerNotes }),
+    idempotencyKey,
+    token
+  });
+}
+
+// -------------------------------------------------------------
+// Pilot Registration, Email Verification, Admin Review Queue,
+// Versioned Legal Terms, 8-Step Onboarding Wizard, Account Sessions & Offboarding
+// -------------------------------------------------------------
+
+export interface PublicAccessRequestInput {
+  fullName: string;
+  workEmail: string;
+  organisationName: string;
+  jobTitle: string;
+  sizeBand: "10-49" | "50-249" | "250-999" | "1000+";
+  sectorInterest: "GENERIC" | "LEGAL" | "OTHER";
+  otherSectorNote?: string;
+  country: string;
+  regionInterest: "eu-west-2" | "eu-central-1" | "us-east-1" | "ap-southeast-2";
+  message?: string;
+  consentPrivacy: true;
+  consentContact: true;
+  noEmployeeDataConfirmed: true;
+  website?: string;
+}
+
+export interface PublicAccessRequestReceipt {
+  accepted: boolean;
+  nextStep: "CHECK_EMAIL";
+  message: string;
+  requestId: string | null;
+}
+
+export async function submitPublicAccessRequest(
+  body: PublicAccessRequestInput,
+  idempotencyKey: string
+): Promise<PublicAccessRequestReceipt> {
+  return api<PublicAccessRequestReceipt>("/api/v2/public/access-requests", {
+    method: "POST",
+    body: JSON.stringify(body),
+    idempotencyKey
+  });
+}
+
+export async function confirmEmailVerification(
+  token: string
+): Promise<{ verified: boolean; status: string; message: string }> {
+  return api("/api/v2/public/email-verification/confirm", {
+    method: "POST",
+    body: JSON.stringify({ token })
+  });
+}
+
+export interface AdminAccessRequestRecord {
+  id: string;
+  fullName: string;
+  maskedEmail: string;
+  organisationName: string;
+  jobTitle: string;
+  sizeBand: string;
+  sectorInterest: string;
+  country: string;
+  regionInterest: string;
+  message: string | null;
+  status: "PENDING_VERIFICATION" | "VERIFIED" | "INFO_REQUESTED" | "APPROVED" | "REJECTED" | "PROVISIONED";
+  emailVerifiedAt: string | null;
+  reviewedBy: string | null;
+  reviewReason: string | null;
+  reviewedAt: string | null;
+  provisionedTenantId: string | null;
+  retainUntil: string;
+  createdAt: string;
+}
+
+export async function fetchAdminAccessRequests(
+  adminToken: string,
+  status?: string
+): Promise<{ items: AdminAccessRequestRecord[]; total: number }> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+  return api(`/api/v2/admin/access-requests${qs}`, { token: adminToken });
+}
+
+export async function approveAdminAccessRequest(
+  id: string,
+  body: { reason: string; region?: string; sectorKey?: string; jurisdictionConfigRef?: string; inviteExpiresInHours?: number },
+  idempotencyKey: string,
+  adminToken: string
+): Promise<{
+  accessRequestId: string;
+  status: string;
+  tenantId: string;
+  replayed: boolean;
+  bootstrapInvite: { id: string; maskedEmail: string; domainRole: "EMPLOYER_ADMIN"; expiresAt: string; inviteToken?: string } | null;
+}> {
+  return api(`/api/v2/admin/access-requests/${encodeURIComponent(id)}/approve`, {
+    method: "POST",
+    body: JSON.stringify(body),
+    idempotencyKey,
+    token: adminToken
+  });
+}
+
+export async function rejectAdminAccessRequest(
+  id: string,
+  reason: string,
+  adminToken: string
+): Promise<{ id: string; status: string; reviewedBy: string; reason: string }> {
+  return api(`/api/v2/admin/access-requests/${encodeURIComponent(id)}/reject`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+    token: adminToken
+  });
+}
+
+export async function requestInfoAdminAccessRequest(
+  id: string,
+  reason: string,
+  adminToken: string
+): Promise<{ id: string; status: string; reviewedBy: string; reason: string }> {
+  return api(`/api/v2/admin/access-requests/${encodeURIComponent(id)}/request-info`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+    token: adminToken
+  });
+}
+
+export async function pruneExpiredAdminAccessRequests(
+  reason: string,
+  adminToken: string
+): Promise<{ prunedRequests: number; prunedTokens: number; asOf: string }> {
+  return api("/api/v2/admin/access-requests/prune", {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+    token: adminToken
+  });
+}
+
+export interface LegalDocumentVersion {
+  id: string;
+  docType: "TERMS_OF_SERVICE" | "DPA" | "PRIVACY_NOTICE";
+  version: string;
+  title: string;
+  summary: string;
+  contentSha256: string;
+  status: "PLACEHOLDER_DRAFT" | "ACTIVE" | "SUPERSEDED";
+  effectiveFrom: string;
+  publishedAt: string;
+}
+
+export async function fetchLegalDocuments(): Promise<{ documents: LegalDocumentVersion[]; notice: string }> {
+  return api("/api/v2/legal/documents");
+}
+
+export async function acceptTenantTermsDocument(
+  termsVersionId: string,
+  idempotencyKey: string,
+  token: string
+): Promise<{ id: string; termsVersionId: string; docType: string; version: string; acceptedAt: string }> {
+  return api("/api/v2/tenant-admin/terms-acceptance", {
+    method: "POST",
+    body: JSON.stringify({ termsVersionId }),
+    idempotencyKey,
+    token
+  });
+}
+
+export interface TenantOnboardingState {
+  tenantId: string;
+  currentStep: number;
+  stepsCompleted: Record<string, boolean>;
+  requiredSteps: string[];
+  missingSteps: string[];
+  status: "IN_PROGRESS" | "COMPLETED";
+  completedByPrincipalId: string | null;
+  completedAt: string | null;
+  updatedAt: string;
+  termsAccepted: Array<{ docType: string; version: string; acceptedAt: string }>;
+  missingTerms: string[];
+  ingestionUnlocked: boolean;
+}
+
+export async function fetchTenantOnboarding(token: string): Promise<TenantOnboardingState> {
+  return api("/api/v2/tenant-admin/onboarding", { token });
+}
+
+export async function saveTenantOnboarding(
+  body: { currentStep: number; stepsCompleted: Record<string, boolean> },
+  idempotencyKey: string,
+  token: string
+): Promise<{ tenantId: string; currentStep: number; stepsCompleted: Record<string, boolean>; status: string }> {
+  return api("/api/v2/tenant-admin/onboarding", {
+    method: "PUT",
+    body: JSON.stringify(body),
+    idempotencyKey,
+    token
+  });
+}
+
+export async function completeTenantOnboarding(
+  idempotencyKey: string,
+  token: string
+): Promise<{ tenantId: string; status: "COMPLETED"; ingestionUnlocked: true; completedAt: string }> {
+  return api("/api/v2/tenant-admin/onboarding/complete", {
+    method: "POST",
+    body: JSON.stringify({}),
+    idempotencyKey,
+    token
+  });
+}
+
+export interface AccountSessionItem {
+  id: string;
+  role: string;
+  authMethod: string;
+  mfaVerified: boolean;
+  createdAt: string;
+  lastSeenAt: string;
+  idleExpiresAt: string;
+  absoluteExpiresAt: string;
+  revokedAt: string | null;
+  revokedReason: string | null;
+  current: boolean;
+}
+
+export async function fetchAccountSessions(
+  token: string
+): Promise<{ subject: string; principalId: string; tenantId: string; sessions: AccountSessionItem[] }> {
+  return api("/api/v2/account/sessions", { token });
+}
+
+export async function revokeAccountSession(
+  sessionId: string,
+  token: string
+): Promise<{ id: string; revoked: boolean; revokedAt: string }> {
+  return api(`/api/v2/account/sessions/${encodeURIComponent(sessionId)}/revoke`, {
+    method: "POST",
+    body: JSON.stringify({}),
+    token
+  });
+}
+
+export interface TenantOffboardingRequestRecord {
+  id: string;
+  reason: string;
+  activeLegalHoldsCount: number;
+  retentionClassesSnapshot: Array<{ dataClass: string; minDays: number; maxDays: number }>;
+  status: string;
+  createdAt: string;
+}
+
+export async function fetchTenantOffboardingRequests(
+  token: string
+): Promise<{ items: TenantOffboardingRequestRecord[] }> {
+  return api("/api/v2/tenant-admin/offboarding-requests", { token });
+}
+
+export async function submitTenantOffboardingRequest(
+  reason: string,
+  idempotencyKey: string,
+  token: string
+): Promise<TenantOffboardingRequestRecord & { workflow: string; message: string }> {
+  return api("/api/v2/tenant-admin/offboarding-requests", {
+    method: "POST",
+    body: JSON.stringify({ reason }),
     idempotencyKey,
     token
   });

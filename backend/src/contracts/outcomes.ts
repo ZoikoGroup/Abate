@@ -32,6 +32,7 @@ export const CreateOutcomeDefinitionInput = z.object({
 export type CreateOutcomeDefinitionInput = z.infer<typeof CreateOutcomeDefinitionInput>;
 
 export interface OutcomeDefinitionView {
+  id: string;
   outcomeId: string;
   version: number;
   outcomeClass: OutcomeClass;

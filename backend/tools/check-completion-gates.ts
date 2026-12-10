@@ -68,7 +68,9 @@ function evaluateGates(): GateCheck[] {
     exists("backend/tools/test-explain-plans.ts") &&
     exists("backend/db/migrations/0084_completion_roles_rls_constraints.sql") &&
     exists("backend/db/migrations/0085_dead_letter_replay.sql") &&
-    exists("backend/db/migrations/0094_platform_admin_role_and_governance.sql");
+    exists("backend/db/migrations/0094_platform_admin_role_and_governance.sql") &&
+    exists("backend/db/migrations/0095_auth_sessions_invites_demo_intake.sql") &&
+    exists("backend/db/migrations/0096_registration_onboarding_and_intake_role.sql");
 
   const g3PrivacyDecided = !openSignoffs.includes("- [ ] Approve deterministic suppression");
   const g3EngineeringPass = Boolean(dossier?.defects?.p0FailedSuites === 0);
@@ -83,6 +85,9 @@ function evaluateGates(): GateCheck[] {
     exists("docs/button-and-endpoint-checklist.md") &&
     exists("tests/e2e/responsive-and-sector-neutral.spec.ts") &&
     exists("tests/e2e/tenant-admin.spec.ts") &&
+    exists("tests/e2e/registration-onboarding.spec.ts") &&
+    exists("tests/e2e/url-architecture.spec.ts") &&
+    exists("backend/tools/test-properties.ts") &&
     exists("frontend/src/components/StateView.tsx");
 
   const g5EngineeringPass =
@@ -127,6 +132,23 @@ function evaluateGates(): GateCheck[] {
     externalChallenge?.reviewer?.independentOfBuildTeam === true &&
     externalChallenge?.summary?.p0Open === 0
   );
+  const harnessPassed =
+    typeof dossier?.independentChallenge?.vectorsPassed === "number"
+      ? dossier.independentChallenge.vectorsPassed
+      : null;
+  const harnessTotal =
+    typeof dossier?.independentChallenge?.totalVectors === "number"
+      ? dossier.independentChallenge.totalVectors
+      : null;
+  const harnessP0 =
+    typeof dossier?.independentChallenge?.p0Open === "number"
+      ? dossier.independentChallenge.p0Open
+      : null;
+  const harnessSummary =
+    harnessPassed !== null && harnessTotal !== null && harnessP0 !== null
+      ? `${harnessPassed}/${harnessTotal}, P0=${harnessP0}`
+      : "not recorded in evidence/release-dossier.json";
+  const restoreClass = dossier?.recoveryRehearsal?.evidenceClassification || "SIMULATED";
   const g9PendingCount = (openSignoffs.match(/_______________________|PENDING_REVIEW|PENDING/g) || []).length;
   const signoffExpiryMs = typeof signoff?.expiresAt === "string" ? Date.parse(signoff.expiresAt) : NaN;
   const g10Ratified = Boolean(
@@ -154,7 +176,7 @@ function evaluateGates(): GateCheck[] {
       owner: "Engineering",
       status: g2Pass ? "PASS" : "FAIL",
       evidence: "docs/db-audit.sql, docs/db-gap-register.md, tools/db-audit.ts, test-pg-parity.ts, test-explain-plans.ts",
-      detail: g2Pass ? "10 non-superuser roles (incl. abate_platform_admin), forced RLS, triggers, indexes, 14-query catalog audit & live-PG CI configured." : "Missing DB integrity artifacts."
+      detail: g2Pass ? "11 non-superuser roles (incl. abate_platform_admin & insert-only abate_public_intake), forced RLS, triggers, indexes, 15-query catalog audit & live-PG CI configured." : "Missing DB integrity artifacts."
     },
     {
       gate: "G3",
@@ -172,7 +194,7 @@ function evaluateGates(): GateCheck[] {
       owner: "Engineering",
       status: g4Pass ? "PASS" : "FAIL",
       evidence: "docs/openapi.json, openapi.generated.ts, docs/button-and-endpoint-checklist.md",
-      detail: g4Pass ? `${openapiPathCount} OpenAPI paths synced, all customer + Super Admin + Tenant Admin views verified, 50 Playwright + Axe tests.` : "Missing contract or frontend artifacts."
+      detail: g4Pass ? `${openapiPathCount} OpenAPI paths synced, all customer + Super Admin + Tenant Admin + Registration/Onboarding views verified, 57 Playwright + Axe tests.` : "Missing contract or frontend artifacts."
     },
     {
       gate: "G5",
@@ -202,17 +224,17 @@ function evaluateGates(): GateCheck[] {
       evidence: "ops/runbooks.md, ops/alerts.prometheus.yml, infra/docker-compose.staging.yml, incident-exercise-report.json",
       detail: g7Measured && g7DrillsReady
         ? "Fixed-environment SLO, EXPLAIN, PITR restore, kill-switch & incident drill measurements verified and signed."
-        : "Runbooks, 6-category alerts, staging PITR stack & incident drill ready; run infra/run-staging-evidence.sh on fixed staging host."
+        : `Runbooks, 6-category alerts, staging PITR stack & incident drill ready; restore rehearsal is ${restoreClass} (in-memory only) — run infra/run-staging-evidence.sh on fixed staging host for MEASURED recovery evidence.`
     },
     {
       gate: "G8",
       name: "Independent challenge",
       owner: "External Reviewer",
       status: g8ExternalReview ? "PASS" : "PENDING_HUMAN_SIGNOFF",
-      evidence: "evidence/independent-challenge-report.json (internal harness PASS, P0=0)",
+      evidence: "evidence/independent-challenge-report.json (in-house harness passed; independent review pending)",
       detail: g8ExternalReview
         ? "External independent challenge report filed."
-        : "Internal adversarial harness 6/6 PASS (P0=0); awaiting outside reviewer report (evidence/external-challenge-report.json)."
+        : `In-house harness passed (${harnessSummary}); independent review pending (awaiting outside reviewer report at evidence/external-challenge-report.json).`
     },
     {
       gate: "G9",

@@ -60,3 +60,19 @@ Use `POST /api/v2/ops/kill-switches` (support token + non-empty `reason` require
 
 ## 10. Tenant Suspension, Reactivation & Governed Offboarding
 - See [`docs/runbooks/tenant-suspension-and-offboarding.md`](../docs/runbooks/tenant-suspension-and-offboarding.md) (Step-Up + Four-Eyes mandatory; no instant hard delete).
+
+## 11. On-Call Alert Response (Outbox Lag, Privacy-Engine Failure & AI Cost)
+Alert routing is defined in [`ops/alertmanager.yml`](alertmanager.yml) and [`ops/alerts.prometheus.yml`](alerts.prometheus.yml) (mirrored in `GET /api/v2/ops/alerts` via `oncallRoute`).
+- **`oncall-outbox-worker` (`AbateWorkerQueueLagHigh` > 60s, `AbateWorkerQueueLagCritical` > 5m, `AbateWorkerDeadLettersPresent`)**:
+  1. Check worker container liveness and `GET /api/v2/ops/jobs` for backlog depth or dead-letter growth.
+  2. Inspect PostgreSQL locks or pool exhaustion on `abate_worker`; do not manually delete `outbox_event` rows.
+  3. After fixing downstream handler failures, replay dead-lettered events only via human-approved replay (see Section 4).
+- **`oncall-privacy-engine` (`AbatePrivacyEngineErrorsDetected`)**:
+  1. Confirm the page reflects an unexpected compiler execution error (`abate_privacy_engine_errors_total`) — ordinary k-anonymity floor/overlap/residual suppressions (`abate_privacy_suppressed_total`) never page.
+  2. Inspect structured fingerprints via `GET /api/v2/ops/errors` and check `abate_release_compiler` DB connectivity.
+  3. Never weaken the deterministic suppression floor (`n >= 10`, Class B `>= 28d`, symmetric difference `>= 5`, residual `>= 5`) to clear an alert.
+- **`oncall-ai-cost` (`AbateAiBudgetHighUtilization` >= 80%, `AbateAiBudgetExhausted` >= 100%)**:
+  1. Inspect bounded AI usage and quota ceilings via `GET /api/v2/ai/quota` and `GET /api/v2/ops/alerts`.
+  2. Confirm manual risk-control workflows continue unaffected while AI calls fail closed at 100% budget.
+  3. If spend is anomalous, activate the `all_ai` kill switch (Section 3) before investigating caller patterns.
+

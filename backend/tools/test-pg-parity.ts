@@ -14,6 +14,7 @@ import {
   performancePool,
   opsPool,
   platformAdminPool,
+  publicIntakePool,
   withTenant,
   withProtectedCompute,
   withReleaseCompiler,
@@ -143,6 +144,67 @@ async function main() {
       await assert.rejects(() => ops.query("SELECT count(*) FROM work_fact_revision"), /permission denied/i);
     } finally {
       ops.release();
+    }
+
+    const pi = await publicIntakePool!.connect();
+    try {
+      for (const tbl of ["access_request", "email_verification_token", "demo_request", "tenant", "work_fact_revision"]) {
+        await assert.rejects(() => pi.query(`SELECT count(*) FROM ${tbl}`), /permission denied/i);
+      }
+      await assert.rejects(() => pi.query(`DELETE FROM access_request`), /permission denied/i);
+      await assert.rejects(() => pi.query(`UPDATE access_request SET status = 'APPROVED'`), /permission denied/i);
+
+      // Live-PG proof: plain INSERT without RETURNING/ON CONFLICT succeeds as abate_public_intake on both intake routes,
+      // whereas INSERT ... RETURNING fails closed with permission denied (42501).
+      const piSuffix = crypto.randomUUID().slice(0, 8);
+      const demoId = crypto.randomUUID();
+      const arId = crypto.randomUUID();
+      const tokId = crypto.randomUUID();
+      await pi.query(
+        `INSERT INTO demo_request (id, email, full_name, organization_name, region, area_of_interest, consent_given, no_employee_data_confirmed)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [demoId, `pi-demo-${piSuffix}@example.org`, "Intake Probe", "Probe Org", "eu-west-2", "RISK_ASSURANCE", true, true]
+      );
+      await pi.query(
+        `INSERT INTO access_request (
+           id, full_name, work_email, work_email_hash, organisation_name, job_title,
+           size_band, sector_interest, country, region_interest, message,
+           consent_privacy, consent_contact, no_employee_data_confirmed, idempotency_key, retain_until
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now() + interval '90 days')`,
+        [
+          arId,
+          "Intake Probe",
+          `pi-ar-${piSuffix}@example.org`,
+          `hash-${piSuffix}`,
+          "Probe Org",
+          "Lead",
+          "50-249",
+          "GENERIC",
+          "United Kingdom",
+          "eu-west-2",
+          null,
+          true,
+          true,
+          true,
+          `pi-idem-${piSuffix}`
+        ]
+      );
+      await pi.query(
+        `INSERT INTO email_verification_token (id, access_request_id, token_hash, expires_at)
+         VALUES ($1, $2, $3, now() + interval '30 minutes')`,
+        [tokId, arId, `tokhash-${piSuffix}`]
+      );
+      await assert.rejects(
+        () =>
+          pi.query(
+            `INSERT INTO demo_request (id, email, full_name, organization_name, region, area_of_interest, consent_given, no_employee_data_confirmed)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+            [crypto.randomUUID(), `pi-ret-${piSuffix}@example.org`, "Returning Probe", "Probe Org", "eu-west-2", "RISK_ASSURANCE", true, true]
+          ),
+        /permission denied/i
+      );
+    } finally {
+      pi.release();
     }
   });
 

@@ -68,6 +68,8 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
   const [basis, setBasis] = useState("");
   const [caseRef, setCaseRef] = useState("");
   const [holdReason, setHoldReason] = useState("");
+  const [holdAuthority, setHoldAuthority] = useState("General Counsel / Governance Lead");
+  const [holdReviewDate, setHoldReviewDate] = useState("2027-06-30");
   const [holdScope, setHoldScope] = useState("");
   const [releaseReasons, setReleaseReasons] = useState<Record<string, string>>({});
 
@@ -166,11 +168,13 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
       dataCategory: "WORK_FACT",
       caseRef,
       reason: holdReason,
+      ...(holdAuthority.trim() ? { authority: holdAuthority.trim() } : {}),
+      ...(holdReviewDate ? { reviewDate: holdReviewDate } : {}),
       ...(holdScope ? { scopeConnectionId: holdScope } : {})
     }, newKey(), token!);
     setCaseRef("");
     setHoldReason("");
-    return `Hold ${caseRef}: ${holdScope ? "facts from one connection" : "all work facts"} are now exempt from purge.`;
+    return `Hold ${caseRef}: ${holdScope ? "facts from one connection" : "all work facts"} are now exempt from purge (authority: ${holdAuthority || "recorded"}, review date: ${holdReviewDate || "scheduled"}).`;
   });
 
   const handleReleaseHold = (holdId: string) => act("Legal hold released", async () => {
@@ -389,6 +393,14 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
             <label className="form-label" htmlFor="hold-reason">Reason</label>
             <input id="hold-reason" className="text-control" value={holdReason} onChange={e => setHoldReason(e.target.value)} placeholder="Preservation notice received" />
           </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="hold-authority">Authorizing Authority</label>
+            <input id="hold-authority" className="text-control" value={holdAuthority} onChange={e => setHoldAuthority(e.target.value)} placeholder="Governance Officer / External Counsel" />
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="hold-review-date">Mandatory Review Date</label>
+            <input id="hold-review-date" type="date" className="text-control monospace" value={holdReviewDate} onChange={e => setHoldReviewDate(e.target.value)} />
+          </div>
         </div>
         <button type="button" className="btn btn-warning" disabled={busy || !caseRef.trim() || holdReason.trim().length < 5} onClick={handlePlaceHold}>Place legal hold</button>
 
@@ -534,7 +546,7 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
             </div>
             <div className="data-row">
               <span className="data-label">Commercial Plan</span>
-              <span className="data-value monospace">{entitlements?.entitlements?.plan || "PILOT_STANDARD"}</span>
+              <span className="data-value monospace">{entitlements?.entitlements?.tier || entitlements?.entitlements?.plan || "ENTERPRISE"}</span>
             </div>
           </div>
 
@@ -553,29 +565,41 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
                 <option value="EXTERNAL_ACTION">EXTERNAL_ACTION</option>
               </select>
             </div>
-            {policyResolution && (
-              <>
-                <div className="data-row">
-                  <span className="data-label">Commercial Entitlement Gate</span>
-                  <span className="data-value">
-                    {policyResolution.entitled === false ? "NOT ENTITLED (commercial plan)" : "ENTITLED"}
-                  </span>
-                </div>
-                <div className="data-row">
-                  <span className="data-label">Jurisdiction / Policy Gate</span>
-                  <span className="data-value">
-                    {policyResolution.policyAllowed === false ? "POLICY RESTRICTED (fail-closed)" : "PERMITTED BY POLICY"}
-                  </span>
-                </div>
-                <div className="data-row">
-                  <span className="data-label">Effective Decision</span>
-                  <span className="data-value">
-                    <strong>{policyResolution.allowed ? "ALLOWED" : "DENIED"}</strong>
-                    {policyResolution.reason ? ` — ${policyResolution.reason}` : ""}
-                  </span>
-                </div>
-              </>
-            )}
+            {policyResolution && (() => {
+              const notEntitled =
+                policyResolution.entitled === false ||
+                policyResolution.reason === "NOT_ENTITLED" ||
+                policyResolution.commercial?.reason === "NOT_ENTITLED";
+              const policyRestricted =
+                policyResolution.policyAllowed === false ||
+                policyResolution.reason === "POLICY_RESTRICTED" ||
+                policyResolution.commercial?.reason === "POLICY_RESTRICTED" ||
+                Boolean(policyResolution.policy?.ambiguous) ||
+                ((policyResolution.policy?.restricted?.length ?? 0) > 0 && !policyResolution.allowed);
+              return (
+                <>
+                  <div className="data-row">
+                    <span className="data-label">Commercial Entitlement Gate</span>
+                    <span className="data-value" style={{ color: notEntitled ? "#991B1B" : "#166534", fontWeight: 600 }}>
+                      {notEntitled ? "NOT ENTITLED (commercial plan)" : "ENTITLED"}
+                    </span>
+                  </div>
+                  <div className="data-row">
+                    <span className="data-label">Jurisdiction / Policy Gate</span>
+                    <span className="data-value" style={{ color: policyRestricted ? "#92400E" : "#166534", fontWeight: 600 }}>
+                      {policyRestricted ? "POLICY RESTRICTED (fail-closed)" : "PERMITTED BY POLICY"}
+                    </span>
+                  </div>
+                  <div className="data-row">
+                    <span className="data-label">Effective Decision</span>
+                    <span className="data-value">
+                      <strong>{policyResolution.allowed ? "ALLOWED" : "DENIED"}</strong>
+                      {policyResolution.reason ? ` — ${policyResolution.reason}` : ""}
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       </div>

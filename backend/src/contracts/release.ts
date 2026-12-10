@@ -35,7 +35,7 @@ export type ReleaseView =
     cohortRef: string;
     periodStart: string;
     periodEnd: string;
-    quality: "VALID" | "DEGRADED" | "NOT_APPLICABLE" | "PARTIAL";
+    quality: "VALID" | "PARTIAL" | "STALE" | "INSUFFICIENT_DATA" | "NOT_APPLICABLE" | "DEGRADED";
     releasedAt: string;
     freshness: "FRESH" | "SUPERSEDED" | "REVOKED";
     interpretation?: string;

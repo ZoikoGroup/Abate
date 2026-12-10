@@ -7,13 +7,32 @@ import {
   acceptAiRun,
   discardAiRun
 } from "../api/client";
+import { PlaneBadge } from "./PlaneBadge";
 
 interface AiPanelProps {
   releaseId: string;
+  releaseVersion?: number;
+  plane?: "A" | "B";
   hazardId?: string;
   token: string | null;
   onDraftAccepted?: (result: any) => void;
   onActionStart?: () => void;
+}
+
+function formatAiStatus(status: AiRunView["status"]): string {
+  switch (status) {
+    case "PROPOSED":
+      return "Proposed (Not accepted)";
+    case "REJECTED_BY_VALIDATOR":
+      return "Rejected by checks";
+    case "ACCEPTED":
+      return "Accepted";
+    case "DISCARDED":
+      return "Discarded";
+    case "FAILED":
+    default:
+      return "Unavailable";
+  }
 }
 
 function fmtAiErr(err: unknown, fallback: string): string {
@@ -23,12 +42,13 @@ function fmtAiErr(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
 }
 
-export function AiPanel({ releaseId, hazardId, token, onDraftAccepted, onActionStart }: AiPanelProps) {
+export function AiPanel({ releaseId, releaseVersion = 1, plane = "A", hazardId, token, onDraftAccepted, onActionStart }: AiPanelProps) {
   const [loading, setLoading] = useState(false);
   const [run, setRun] = useState<AiRunView | null>(null);
   const [question, setQuestion] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [activeCitation, setActiveCitation] = useState<string | null>(null);
 
   const handleExplain = async (customQ?: string) => {
     if (!token) return;
@@ -120,6 +140,7 @@ export function AiPanel({ releaseId, hazardId, token, onDraftAccepted, onActionS
           <span className="badge badge-purple" style={{ fontSize: "0.7rem" }}>
             DRAFT-ONLY
           </span>
+          <PlaneBadge plane={plane} showLabel={false} />
         </div>
 
         {run && (
@@ -131,7 +152,7 @@ export function AiPanel({ releaseId, hazardId, token, onDraftAccepted, onActionS
             background: run.status === "PROPOSED" ? "#FEF3C7" : (run.status === "ACCEPTED" ? "#D1FAE5" : "#FEE2E2"),
             color: run.status === "PROPOSED" ? "#92400E" : (run.status === "ACCEPTED" ? "#065F46" : "#991B1B")
           }}>
-            Status: {run.status === "PROPOSED" ? "Proposed (Not accepted)" : run.status}
+            Status: {formatAiStatus(run.status)}
           </span>
         )}
       </div>
@@ -217,29 +238,51 @@ export function AiPanel({ releaseId, hazardId, token, onDraftAccepted, onActionS
                 <span>{claim.text}</span>
                 <span style={{ marginLeft: "0.5rem" }}>
                   {claim.citations.map(cit => (
-                    <span
+                    <button
                       key={cit}
-                      tabIndex={0}
-                      title={`Verified released source: ${cit}`}
+                      type="button"
+                      onFocus={() => setActiveCitation(cit)}
+                      onMouseEnter={() => setActiveCitation(cit)}
+                      onClick={() => setActiveCitation(prev => (prev === cit ? null : cit))}
+                      aria-label={`Verified released source ${cit} version ${releaseVersion}`}
+                      title={`Verified released source: ${cit} (version ${releaseVersion})`}
                       style={{
                         display: "inline-block",
-                        background: "#E0E7FF",
-                        color: "#3730A3",
-                        padding: "0.1rem 0.35rem",
+                        background: activeCitation === cit ? "#3730A3" : "#E0E7FF",
+                        color: activeCitation === cit ? "#FFFFFF" : "#3730A3",
+                        border: "1px solid #C7D2FE",
+                        padding: "0.1rem 0.4rem",
                         borderRadius: "4px",
                         fontSize: "0.7rem",
                         marginRight: "0.25rem",
                         fontFamily: "monospace",
-                        cursor: "help"
+                        cursor: "pointer"
                       }}
                     >
-                      [{cit.replace("release:", "rel:")}]
-                    </span>
+                      [{cit.replace("release:", "rel:")} · v{releaseVersion}]
+                    </button>
                   ))}
                 </span>
               </div>
             ))}
           </div>
+
+          {activeCitation && (
+            <div
+              role="status"
+              style={{
+                background: "#EEF2FF",
+                border: "1px solid #C7D2FE",
+                borderRadius: "4px",
+                padding: "0.4rem 0.65rem",
+                fontSize: "0.75rem",
+                color: "#312E81",
+                marginBottom: "0.6rem"
+              }}
+            >
+              <strong>Cited Released Artifact:</strong> <code className="monospace">{activeCitation}</code> &middot; Release version <strong>v{releaseVersion}</strong> (Plane {plane})
+            </div>
+          )}
 
           <p style={{
             fontSize: "0.75rem",

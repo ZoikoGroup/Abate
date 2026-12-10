@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import { Tx } from "../../platform/db/with-tenant";
 import { PolicyResolution, PackRef, DecisionEnvelopeView } from "../../contracts/governance";
-import { getDefaultEntitlements, featureAllowed } from "./entitlement";
+import { loadTenantEntitlements, featureAllowed } from "./entitlement";
 import { isKillSwitchActive } from "../ai/kill-switch";
 
 export interface PolicyPackRecord {
@@ -120,6 +120,17 @@ export async function resolvePolicy(
   const restricted: string[] = [];
 
   for (const b of bindings) {
+    const rawAppliesTo = (b as any).applies_to;
+    const parsedAppliesTo: TenantBindingRecord["applies_to"] =
+      typeof rawAppliesTo === "string" ? JSON.parse(rawAppliesTo) : (rawAppliesTo || {});
+    if (
+      Array.isArray(parsedAppliesTo.feature) &&
+      parsedAppliesTo.feature.length > 0 &&
+      !parsedAppliesTo.feature.includes(q.feature) &&
+      !parsedAppliesTo.feature.includes("*")
+    ) {
+      continue;
+    }
     if (await isKillSwitchActive(tx, `pack:${b.pack_key}`)) {
       restricted.push(b.pack_key);
       continue;
@@ -130,7 +141,7 @@ export async function resolvePolicy(
       restricted.push(b.pack_key);
       continue;
     }
-    if (!appliesToFeature(pack, b.applies_to, q.feature)) {
+    if (!appliesToFeature(pack, parsedAppliesTo, q.feature)) {
       continue;
     }
     applied.push({
@@ -239,7 +250,7 @@ export async function canTenantFeature(
   commercial: any;
   policy: PolicyResolution;
 }> {
-  const ent = getDefaultEntitlements(tx.tenantId);
+  const ent = await loadTenantEntitlements(tx);
   const pol = await resolvePolicy(tx, { tenantId: tx.tenantId, feature: args.feature, at: args.at });
   const com = featureAllowed(args.feature, ent, pol);
   return {

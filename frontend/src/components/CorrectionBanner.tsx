@@ -7,6 +7,8 @@ export interface CorrectionBannerProps {
   supersededAt: string;
   reason?: string;
   auditRef?: string;
+  supersededById?: string | null;
+  onViewUpdated?: (id: string) => void;
   onViewHistory?: () => void;
 }
 
@@ -15,11 +17,14 @@ export const CorrectionBanner: React.FC<CorrectionBannerProps> = ({
   supersededAt,
   reason,
   auditRef,
+  supersededById,
+  onViewUpdated,
   onViewHistory
 }) => {
   return (
     <div
       role="status"
+      aria-label="Correction notice"
       style={{
         background: "linear-gradient(135deg, rgba(226, 109, 90, 0.08) 0%, rgba(141, 154, 150, 0.12) 100%)",
         borderLeft: "4px solid #B84230",
@@ -29,7 +34,8 @@ export const CorrectionBanner: React.FC<CorrectionBannerProps> = ({
         display: "flex",
         alignItems: "flex-start",
         justifyContent: "space-between",
-        gap: "1rem"
+        gap: "1rem",
+        flexWrap: "wrap"
       }}
     >
       <div style={{ fontSize: "0.85rem", color: "#2F343A", lineHeight: 1.5 }}>
@@ -47,11 +53,10 @@ export const CorrectionBanner: React.FC<CorrectionBannerProps> = ({
           >
             REVISION #{revisionNumber}
           </span>
-          <strong style={{ color: "#2B1B38" }}>Historical Revision Active (Append-Only Ledger)</strong>
+          <strong style={{ color: "#2B1B38" }}>Correction Notice (Append-Only Ledger)</strong>
         </div>
         <div>
-          This record supersedes previous state as of <strong>{new Date(supersededAt).toLocaleString()}</strong>.
-          Under Section B.4, historical records are permanently preserved in the immutable event log and never overwritten.
+          A correction was made after <strong>{new Date(supersededAt).toLocaleString()}</strong>. This result may be out of date; prior records remain preserved in the immutable audit log and are never overwritten.
         </div>
         {reason && (
           <div style={{ marginTop: "0.25rem", fontStyle: "italic", opacity: 0.9 }}>
@@ -63,25 +68,52 @@ export const CorrectionBanner: React.FC<CorrectionBannerProps> = ({
             Audit Reference: {auditRef}
           </div>
         )}
+        {supersededById && (
+          <div style={{ marginTop: "0.25rem", fontSize: "0.78rem" }}>
+            Updated record: <code className="monospace">{supersededById}</code>
+          </div>
+        )}
       </div>
-      {onViewHistory && (
-        <button
-          onClick={onViewHistory}
-          style={{
-            background: "#2B1B38",
-            color: "#FFFFFF",
-            border: "none",
-            borderRadius: "4px",
-            padding: "0.35rem 0.75rem",
-            fontSize: "0.75rem",
-            fontWeight: 600,
-            cursor: "pointer",
-            whiteSpace: "nowrap"
-          }}
-        >
-          View Audit Stream
-        </button>
-      )}
+      <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+        {supersededById && onViewUpdated && (
+          <button
+            type="button"
+            onClick={() => onViewUpdated(supersededById)}
+            style={{
+              background: "#B84230",
+              color: "#FFFFFF",
+              border: "none",
+              borderRadius: "4px",
+              padding: "0.35rem 0.75rem",
+              fontSize: "0.75rem",
+              fontWeight: 600,
+              cursor: "pointer",
+              whiteSpace: "nowrap"
+            }}
+          >
+            View Updated Result
+          </button>
+        )}
+        {onViewHistory && (
+          <button
+            type="button"
+            onClick={onViewHistory}
+            style={{
+              background: "#2B1B38",
+              color: "#FFFFFF",
+              border: "none",
+              borderRadius: "4px",
+              padding: "0.35rem 0.75rem",
+              fontSize: "0.75rem",
+              fontWeight: 600,
+              cursor: "pointer",
+              whiteSpace: "nowrap"
+            }}
+          >
+            View Audit Stream
+          </button>
+        )}
+      </div>
     </div>
   );
 };

@@ -1,6 +1,6 @@
 // backend/src/domains/ingest/ingest-batch.ts
 import crypto from "node:crypto";
-import { withIdentity, withProtectedCompute } from "../../platform/db/with-tenant";
+import { withTenant, withIdentity, withProtectedCompute } from "../../platform/db/with-tenant";
 import { runCommand, computeRequestHash, Actor } from "../../platform/command";
 import { AppError } from "../../platform/errors";
 import { AuthenticatedIdentity, authorize } from "../tenant/auth";
@@ -8,7 +8,7 @@ import { ZoikoTimeBatch } from "../../contracts/sources/zoikotime.v1";
 import { CalendarCadenceBatch } from "../../contracts/sources/calendar-cadence.v1";
 import { SourceAdapterName } from "../../contracts/ingest";
 import { partition, partitionCalendarCadence } from "./validate";
-import { derivePseudonym } from "../work/pseudonym";
+import { derivePseudonym, deriveTenantPseudonymKey } from "../work/pseudonym";
 import { recordKeyDigest } from "../work/record-key";
 import { loadConfig } from "../../platform/config";
 import { isKillSwitchActive } from "../ai/kill-switch";
@@ -36,7 +36,7 @@ export async function ingestBatch(args: {
   idempotencyKey?: string;
   connectorSource?: SourceAdapterName;
 }) {
-  authorize(args.actor, "ingest.batch");
+  authorize(args.actor, "ingest.batch", { tenantId: args.who.tenantId }, args.who.purpose);
 
   const expectedSource: SourceAdapterName = args.connectorSource || "ZoikoTime";
 
@@ -93,6 +93,30 @@ export async function ingestBatch(args: {
         throw new AppError("FORBIDDEN", `Connection is ${conn.state}; further data collection is blocked.`);
       }
 
+      // Step 2b: Ingestion Readiness Guard — refuse until onboarding is complete and required Terms & DPA are accepted
+      const onboardRes = await tx.q(
+        `SELECT status FROM tenant_onboarding WHERE tenant_id = $1`,
+        [args.who.tenantId]
+      );
+      if (!onboardRes.rowCount || onboardRes.rows[0]?.status !== "COMPLETED") {
+        throw new AppError(
+          "FORBIDDEN",
+          "Ingestion is refused until tenant onboarding is complete."
+        );
+      }
+      const termsRes = await tx.q(
+        `SELECT doc_type FROM terms_acceptance WHERE tenant_id = $1`,
+        [args.who.tenantId]
+      );
+      const acceptedDocs = new Set((termsRes.rows || []).map((r: any) => String(r.doc_type)));
+      const missingDocs = ["TERMS_OF_SERVICE", "DPA", "PRIVACY_NOTICE"].filter((d) => !acceptedDocs.has(d));
+      if (missingDocs.length > 0) {
+        throw new AppError(
+          "FORBIDDEN",
+          `Ingestion is refused until required legal documents are accepted (${missingDocs.join(", ")}).`
+        );
+      }
+
       const receiptId = crypto.randomUUID();
       let accepted = 0;
       let duplicate = 0;
@@ -106,8 +130,8 @@ export async function ingestBatch(args: {
         [receiptId, tx.tenantId, conn.id, args.batch.batchId, 0, 0, rejected, 0]
       );
 
-      // Tenant secret for HMAC pseudonym derivation
-      const tenantSecret = `${cfg.pseudonymSecret}:${args.who.tenantId}`;
+      // Per-tenant HKDF-SHA256 key for HMAC pseudonym & tombstone derivation
+      const tenantSecret = deriveTenantPseudonymKey(cfg.pseudonymSecret, args.who.tenantId);
 
       // Step 3b: Process validated items into work_fact_revision (identity_map & metric_snapshot use their dedicated roles after commit)
       const mappedSubjects = new Set<string>();
@@ -271,6 +295,16 @@ export async function ingestBatch(args: {
     });
     if (cmdResult.body && typeof cmdResult.body === "object") {
       (cmdResult.body as any).staleSnapshotsMarked = marked;
+      if (marked > 0) {
+        await withTenant(args.who.tenantId, async (uTx) => {
+          await uTx.q(
+            `UPDATE idempotency_record
+             SET response_body = $4
+             WHERE tenant_id = $1 AND operation = $2 AND idempotency_key = $3`,
+            [args.who.tenantId, "ingest.batch", batchKey, JSON.stringify(cmdResult.body)]
+          );
+        });
+      }
     }
   }
 

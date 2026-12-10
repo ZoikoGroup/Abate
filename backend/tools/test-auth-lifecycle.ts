@@ -42,6 +42,8 @@ function extractCookies(headers: Record<string, any>): { cookieHeader: string; s
 }
 
 async function main() {
+  process.env.APP_ENV = "test";
+  resetConfigCache();
   console.log("\x1b[36m=== Abate Tenant Registration, Invite, Login, Logout & Offboarding Suite ===\x1b[0m\n");
   const cfg = loadConfig();
   const suffix = crypto.randomUUID().slice(0, 8);

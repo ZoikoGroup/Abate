@@ -17,6 +17,7 @@ import {
   createAiChange,
   fetchAiAssessments,
   advanceAiAssessment,
+  suggestAiChangeHazards,
   BASELINE_RELEASE_ID
 } from "../../api/client";
 import { PlaneBadge } from "../PlaneBadge";
@@ -58,10 +59,12 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
   const [evalReleaseId, setEvalReleaseId] = useState(BASELINE_RELEASE_ID);
   const [claimText, setClaimText] = useState("Observed 18% improvement in protected focus blocks across the delivery team.");
   const [evalConfidence, setEvalConfidence] = useState<"HIGH" | "MEDIUM" | "LOW">("MEDIUM");
+  const [evalSeriesBreak, setEvalSeriesBreak] = useState(false);
 
   // AI Change state
   const [assessments, setAssessments] = useState<AiWorkDesignAssessmentView[]>([]);
   const [activeAssessmentId, setActiveAssessmentId] = useState<string | null>(null);
+  const [suggestedHazardRun, setSuggestedHazardRun] = useState<any | null>(null);
 
   // New Profile Form
   const [profileTitle, setProfileTitle] = useState("Research & Synthesis Agent");
@@ -220,8 +223,8 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
           outcomeVersion: 1,
           releaseId: validReleaseId,
           comparisonBasis: { method: "PRE_POST_INTERVENTION", windowDays: 28 },
-          confounders: { seasonalCourtFilingDeadline: false },
-          seriesBreak: false,
+          confounders: { seasonalDeadlineCycle: false },
+          seriesBreak: evalSeriesBreak,
           outcomeConfidence: evalConfidence,
           permittedClaims: [claimText],
           evidenceRefs: ["evidence:eval-synthetic-01"]
@@ -431,6 +434,30 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
     }
   };
 
+  const handleSuggestHazards = async () => {
+    if (!token || !activeAssessmentId) return;
+    setLoading(true);
+    setFeedback(null);
+    try {
+      const baselineId = activeAssessment?.baselineReleaseIds?.[0] || BASELINE_RELEASE_ID;
+      const run = await suggestAiChangeHazards(activeAssessmentId, baselineId, token);
+      setSuggestedHazardRun(run);
+      setFeedback({
+        type: "success",
+        title: "✔ AI CANDIDATE HAZARD PROPOSAL GENERATED (DRAFT-ONLY)",
+        details: `Run ${run.id.slice(0, 8)}... status: ${run.status}. Proposals require named human review before creating Plane A hazards.`
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: "error",
+        title: "✖ AI HAZARD SUGGESTION FAILED",
+        details: fmtOutcomeErr(err)
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const activeAssessment = assessments.find(a => a.id === activeAssessmentId);
 
   return (
@@ -598,6 +625,19 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
               <p className="card-desc">
                 Evaluate cohort operational performance without claiming individual employee resilience.
               </p>
+              <p
+                style={{
+                  margin: "0.45rem 0 0",
+                  padding: "0.45rem 0.65rem",
+                  background: "#F8FAFC",
+                  border: "1px solid #CBD5E1",
+                  borderRadius: "6px",
+                  fontSize: "0.78rem",
+                  color: "#334155"
+                }}
+              >
+                <strong>Plane B Standing Rule:</strong> These results do not change the status of any risk above.
+              </p>
             </div>
           </div>
 
@@ -670,20 +710,30 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
                 />
               </div>
 
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-                <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-                  <label htmlFor="outcome-confidence-select" className="form-label" style={{ margin: 0 }}>Confidence:</label>
-                  <select
-                    id="outcome-confidence-select"
-                    value={evalConfidence}
-                    onChange={e => setEvalConfidence(e.target.value as any)}
-                    className="select-control"
-                    style={{ fontSize: "0.8rem" }}
-                  >
-                    <option value="HIGH">HIGH</option>
-                    <option value="MEDIUM">MEDIUM</option>
-                    <option value="LOW">LOW</option>
-                  </select>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem", marginBottom: "1rem" }}>
+                <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap" }}>
+                  <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                    <label htmlFor="outcome-confidence-select" className="form-label" style={{ margin: 0 }}>Confidence:</label>
+                    <select
+                      id="outcome-confidence-select"
+                      value={evalConfidence}
+                      onChange={e => setEvalConfidence(e.target.value as any)}
+                      className="select-control"
+                      style={{ fontSize: "0.8rem" }}
+                    >
+                      <option value="HIGH">HIGH</option>
+                      <option value="MEDIUM">MEDIUM</option>
+                      <option value="LOW">LOW</option>
+                    </select>
+                  </div>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem", fontSize: "0.78rem", color: "#334155", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={evalSeriesBreak}
+                      onChange={e => setEvalSeriesBreak(e.target.checked)}
+                    />
+                    Series break in period
+                  </label>
                 </div>
 
                 <button
@@ -720,9 +770,12 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
                         padding: "0.75rem"
                       }}
                     >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
                         <span style={{ fontWeight: 600, fontSize: "0.8rem" }}>{ev.outcomeId}</span>
-                        <PlaneBadge plane="B" showLabel={false} />
+                        <div style={{ display: "flex", gap: "0.35rem", alignItems: "center" }}>
+                          {ev.seriesBreak && <span className="badge badge-warning">SERIES BREAK</span>}
+                          <PlaneBadge plane="B" showLabel={false} />
+                        </div>
                       </div>
                       <div style={{ fontSize: "0.75rem", color: "#64748B", marginTop: "0.25rem" }}>
                         Release: <code className="monospace">{ev.releaseId.slice(0, 8)}...</code> | Created: {ev.createdAt.slice(0, 10)}
@@ -750,6 +803,26 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
             </div>
           </div>
 
+          {/* Assessment Selector when multiple assessments exist */}
+          {assessments.length > 1 && (
+            <div className="form-group" style={{ marginBottom: "0.75rem" }}>
+              <label htmlFor="ai-assessment-select" className="form-label">Active Assessment ({assessments.length})</label>
+              <select
+                id="ai-assessment-select"
+                className="select-control"
+                style={{ width: "100%" }}
+                value={activeAssessmentId || ""}
+                onChange={e => setActiveAssessmentId(e.target.value)}
+              >
+                {assessments.map(a => (
+                  <option key={a.id} value={a.id}>
+                    {a.profile?.title || a.id.slice(0, 8)} — Stage: {a.stage} (v{a.version})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {/* Stepper Display for Active Assessment */}
           {activeAssessment ? (
             <div style={{ marginBottom: "1.25rem" }}>
@@ -760,41 +833,84 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
                 <span className="badge badge-aubergine">Stage: {activeAssessment.stage}</span>
               </div>
 
-              {/* Progress Steps */}
-              <div
+              {/* Side-by-Side Plane A Assurance vs Plane B Performance Summary (Phase 7 §6.1 & §6.2) */}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem", marginBottom: "0.75rem" }}>
+                <div style={{ background: "#FAF5FF", border: "1px solid #D8B4FE", borderRadius: "6px", padding: "0.55rem 0.7rem", fontSize: "0.76rem", color: "#3B0764" }}>
+                  <div style={{ marginBottom: "0.25rem" }}><PlaneBadge plane="A" showLabel={false} /></div>
+                  <div><strong>Assurance Obligations:</strong> {activeAssessment.hazardIds.length} hazard(s), {activeAssessment.controlIds.length} control(s)</div>
+                  <div style={{ marginTop: "0.2rem", opacity: 0.9 }}>
+                    {activeAssessment.stage === "CLOSED" ? "All linked Plane A hazards controlled." : "Assurance obligations remain open until verified closed."}
+                  </div>
+                </div>
+                <div style={{ background: "#F0FDFA", border: "1px solid #99F6E4", borderRadius: "6px", padding: "0.55rem 0.7rem", fontSize: "0.76rem", color: "#134E4A" }}>
+                  <div style={{ marginBottom: "0.25rem" }}><PlaneBadge plane="B" showLabel={false} /></div>
+                  <div><strong>Performance Outcomes:</strong> {evaluations.length} evaluation(s) recorded</div>
+                  <div style={{ marginTop: "0.2rem", opacity: 0.9 }}>
+                    These results do not change the status of any risk above.
+                  </div>
+                </div>
+              </div>
+
+              {evaluations.length > 0 && activeAssessment.stage !== "CLOSED" && (
+                <div
+                  role="note"
+                  style={{
+                    background: "#FFFBEB",
+                    border: "1px solid #F59E0B",
+                    borderRadius: "6px",
+                    padding: "0.5rem 0.7rem",
+                    fontSize: "0.76rem",
+                    color: "#78350F",
+                    marginBottom: "0.65rem"
+                  }}
+                >
+                  <strong>Two-Plane Co-Display Guard:</strong> Plane B performance improvements are shown alongside open Plane A assurance controls and cannot close or override unresolved hazards.
+                </div>
+              )}
+
+              {/* Progress Steps (Accessible ordered list with explicit Done / Current / Locked text status) */}
+              <ol
+                aria-label="AI work-design assessment stages"
                 style={{
                   display: "flex",
-                  gap: "0.25rem",
+                  gap: "0.3rem",
                   background: "#F1F5F9",
-                  padding: "0.35rem",
+                  padding: "0.4rem",
                   borderRadius: "6px",
-                  overflowX: "auto"
+                  overflowX: "auto",
+                  listStyle: "none",
+                  margin: 0
                 }}
               >
                 {STAGES.map((s, idx) => {
                   const currentIdx = STAGES.indexOf(activeAssessment.stage);
-                  const isPast = idx <= currentIdx;
-                  const isCurrent = idx === currentIdx;
+                  const isDone = idx < currentIdx || (activeAssessment.stage === "CLOSED" && idx === currentIdx);
+                  const isCurrent = idx === currentIdx && activeAssessment.stage !== "CLOSED";
+                  const statusLabel = isDone ? "Done" : isCurrent ? "Current" : "Locked";
                   return (
-                    <div
+                    <li
                       key={s}
+                      aria-current={isCurrent ? "step" : undefined}
                       style={{
                         flex: 1,
-                        minWidth: "70px",
+                        minWidth: "82px",
                         textAlign: "center",
-                        padding: "0.3rem 0.2rem",
+                        padding: "0.35rem 0.25rem",
                         borderRadius: "4px",
                         fontSize: "0.65rem",
                         fontWeight: isCurrent ? 700 : 500,
-                        background: isCurrent ? "var(--coral)" : isPast ? "#0D9488" : "#E2E8F0",
-                        color: isPast ? "#FFFFFF" : "#64748B"
+                        background: isCurrent ? "#3B1F3A" : isDone ? "#0F766E" : "#E2E8F0",
+                        color: isCurrent || isDone ? "#FFFFFF" : "#334155"
                       }}
                     >
-                      {s}
-                    </div>
+                      <div>{s}</div>
+                      <div style={{ fontSize: "0.6rem", opacity: 0.9, marginTop: "0.15rem" }}>
+                        {statusLabel}
+                      </div>
+                    </li>
                   );
                 })}
-              </div>
+              </ol>
 
               {/* Stage Transition Control Panel */}
               <div
@@ -870,18 +986,51 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
                   </button>
                 )}
                 {activeAssessment.stage === "PERFORMANCE_REVIEW" && (
-                  <button
-                    type="button"
-                    onClick={() => handleAdvanceStage("CLOSED")}
-                    disabled={loading}
-                    className="btn btn-primary btn-sm"
-                  >
-                    Close Assessment (Enforces All Hazards Controlled)
-                  </button>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                    <div
+                      style={{
+                        padding: "0.45rem 0.65rem",
+                        background: "#FFFFFF",
+                        border: "1px solid #CBD5E1",
+                        borderRadius: "4px",
+                        fontSize: "0.78rem",
+                        color: "#334155"
+                      }}
+                    >
+                      These results do not change the status of any risk above. Closing requires all linked Plane A hazards to be controlled or verified closed.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAdvanceStage("CLOSED")}
+                      disabled={loading}
+                      className="btn btn-primary btn-sm"
+                    >
+                      Close Assessment (Enforces All Hazards Controlled)
+                    </button>
+                  </div>
                 )}
                 {activeAssessment.stage === "CLOSED" && (
                   <div style={{ color: "#059669", fontWeight: 600, fontSize: "0.8rem" }}>
                     ✔ Assessment Fully Verified and Closed.
+                  </div>
+                )}
+                <div style={{ marginTop: "0.6rem", paddingTop: "0.6rem", borderTop: "1px dashed #CBD5E1", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: "0.74rem", color: "#475569" }}>
+                    Draft-only AI-change assistant (reads released baseline only):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleSuggestHazards()}
+                    disabled={loading}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    Suggest Candidate Hazards (AI Draft)
+                  </button>
+                </div>
+                {suggestedHazardRun && (
+                  <div style={{ marginTop: "0.5rem", padding: "0.5rem 0.65rem", background: "#EEF2FF", border: "1px solid #C7D2FE", borderRadius: "4px", fontSize: "0.76rem", color: "#312E81" }}>
+                    <strong>AI Draft Proposal ({suggestedHazardRun.status}):</strong>{" "}
+                    {suggestedHazardRun.output?.title || "Candidate work-design hazard draft generated — requires human review."}
                   </div>
                 )}
               </div>

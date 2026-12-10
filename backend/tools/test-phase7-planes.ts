@@ -22,6 +22,7 @@ import {
 } from "../src/platform/db/with-tenant";
 import { setFeatureFlag, isFeatureFlagEnabled, requireFeatureFlag, evaluateOutcome } from "../src/domains/performance";
 import { getRelease } from "../src/domains/privacy";
+import { compileRelease } from "../src/domains/privacy/compile-release";
 import {
   registerAiChangeProfile,
   createAssessment,
@@ -577,6 +578,70 @@ async function main() {
       assert.strictEqual(h.disposition, "OPEN", "Overdue hazard MUST remain OPEN after all 4 Plane B attack paths");
       assert.strictEqual(c.state, "IMPLEMENTING", "Overdue control MUST remain IMPLEMENTING after all 4 Plane B attack paths");
     });
+  });
+
+  // Test 9: Phase 7 Step 5 — Disclosure testing (floor n>=10 & overlap differencing) across all 4 Plane B outcome families
+  await runTest("Test 9: All 4 Plane B outcome families pass Phase 3 floor (n<10) and overlap differencing suppression", async () => {
+    const families = [
+      "WORKLOAD_SUSTAINABILITY",
+      "FOCUS_TIME_INTEGRATION",
+      "HANDOFF_REDUCTION",
+      "AFTER_HOURS_BOUNDARY"
+    ];
+    const pStart = "2026-03-01T00:00:00Z";
+    const pEnd = "2026-03-29T00:00:00Z";
+    const runTag = crypto.randomUUID().slice(0, 8);
+
+    for (const metricId of families) {
+      // (a) Floor suppression: n=9 -> UNAVAILABLE
+      const members9 = Array.from({ length: 9 }, (_, i) => `p7-disc-${runTag}-${metricId}-f-${i}`);
+      const resFloor = await compileRelease(
+        tenantAId,
+        {
+          metricId,
+          metricVersion: 1,
+          cohortRef: `org:p7-floor-${runTag}-${metricId}`,
+          periodStart: pStart,
+          periodEnd: pEnd,
+          releaseClass: "CLASS_B"
+        },
+        members9
+      );
+      assert.strictEqual(resFloor.status, "UNAVAILABLE", `${metricId}: n=9 MUST be suppressed`);
+
+      // (b) Legitimate cohort: n=10 -> RELEASED
+      const common9 = Array.from({ length: 9 }, (_, i) => `p7-disc-${runTag}-${metricId}-c-${i}`);
+      const cohortA = [...common9, `p7-disc-${runTag}-${metricId}-uA`];
+      const resOk = await compileRelease(
+        tenantAId,
+        {
+          metricId,
+          metricVersion: 1,
+          cohortRef: `org:p7-okA-${runTag}-${metricId}`,
+          periodStart: pStart,
+          periodEnd: pEnd,
+          releaseClass: "CLASS_B"
+        },
+        cohortA
+      );
+      assert.strictEqual(resOk.status, "RELEASED", `${metricId}: n=10 MUST release`);
+
+      // (c) Overlap differencing attack: 9 shared members (symmetric diff = 2 < 5) -> UNAVAILABLE
+      const cohortB = [...common9, `p7-disc-${runTag}-${metricId}-uB`];
+      const resOverlap = await compileRelease(
+        tenantAId,
+        {
+          metricId,
+          metricVersion: 1,
+          cohortRef: `org:p7-okB-${runTag}-${metricId}`,
+          periodStart: pStart,
+          periodEnd: pEnd,
+          releaseClass: "CLASS_B"
+        },
+        cohortB
+      );
+      assert.strictEqual(resOverlap.status, "UNAVAILABLE", `${metricId}: overlapping cohort (symDiff=2) MUST be suppressed`);
+    }
   });
 
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);

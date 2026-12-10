@@ -3,12 +3,15 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node ../backend/node_modules/tsx/dist/cli.mjs tests/components.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/sector-pack.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/auth-lifecycle.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/url-architecture.test.tsx"
+    "test": "node ../backend/node_modules/tsx/dist/cli.mjs tests/components.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/sector-pack.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/auth-lifecycle.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/url-architecture.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/sidebar.test.tsx"
   },
   "dependencies": {
     "react": "^19.3.1",

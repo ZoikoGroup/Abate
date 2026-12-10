@@ -972,6 +972,51 @@ export const PUBLIC_PAGE_CATALOG: PublicPageEntry[] = [
     ],
     relatedPaths: ["/resources", "/resources/standards"]
   },
+  {
+    path: "/resources/search",
+    section: "10 Resources and Learning",
+    title: "Resource Search — Zoiko Abate",
+    h1: "Search Resources",
+    description: "Search Zoiko Abate guides, playbooks, case studies, and governance glossary articles.",
+    indexable: false,
+    priority: "P1",
+    lead: "Filter Zoiko Abate documentation, guides, and governance articles by topic. Search results pages carry noindex per ZAB-WEB-URL-001.",
+    highlights: [
+      "Covers guides, glossary terms, templates, and governance notes.",
+      "Filtered query views are non-indexable to prevent duplicate crawl surfaces."
+    ],
+    relatedPaths: ["/resources", "/resources/guides", "/resources/glossary"]
+  },
+  {
+    path: "/resources/webinars",
+    section: "10 Resources and Learning",
+    title: "Webinars & Briefings — Zoiko Abate",
+    h1: "Webinars & Briefings",
+    description: "Recorded technical briefings on psychosocial-risk governance, privacy release gates, and AI work design.",
+    indexable: true,
+    priority: "P1",
+    lead: "Watch recorded architecture briefings and governance walkthroughs covering cohort privacy thresholds, control verification, and two-plane separation.",
+    highlights: [
+      "Every briefing uses synthetic demonstration data with zero live workforce exposure.",
+      "Includes downloadable governance checklists and board-reporting templates."
+    ],
+    relatedPaths: ["/resources", "/resources/guides", "/request-demo"]
+  },
+  {
+    path: "/resources/case-studies",
+    section: "10 Resources and Learning",
+    title: "Case Studies & Practice Scenarios — Zoiko Abate",
+    h1: "Case Studies",
+    description: "Organizational work-design case studies showing control implementation and cohort-level verification.",
+    indexable: true,
+    priority: "P2",
+    lead: "Examine structured work-design interventions showing how organizations identify systemic workload hazards, implement controls, and verify cohort outcomes.",
+    highlights: [
+      "Focuses exclusively on organizational work design changes rather than individual worker metrics.",
+      "Documents both effective and inconclusive control outcomes transparently."
+    ],
+    relatedPaths: ["/resources", "/solutions/professional-services", "/risk-assurance"]
+  },
 
   // 11 Global & Jurisdictions
   {
@@ -1071,6 +1116,71 @@ export const PUBLIC_PAGE_CATALOG: PublicPageEntry[] = [
       "Workspace access is provisioned via single-use MFA invitation once onboarding scope is confirmed."
     ],
     relatedPaths: ["/how-it-works/implementation", "/platform"]
+  },
+  {
+    path: "/request-pilot",
+    section: "12 Company and Commercial",
+    title: "Request a Pilot — Zoiko Abate",
+    h1: "Request a Governed Pilot",
+    description: "Scope a bounded organizational pilot with strict cohort privacy floors and zero individual scoring.",
+    indexable: true,
+    priority: "P1",
+    kind: "form",
+    confirmationTarget: "/request-pilot/confirmation",
+    lead: "Initiate a scoped enterprise pilot covering approved metadata connectors, cohort-level release gates, and version-bound control assurance.",
+    highlights: [
+      "Pilots enforce the full privacy floor (>=10 contributors) and zero-surveillance contract from day one.",
+      "Submit organizational contact details only — never include individual employee records."
+    ],
+    relatedPaths: ["/how-it-works/implementation", "/security/review-request", "/request-demo"]
+  },
+  {
+    path: "/request-pilot/confirmation",
+    section: "12 Company and Commercial",
+    title: "Pilot Request Confirmed — Zoiko Abate",
+    h1: "Pilot Request Confirmation",
+    description: "Confirmation that your Zoiko Abate pilot scope request has been logged.",
+    indexable: false,
+    priority: "P1",
+    kind: "confirmation",
+    lead: "Thank you. Your pilot scoping request has been recorded by the Zoiko Abate onboarding team.",
+    highlights: [
+      "We will follow up with a connector contract review and security architecture pack.",
+      "No production workforce data should be sent prior to executed agreement and tenant provisioning."
+    ],
+    relatedPaths: ["/how-it-works/implementation", "/security", "/trust"]
+  },
+  {
+    path: "/contact/procurement",
+    section: "12 Company and Commercial",
+    title: "Procurement & Vendor Review — Zoiko Abate",
+    h1: "Procurement & Vendor Intake",
+    description: "Dedicated intake for enterprise procurement, compliance review, and security questionnaire coordination.",
+    indexable: true,
+    priority: "P1",
+    kind: "form",
+    confirmationTarget: "/contact/confirmation",
+    lead: "Coordinate vendor onboarding, subprocessor disclosures, data protection schedules, and independent security reviews with Zoiko Abate.",
+    highlights: [
+      "Provides access to subprocessor registers, retention schedules, and evidence-governance architecture documentation.",
+      "Public intake accepts business contact information only."
+    ],
+    relatedPaths: ["/security", "/trust/subprocessors", "/trust/data-retention"]
+  },
+  {
+    path: "/partners",
+    section: "12 Company and Commercial",
+    title: "Advisory & Ecosystem Partners — Zoiko Abate",
+    h1: "Partners",
+    description: "Advisory, governance, and work-design consulting partners working with Zoiko Abate.",
+    indexable: true,
+    priority: "P2",
+    lead: "Zoiko Abate collaborates with governance advisors, workplace health and safety specialists, and organizational work-design practices.",
+    highlights: [
+      "Partner engagements uphold the same zero-surveillance and cohort-privacy boundaries.",
+      "Advisory teams can verify exported evidence packages offline using the open verifier."
+    ],
+    relatedPaths: ["/about", "/contact", "/security/evidence-governance"]
   },
   {
     path: "/communications/preferences",
@@ -1292,13 +1402,19 @@ const PUBLIC_PAGE_MAP = new Map<string, PublicPageEntry>(
   PUBLIC_PAGE_CATALOG.map((p) => [p.path, p])
 );
 
-const DYNAMIC_PUBLIC_PATTERNS: Array<{ re: RegExp; fallbackPath: string }> = [
+const DYNAMIC_PUBLIC_PATTERNS: Array<{ re: RegExp; fallbackPath: string; noindexOverride?: boolean }> = [
   { re: /^\/platform\/integrations\/[a-z0-9-]+$/, fallbackPath: "/platform/integrations" },
   { re: /^\/risk-assurance\/psychosocial-hazards\/[a-z0-9-]+$/, fallbackPath: "/risk-assurance/psychosocial-hazards" },
   { re: /^\/resources\/guides\/[a-z0-9-]+$/, fallbackPath: "/resources/guides" },
   { re: /^\/resources\/insights\/[a-z0-9-]+$/, fallbackPath: "/resources/insights" },
   { re: /^\/resources\/glossary\/[a-z0-9-]+$/, fallbackPath: "/resources/glossary" },
   { re: /^\/resources\/standards\/[a-z0-9-]+$/, fallbackPath: "/resources/standards" },
+  { re: /^\/resources\/webinars\/[a-z0-9-]+$/, fallbackPath: "/resources/webinars" },
+  { re: /^\/resources\/case-studies\/[a-z0-9-]+$/, fallbackPath: "/resources/case-studies" },
+  { re: /^\/resources\/downloads\/[a-z0-9-]+\.pdf$/, fallbackPath: "/resources", noindexOverride: true },
+  { re: /^\/campaigns\/[a-z0-9-]+$/, fallbackPath: "/platform", noindexOverride: true },
+  { re: /^\/campaigns\/[a-z0-9-]+\/confirmation$/, fallbackPath: "/request-demo/confirmation", noindexOverride: true },
+  { re: /^\/legal\/archive\/[a-z0-9-]+\/[a-z0-9.-]+$/, fallbackPath: "/terms", noindexOverride: true },
   { re: /^\/support\/help\/[a-z0-9-]+$/, fallbackPath: "/support/help" },
   { re: /^\/jurisdictions\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/, fallbackPath: "/jurisdictions" }
 ];
@@ -1311,6 +1427,7 @@ export interface ResolvedRoute {
     | "login"
     | "accept_invite"
     | "request_demo"
+    | "request_access"
     | "select_tenant"
     | "access_denied"
     | "demo_console"
@@ -1354,9 +1471,21 @@ export function buildCanonicalUrl(canonicalPath: string, search = ""): string {
     return `${CANONICAL_ORIGIN}${cleanPath}`;
   }
   const params = new URLSearchParams(search);
-  for (const key of Array.from(params.keys())) {
+  const trackingKeysToDelete: string[] = [];
+  params.forEach((_value, key) => {
     if (TRACKING_PARAMS.has(key.toLowerCase())) {
-      params.delete(key);
+      trackingKeysToDelete.push(key);
+    }
+  });
+  for (const key of trackingKeysToDelete) {
+    params.delete(key);
+  }
+  // ZAB-WEB-URL-001 Section 2 pagination rule: ?page=1 canonicalizes to collection root; page>=2 is self-canonical
+  if (params.has("page")) {
+    const rawPage = (params.get("page") || "").trim();
+    const numPage = Number(rawPage);
+    if (!Number.isInteger(numPage) || numPage <= 1) {
+      params.delete("page");
     }
   }
   const qs = params.toString();
@@ -1439,6 +1568,8 @@ export function resolveEmployerAppRoute(pathname: string): { tab: AppTabKey; ent
   }
   if (
     pathname === "/app/billing" ||
+    pathname === "/app/billing/checkout" ||
+    pathname === "/app/billing/checkout/return" ||
     pathname === "/app/billing/invoices" ||
     /^\/app\/billing\/invoices\/[a-z0-9-]+$/.test(pathname) ||
     pathname === "/app/support" ||
@@ -1567,6 +1698,15 @@ export function resolveUrlPath(rawPathname: string): ResolvedRoute {
       description: "Request a guided demo and governance scope review for Zoiko Abate."
     };
   }
+  if (normalized === "/request-access") {
+    return {
+      kind: "request_access",
+      canonicalPath: "/request-access",
+      noindex: false,
+      title: "Request Access — Zoiko Abate",
+      description: "Request approval-based pilot access to Zoiko Abate."
+    };
+  }
 
   // Sections 15 & 16: Employer App & Account/Settings (all noindex)
   const appMatch = resolveEmployerAppRoute(normalized);
@@ -1602,7 +1742,7 @@ export function resolveUrlPath(rawPathname: string): ResolvedRoute {
           kind: "public_page",
           canonicalPath: normalized,
           publicPage: parent,
-          noindex: !parent.indexable,
+          noindex: dyn.noindexOverride ?? !parent.indexable,
           title: parent.title,
           description: parent.description
         };
@@ -1627,6 +1767,9 @@ export function resolveUrlPath(rawPathname: string): ResolvedRoute {
 export function applyDocumentMetadata(resolved: ResolvedRoute, search = ""): void {
   if (typeof document === "undefined") return;
 
+  if (!document.documentElement.lang) {
+    document.documentElement.lang = "en";
+  }
   document.title = resolved.title;
 
   const upsertMeta = (name: string, content: string) => {
@@ -1639,8 +1782,34 @@ export function applyDocumentMetadata(resolved: ResolvedRoute, search = ""): voi
     el.setAttribute("content", content);
   };
 
+  const upsertPropertyMeta = (property: string, content: string) => {
+    let el = document.querySelector<HTMLMetaElement>(`meta[property="${property}"]`);
+    if (!el) {
+      el = document.createElement("meta");
+      el.setAttribute("property", property);
+      document.head.appendChild(el);
+    }
+    el.setAttribute("content", content);
+  };
+
+  const isArticleRoute =
+    resolved.canonicalPath.startsWith("/resources/guides") ||
+    resolved.canonicalPath.startsWith("/resources/insights") ||
+    resolved.canonicalPath.startsWith("/resources/glossary") ||
+    resolved.canonicalPath.startsWith("/resources/case-studies") ||
+    resolved.canonicalPath.startsWith("/research");
+
+  const canonicalHref = buildCanonicalUrl(resolved.canonicalPath, search);
+
   upsertMeta("description", resolved.description);
   upsertMeta("robots", resolved.noindex ? "noindex, nofollow" : "index, follow");
+
+  // ZAB-WEB-URL-001 Section 2 Open Graph metadata
+  upsertPropertyMeta("og:title", resolved.title);
+  upsertPropertyMeta("og:description", resolved.description);
+  upsertPropertyMeta("og:type", isArticleRoute ? "article" : "website");
+  upsertPropertyMeta("og:url", canonicalHref);
+  upsertPropertyMeta("og:site_name", "Zoiko Abate");
 
   let canonicalEl = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
   if (resolved.noindex) {
@@ -1651,10 +1820,10 @@ export function applyDocumentMetadata(resolved: ResolvedRoute, search = ""): voi
       canonicalEl.setAttribute("rel", "canonical");
       document.head.appendChild(canonicalEl);
     }
-    canonicalEl.setAttribute("href", buildCanonicalUrl(resolved.canonicalPath, search));
+    canonicalEl.setAttribute("href", canonicalHref);
   }
 
-  // Structured data (Organization + WebSite + BreadcrumbList) for indexable public pages
+  // Structured data (Organization + WebSite + BreadcrumbList + optional Article) for indexable public pages
   const ldId = "abate-structured-data";
   const existingLd = document.getElementById(ldId);
   if (resolved.kind === "public_page" && !resolved.noindex && resolved.publicPage) {
@@ -1668,24 +1837,38 @@ export function applyDocumentMetadata(resolved: ResolvedRoute, search = ""): voi
         item: `${CANONICAL_ORIGIN}/${segments.slice(0, i + 1).join("/")}`
       }))
     ];
-    const ldPayload = {
-      "@context": "https://schema.org",
-      "@graph": [
-        {
+    const graph: Array<Record<string, unknown>> = [
+      {
+        "@type": "Organization",
+        name: "Zoiko Abate",
+        url: CANONICAL_ORIGIN
+      },
+      {
+        "@type": "WebSite",
+        name: "Zoiko Abate",
+        url: CANONICAL_ORIGIN
+      },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: breadcrumbItems
+      }
+    ];
+    if (isArticleRoute) {
+      graph.push({
+        "@type": "Article",
+        headline: resolved.publicPage.h1,
+        description: resolved.description,
+        mainEntityOfPage: canonicalHref,
+        publisher: {
           "@type": "Organization",
           name: "Zoiko Abate",
           url: CANONICAL_ORIGIN
-        },
-        {
-          "@type": "WebSite",
-          name: "Zoiko Abate",
-          url: CANONICAL_ORIGIN
-        },
-        {
-          "@type": "BreadcrumbList",
-          itemListElement: breadcrumbItems
         }
-      ]
+      });
+    }
+    const ldPayload = {
+      "@context": "https://schema.org",
+      "@graph": graph
     };
     const scriptEl = existingLd || document.createElement("script");
     scriptEl.id = ldId;

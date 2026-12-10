@@ -71,6 +71,7 @@ const AUDIT_QUERIES: AuditQuery[] = [
           'abate_performance',
           'abate_ops',
           'abate_platform_admin',
+          'abate_public_intake',
           'abate_privacy',
           'abate_identity'
         )
@@ -281,6 +282,16 @@ const AUDIT_QUERIES: AuditQuery[] = [
           'admin_approval_request', 'tenant_invitation', 'platform_audit_event'
         )
     `
+  },
+  {
+    name: "15. abate_public_intake has non-INSERT privileges (SELECT/UPDATE/DELETE) on any table (0096)",
+    sql: `
+      SELECT grantee, table_name, privilege_type
+      FROM information_schema.role_table_grants
+      WHERE table_schema = 'public'
+        AND grantee = 'abate_public_intake'
+        AND privilege_type <> 'INSERT'
+    `
   }
 ];
 
@@ -323,7 +334,11 @@ function runStaticMigrationAudit(): void {
     { label: "abate_platform_admin role & column-limited policies (0094)", re: /CREATE POLICY tenant_platform_admin_manage ON tenant/i },
     { label: "four-eyes distinct approver DB constraint (0094)", re: /chk_four_eyes_distinct_approver/i },
     { label: "tenant_invitation FORCE RLS (0094)", re: /ALTER TABLE tenant_invitation FORCE ROW LEVEL SECURITY/i },
-    { label: "abate_ops admin grants revoked (0094)", re: /REVOKE ALL ON principal FROM abate_ops/i }
+    { label: "abate_ops admin grants revoked (0094)", re: /REVOKE ALL ON principal FROM abate_ops/i },
+    { label: "abate_public_intake insert-only grant on access_request (0096)", re: /GRANT INSERT ON access_request TO abate_public_intake/i },
+    { label: "tenant_onboarding FORCE RLS (0096)", re: /ALTER TABLE tenant_onboarding FORCE ROW LEVEL SECURITY/i },
+    { label: "terms_acceptance FORCE RLS (0096)", re: /ALTER TABLE terms_acceptance FORCE ROW LEVEL SECURITY/i },
+    { label: "tenant_offboarding_request FORCE RLS (0096)", re: /ALTER TABLE tenant_offboarding_request FORCE ROW LEVEL SECURITY/i }
   ];
 
   let failures = 0;

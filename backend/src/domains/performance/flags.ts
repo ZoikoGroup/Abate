@@ -9,24 +9,40 @@ export const DEFAULT_FEATURE_FLAGS: Record<string, boolean> = {
   ai_change_assessment: false
 };
 
+const FLAG_ALIAS_GROUPS: Record<string, string[]> = {
+  outcomes_plane_b: ["outcomes_plane_b", "planeBOutcomes"],
+  planeBOutcomes: ["outcomes_plane_b", "planeBOutcomes"],
+  ai_change_assessment: ["ai_change_assessment", "aiWorkDesign"],
+  aiWorkDesign: ["ai_change_assessment", "aiWorkDesign"],
+  ai_proposals: ["ai_proposals", "aiProposals"],
+  aiProposals: ["ai_proposals", "aiProposals"]
+};
+
+function flagVariants(flag: string): string[] {
+  return FLAG_ALIAS_GROUPS[flag] || [flag];
+}
+
 /**
- * isFeatureFlagEnabled: Evaluates flag for tenant; falls back to platform default (false).
+ * isFeatureFlagEnabled: Evaluates flag (and canonical alias) for tenant; falls back to platform default (false).
  */
 export async function isFeatureFlagEnabled(
   tx: Tx,
   tenantId: string,
   flag: string
 ): Promise<boolean> {
-  const res = await tx.q(
-    `SELECT enabled FROM feature_flag 
-     WHERE (tenant_id = $1 OR tenant_id IS NULL) AND flag = $2
-     ORDER BY tenant_id NULLS LAST LIMIT 1`,
-    [tenantId, flag]
-  );
-  if (res.rowCount && res.rowCount > 0) {
-    return Boolean(res.rows[0].enabled);
+  const variants = flagVariants(flag);
+  for (const v of variants) {
+    const res = await tx.q(
+      `SELECT enabled FROM feature_flag
+       WHERE (tenant_id = $1 OR tenant_id IS NULL) AND flag = $2
+       ORDER BY tenant_id NULLS LAST LIMIT 1`,
+      [tenantId, v]
+    );
+    if (res.rowCount && res.rowCount > 0) {
+      return Boolean(res.rows[0].enabled);
+    }
   }
-  return DEFAULT_FEATURE_FLAGS[flag] ?? false;
+  return DEFAULT_FEATURE_FLAGS[variants[0]] ?? DEFAULT_FEATURE_FLAGS[flag] ?? false;
 }
 
 /**

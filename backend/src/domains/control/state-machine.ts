@@ -91,48 +91,59 @@ export function computeAllowedActions(
     hasEvaluation: boolean;
   }
 ): string[] {
+  const normalizedRole = String(role || "").toUpperCase();
+  if (normalizedRole === "VIEWER" || normalizedRole === "WORKER_REP" || normalizedRole === "OUTCOME_ANALYST") {
+    return [];
+  }
+  const canEdit = ["RISK_OWNER", "CONTROL_OWNER", "REVIEWER", "EMPLOYER_ADMIN"].includes(normalizedRole);
+  const canApprove = normalizedRole === "APPROVER" || normalizedRole === "RISK_OWNER";
+  const canImplement = ["RISK_OWNER", "CONTROL_OWNER", "IMPLEMENTATION_OWNER", "EMPLOYER_ADMIN"].includes(normalizedRole);
+  const canVerify = ["RISK_OWNER", "REVIEWER", "RISK_REVIEWER", "APPROVER", "EMPLOYER_ADMIN"].includes(normalizedRole);
+
   const actions: string[] = [];
 
   switch (state) {
     case "DRAFT":
-      actions.push("submit", "edit");
+      if (canEdit) actions.push("submit", "edit");
       break;
 
     case "PROPOSED":
-      actions.push("request_approval", "edit");
+      if (canApprove) actions.push("approve");
+      if (canEdit) actions.push("request_approval", "edit");
       break;
 
     case "APPROVAL_REQUIRED":
-      if (role === "APPROVER" || role === "RISK_OWNER") {
-        actions.push("approve", "request_changes");
-      }
-      actions.push("edit");
+      if (canApprove) actions.push("approve", "request_changes");
+      if (canEdit) actions.push("edit");
       break;
 
     case "APPROVED":
-      if (options.hasApproval) {
-        actions.push("start_implementation");
+      if (options.hasApproval && canImplement) {
+        actions.push("start_implementation", "record_implementation");
       }
-      actions.push("edit");
+      if (canEdit) actions.push("edit");
       break;
 
     case "IMPLEMENTING":
-      actions.push("record_implementation", "edit");
+      if (canImplement) actions.push("record_implementation");
+      if (canEdit) actions.push("edit");
       break;
 
     case "IMPLEMENTED":
-      actions.push("pin_plan", "start_verification", "edit");
+      if (canVerify || canEdit) actions.push("pin_plan", "start_verification");
+      if (canEdit) actions.push("edit");
       break;
 
     case "VERIFYING":
-      if (role === "REVIEWER" || role === "RISK_OWNER") {
-        actions.push("conclude");
-      }
-      actions.push("reopen");
+      if (canVerify) actions.push("conclude", "reopen");
       break;
 
     case "CLOSED":
-      actions.push("reopen");
+      if (canVerify) actions.push("reopen");
+      break;
+
+    case "REOPENED":
+      if (canEdit) actions.push("request_approval", "edit");
       break;
 
     default:

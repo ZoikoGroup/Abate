@@ -1,8 +1,10 @@
 // backend/tools/test-fast.ts
 import assert from "node:assert";
+import fs from "node:fs";
+import path from "node:path";
 import { CreateOrganizationBody } from "../src/contracts";
 import { createDevToken, authenticate, authorize, canActorPerform } from "../src/domains/tenant/auth";
-import { computeRequestHash } from "../src/platform/command";
+import { computeRequestHash, toPgUuid } from "../src/platform/command";
 import { AppError } from "../src/platform/errors";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
 import jwt from "jsonwebtoken";
@@ -13,6 +15,21 @@ import { toErrorResponse } from "../src/platform/errors";
 import { classifyRoute, telemetry, RequestRecord } from "../src/platform/telemetry";
 import { p95, buildSloReport } from "../src/platform/slo";
 import { createSupportToken, authenticateSupport, SUPPORT_AUDIENCE } from "../src/domains/support";
+import {
+  ConsoleEmailProvider,
+  inviteLink,
+  resolveEmailProvider,
+  buildAccessVerificationEmailContent,
+  buildInviteEmailContent,
+  buildDemoRequestAckContent
+} from "../src/platform/mailer";
+import {
+  evaluateOperationalAlerts,
+  recordPrivacyOutcome,
+  resetPrivacyCounters,
+  setAiBudgetUtilizationRatio,
+  resetOperationalSignals
+} from "../src/platform/monitoring";
 
 console.log("\x1b[36m=== Abate Task Runner: test-fast (Unit & Policy Invariants) ===\x1b[0m");
 
@@ -169,7 +186,7 @@ async function runTests() {
       const problems = validateRuntimeConfig(buildConfig(bare), bare).join(" | ");
       for (const name of [
         "AUTH_SECRET", "SUPPORT_AUTH_SECRET", "ACTION_GRANT_SECRET", "PSEUDONYM_SECRET", "OBJECT_STORE_SECRET_KEY",
-        "DATABASE_URL_MIGRATOR", "DATABASE_URL_APP", "DATABASE_URL_WORKER", "OBJECT_STORE_ENDPOINT",
+        "DATABASE_URL_MIGRATOR", "DATABASE_URL_APP", "DATABASE_URL_WORKER", "DATABASE_URL_PLATFORM_ADMIN", "DATABASE_URL_PUBLIC_INTAKE", "OBJECT_STORE_ENDPOINT",
         "OBJECT_STORE_ACCESS_KEY", "ABATE_REQUIRE_PG"
       ]) {
         assert.ok(problems.includes(name), `${appEnv} must flag ${name}`);
@@ -190,6 +207,7 @@ async function runTests() {
       DATABASE_URL_APP: "postgres://a:x@db.internal:5432/abate",
       DATABASE_URL_WORKER: "postgres://w:x@db.internal:5432/abate",
       DATABASE_URL_PLATFORM_ADMIN: "postgres://pa:x@db.internal:5432/abate",
+      DATABASE_URL_PUBLIC_INTAKE: "postgres://pi:x@db.internal:5432/abate",
       ABATE_REQUIRE_PG: "1",
       CLIENT_URL: "https://abate.internal.example",
       AUTH_ISSUER: "https://idp.internal.example/",
@@ -388,6 +406,162 @@ async function runTests() {
       () => authorize(mkActor("RISK_OWNER"), "entitlements.read", { tenantId: GOLDEN_01.tenantB.id }),
       (err: any) => err instanceof AppError && err.code === "NOT_FOUND"
     );
+  });
+
+  it("runCommand toPgUuid preserves valid UUIDs and deterministically hashes text keys into valid RFC-4122 UUIDs", () => {
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const realUuid = GOLDEN_01.tenantA.id;
+    assert.strictEqual(toPgUuid(realUuid), realUuid);
+
+    const a = toPgUuid("outcome_definition:OUTCOME_SIM_WORKLOAD:1");
+    const b = toPgUuid("outcome_definition:OUTCOME_SIM_WORKLOAD:1");
+    const c = toPgUuid("outcome_definition:OUTCOME_SIM_WORKLOAD:2");
+    assert.ok(uuidRe.test(a), `Expected valid UUID, got ${a}`);
+    assert.strictEqual(a, b, "Deterministic UUID mapping must be stable");
+    assert.notStrictEqual(a, c, "Distinct keys must produce distinct UUIDs");
+  });
+
+  await it("EmailProvider templates contain zero tracking pixels and ConsoleEmailProvider never logs tokens or emails", async () => {
+    const secretVerifyToken = "verify_secret_tok_9876543210abcdef";
+    const secretInviteToken = "invite_secret_tok_9876543210abcdef";
+    const secretEmail = "alice.secret@acme-pilot.co.uk";
+
+    const templates = [
+      buildAccessVerificationEmailContent({
+        fullName: "Alice Example",
+        organisationName: "Acme Pilot Ltd",
+        verificationToken: secretVerifyToken,
+        expiresAt: "2026-12-31T00:00:00Z"
+      }),
+      buildInviteEmailContent({
+        inviteToken: secretInviteToken,
+        expiresAt: "2026-12-31T00:00:00Z",
+        kind: "first-admin",
+        tenantName: "Acme Pilot Ltd"
+      }),
+      buildDemoRequestAckContent({
+        contactName: "Alice Example",
+        companyName: "Acme Pilot Ltd",
+        requestId: "req-123"
+      })
+    ];
+
+    for (const tpl of templates) {
+      assert.strictEqual(/<img\b/i.test(tpl.html), false, "Email template must contain zero <img> tracking pixels");
+      assert.strictEqual(/tracking|pixel|beacon/i.test(tpl.html), false, "Email template must not include tracking beacons");
+      assert.strictEqual(/href="[^"]*(verify_secret_tok|invite_secret_tok|token=)/i.test(tpl.html), false, "Email link href must never contain tokens");
+    }
+    assert.strictEqual(inviteLink(secretInviteToken).includes(secretInviteToken), false, "inviteLink must never put token in URL");
+    assert.strictEqual(inviteLink(secretInviteToken).includes("?token="), false, "inviteLink must never put ?token= in URL");
+
+    // Staging & production must refuse ConsoleEmailProvider and dev-token override
+    const prevAppEnv = process.env.APP_ENV;
+    const prevMailProv = process.env.ABATE_EMAIL_PROVIDER;
+    const prevSmtpHost = process.env.SMTP_HOST;
+    try {
+      delete process.env.SMTP_HOST;
+      for (const hardenedEnv of ["staging", "production"] as const) {
+        process.env.APP_ENV = hardenedEnv;
+        process.env.ABATE_EMAIL_PROVIDER = "console";
+        assert.throws(() => resolveEmailProvider(), /ConsoleEmailProvider is prohibited/);
+        delete process.env.ABATE_EMAIL_PROVIDER;
+        assert.strictEqual(resolveEmailProvider(), null, `Hardened ${hardenedEnv} must never fall back to ConsoleEmailProvider`);
+
+        const badCfg = buildConfig({
+          APP_ENV: hardenedEnv,
+          ABATE_EMAIL_PROVIDER: "console",
+          ABATE_DISABLE_DEV_TOKEN: "0"
+        });
+        const probs = validateRuntimeConfig(badCfg, {
+          APP_ENV: hardenedEnv,
+          ABATE_EMAIL_PROVIDER: "console",
+          ABATE_DISABLE_DEV_TOKEN: "0"
+        });
+        assert.ok(probs.some((p) => p.includes("ABATE_EMAIL_PROVIDER=console")));
+        assert.ok(probs.some((p) => p.includes("ABATE_DISABLE_DEV_TOKEN")));
+      }
+    } finally {
+      if (prevAppEnv === undefined) delete process.env.APP_ENV;
+      else process.env.APP_ENV = prevAppEnv;
+      if (prevMailProv === undefined) delete process.env.ABATE_EMAIL_PROVIDER;
+      else process.env.ABATE_EMAIL_PROVIDER = prevMailProv;
+      if (prevSmtpHost === undefined) delete process.env.SMTP_HOST;
+      else process.env.SMTP_HOST = prevSmtpHost;
+    }
+
+    const loggedLines: string[] = [];
+    const provider = new ConsoleEmailProvider((line) => loggedLines.push(line));
+    const res = await provider.send({
+      to: secretEmail,
+      kind: "access-verification",
+      ...templates[0]
+    });
+    assert.strictEqual(res.status, "logged");
+    assert.strictEqual(loggedLines.length, 1);
+    assert.strictEqual(loggedLines[0].includes(secretVerifyToken), false, "Console provider must never log verification token");
+    assert.strictEqual(loggedLines[0].includes(secretEmail), false, "Console provider must never log raw email address");
+    assert.strictEqual(loggedLines[0].includes("acme-pilot.co.uk"), true, "Console provider may log recipient domain only");
+  });
+
+  await it("Operability alerts & Alertmanager on-call routes fire for outbox lag, privacy-engine failure, and AI cost", () => {
+    resetPrivacyCounters();
+    resetOperationalSignals();
+    try {
+      const baseSlo = {
+        latency: [],
+        availability: { requests: 100, serverErrors: 0, ratio: 1, target: 0.999, status: "MET" }
+      };
+      const baseDeps = { databaseOk: true, databaseRequired: false, objectStoreOk: true, objectStoreMode: "memory" };
+
+      // 1. Normal k-anonymity suppression NEVER fires privacy-engine error alert
+      recordPrivacyOutcome("SUPPRESSED");
+      const cleanReport = evaluateOperationalAlerts({
+        cfg: loadConfig(),
+        sloReport: baseSlo,
+        workerMetrics: { state: "RUNNING", queueDepth: 0, queueLagMs: 100, totalDeadLetters: 0, totalProcessed: 10, totalFailures: 0 },
+        deps: baseDeps
+      });
+      const privOk = cleanReport.alerts.find((a) => a.id === "AbatePrivacyEngineErrorsDetected");
+      assert.strictEqual(privOk?.state, "OK");
+      assert.strictEqual(privOk?.oncallRoute, "oncall-privacy-engine");
+
+      // 2. Privacy error + >5m outbox lag + >=100% AI cost fire with dedicated on-call routes
+      recordPrivacyOutcome("ERROR");
+      setAiBudgetUtilizationRatio(1.05);
+      const firingReport = evaluateOperationalAlerts({
+        cfg: loadConfig(),
+        sloReport: baseSlo,
+        workerMetrics: { state: "RUNNING", queueDepth: 42, queueLagMs: 350_000, totalDeadLetters: 0, totalProcessed: 10, totalFailures: 0 },
+        deps: baseDeps
+      });
+
+      const byId = new Map(firingReport.alerts.map((a) => [a.id, a]));
+      assert.strictEqual(byId.get("AbatePrivacyEngineErrorsDetected")?.state, "FIRING");
+      assert.strictEqual(byId.get("AbatePrivacyEngineErrorsDetected")?.oncallRoute, "oncall-privacy-engine");
+      assert.strictEqual(byId.get("AbateWorkerQueueLagHigh")?.state, "FIRING");
+      assert.strictEqual(byId.get("AbateWorkerQueueLagCritical")?.state, "FIRING");
+      assert.strictEqual(byId.get("AbateWorkerQueueLagCritical")?.severity, "critical");
+      assert.strictEqual(byId.get("AbateWorkerQueueLagCritical")?.oncallRoute, "oncall-outbox-worker");
+      assert.strictEqual(byId.get("AbateAiBudgetHighUtilization")?.state, "FIRING");
+      assert.strictEqual(byId.get("AbateAiBudgetExhausted")?.state, "FIRING");
+      assert.strictEqual(byId.get("AbateAiBudgetExhausted")?.severity, "critical");
+      assert.strictEqual(byId.get("AbateAiBudgetExhausted")?.oncallRoute, "oncall-ai-cost");
+
+      // 3. ops/alerts.prometheus.yml & ops/alertmanager.yml declare all 3 dedicated on-call routes
+      const repoRoot = path.resolve(__dirname, "..", "..");
+      const promYml = fs.readFileSync(path.join(repoRoot, "ops", "alerts.prometheus.yml"), "utf-8");
+      const amYml = fs.readFileSync(path.join(repoRoot, "ops", "alertmanager.yml"), "utf-8");
+      for (const route of ["oncall-privacy-engine", "oncall-outbox-worker", "oncall-ai-cost"]) {
+        assert.ok(promYml.includes(route), `alerts.prometheus.yml must reference ${route}`);
+        assert.ok(amYml.includes(route), `alertmanager.yml must route ${route}`);
+      }
+      assert.ok(promYml.includes("AbateWorkerQueueLagCritical"));
+      assert.ok(promYml.includes("AbateAiBudgetExhausted"));
+      assert.ok(amYml.includes("inhibit_rules:"));
+    } finally {
+      resetPrivacyCounters();
+      resetOperationalSignals();
+    }
   });
 
   console.log(`\x1b[32m[SUCCESS] ${passed} fast unit and policy tests passed.\x1b[0m`);

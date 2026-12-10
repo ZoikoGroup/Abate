@@ -111,10 +111,17 @@ export interface DependencyHealthLike {
   objectStoreMode: string;
 }
 
+export type OncallRoute =
+  | "oncall-platform-sre"
+  | "oncall-privacy-engine"
+  | "oncall-outbox-worker"
+  | "oncall-ai-cost";
+
 export interface OperationalAlert {
   id: string;
   severity: "critical" | "warning";
   state: "OK" | "FIRING";
+  oncallRoute: OncallRoute;
   summary: string;
   value: number;
   threshold: number;
@@ -152,6 +159,7 @@ export function evaluateOperationalAlerts(params: {
     id: "AbateAvailabilitySloBreach",
     severity: "critical",
     state: hasAvailSamples && sloReport.availability.status === "BREACH" ? "FIRING" : "OK",
+    oncallRoute: "oncall-platform-sre",
     summary: `API 5xx availability ratio (${(availRatio * 100).toFixed(3)}%) vs target ${(sloReport.availability.target * 100).toFixed(2)}%`,
     value: availRatio,
     threshold: sloReport.availability.target,
@@ -163,6 +171,7 @@ export function evaluateOperationalAlerts(params: {
     id: "AbateRouteLatencySloBreach",
     severity: breachedRoutes.some(r => r.routeClass === "RELEASED_ANALYTICS") ? "critical" : "warning",
     state: breachedRoutes.length > 0 ? "FIRING" : "OK",
+    oncallRoute: breachedRoutes.some(r => r.routeClass === "RELEASED_ANALYTICS") ? "oncall-privacy-engine" : "oncall-platform-sre",
     summary: breachedRoutes.length > 0
       ? `Latency p95 breach on: ${breachedRoutes.map(r => `${r.routeClass}=${r.p95Ms}ms>${r.targetP95Ms}ms`).join(", ")}`
       : "All exercised route classes are within SLO p95 latency targets.",
@@ -175,6 +184,7 @@ export function evaluateOperationalAlerts(params: {
     id: "AbatePrivacyEngineErrorsDetected",
     severity: "critical",
     state: counters.engineErrorsTotal > 0 ? "FIRING" : "OK",
+    oncallRoute: "oncall-privacy-engine",
     summary: "Privacy release compiler execution errors (distinct from normal k-anonymity suppressions).",
     value: counters.engineErrorsTotal,
     threshold: 0,
@@ -185,6 +195,7 @@ export function evaluateOperationalAlerts(params: {
     id: "AbateWorkerDeadLettersPresent",
     severity: "critical",
     state: workerMetrics.totalDeadLetters > 0 ? "FIRING" : "OK",
+    oncallRoute: "oncall-outbox-worker",
     summary: "Dead-letter outbox events detected.",
     value: workerMetrics.totalDeadLetters,
     threshold: 0,
@@ -195,10 +206,22 @@ export function evaluateOperationalAlerts(params: {
     id: "AbateWorkerQueueLagHigh",
     severity: "warning",
     state: workerMetrics.queueLagMs > 60_000 ? "FIRING" : "OK",
+    oncallRoute: "oncall-outbox-worker",
     summary: "Outbox worker queue lag above 60000ms.",
     value: workerMetrics.queueLagMs,
     threshold: 60_000,
     runbookHint: "Verify worker daemon liveness and DB outbox backlog."
+  });
+
+  alerts.push({
+    id: "AbateWorkerQueueLagCritical",
+    severity: "critical",
+    state: workerMetrics.queueLagMs > 300_000 ? "FIRING" : "OK",
+    oncallRoute: "oncall-outbox-worker",
+    summary: "Outbox worker queue lag exceeded 300000ms (5m critical page threshold).",
+    value: workerMetrics.queueLagMs,
+    threshold: 300_000,
+    runbookHint: "Page on-call SRE/worker owner immediately; verify worker daemon, DB locks, and outbox backlog."
   });
 
   const dbRequired = deps.databaseRequired || hardened;
@@ -206,6 +229,7 @@ export function evaluateOperationalAlerts(params: {
     id: "AbateDatabaseUnavailable",
     severity: "critical",
     state: dbRequired && !deps.databaseOk ? "FIRING" : "OK",
+    oncallRoute: "oncall-platform-sre",
     summary: dbRequired
       ? (deps.databaseOk ? "PostgreSQL connectivity healthy." : "Required PostgreSQL database check failed.")
       : "PostgreSQL not required in current local/test mode.",
@@ -219,6 +243,7 @@ export function evaluateOperationalAlerts(params: {
     id: "AbateObjectStoreUnavailable",
     severity: "critical",
     state: s3Required && !deps.objectStoreOk ? "FIRING" : "OK",
+    oncallRoute: "oncall-platform-sre",
     summary: s3Required
       ? (deps.objectStoreOk ? "Durable S3 object store healthy." : "Durable S3 object store check failed.")
       : "Memory object store active in local/test mode.",
@@ -232,6 +257,7 @@ export function evaluateOperationalAlerts(params: {
     id: "AbateConnectorStaleDetected",
     severity: "warning",
     state: signals.staleConnectors > 0 ? "FIRING" : "OK",
+    oncallRoute: "oncall-platform-sre",
     summary: "One or more source connectors exceeded 3x expected cadence (STALE).",
     value: signals.staleConnectors,
     threshold: 0,
@@ -242,6 +268,7 @@ export function evaluateOperationalAlerts(params: {
     id: "AbatePackResolutionFailure",
     severity: "critical",
     state: signals.packResolutionFailuresTotal > 0 ? "FIRING" : "OK",
+    oncallRoute: "oncall-platform-sre",
     summary: "Jurisdiction or policy pack resolution failed closed (NOT_COVERED or paused pack).",
     value: signals.packResolutionFailuresTotal,
     threshold: 0,
@@ -252,6 +279,7 @@ export function evaluateOperationalAlerts(params: {
     id: "AbateAiBudgetHighUtilization",
     severity: "warning",
     state: signals.aiBudgetUtilizationRatio >= 0.8 ? "FIRING" : "OK",
+    oncallRoute: "oncall-ai-cost",
     summary: "Bounded AI monthly spend reached >= 80% of configured tenant budget.",
     value: signals.aiBudgetUtilizationRatio,
     threshold: 0.8,
@@ -259,9 +287,21 @@ export function evaluateOperationalAlerts(params: {
   });
 
   alerts.push({
+    id: "AbateAiBudgetExhausted",
+    severity: "critical",
+    state: signals.aiBudgetUtilizationRatio >= 1.0 ? "FIRING" : "OK",
+    oncallRoute: "oncall-ai-cost",
+    summary: "Bounded AI monthly spend reached >= 100% of configured tenant budget (AI fail-closed active).",
+    value: signals.aiBudgetUtilizationRatio,
+    threshold: 1.0,
+    runbookHint: "Verify AI fail-closed quota enforcement and consider activating all_ai kill switch if anomalous; manual workflows remain unaffected."
+  });
+
+  alerts.push({
     id: "AbateTenantRateLimitBurst",
     severity: "warning",
     state: signals.rateLimitedTotal >= 25 ? "FIRING" : "OK",
+    oncallRoute: "oncall-platform-sre",
     summary: "Sustained HTTP 429 rate-limit refusals detected (noisy-tenant protection active).",
     value: signals.rateLimitedTotal,
     threshold: 25,

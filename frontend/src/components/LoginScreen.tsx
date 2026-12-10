@@ -16,6 +16,7 @@ interface LoginScreenProps {
   onOpenDemo?: () => void;
   onOpenAcceptInvite?: () => void;
   onOpenRequestDemo?: () => void;
+  onOpenRequestAccess?: () => void;
 }
 
 export function LoginScreen({
@@ -31,7 +32,8 @@ export function LoginScreen({
   onExchangeSuperAdminJwt,
   onOpenDemo,
   onOpenAcceptInvite,
-  onOpenRequestDemo
+  onOpenRequestDemo,
+  onOpenRequestAccess
 }: LoginScreenProps) {
   const [loginMode, setLoginMode] = useState<"TENANT" | "SUPER_ADMIN">("TENANT");
   const [selectedTenantId, setSelectedTenantId] = useState(PRESET_TENANTS[0].id);
@@ -254,7 +256,7 @@ export function LoginScreen({
           </div>
         )}
 
-        {(onOpenAcceptInvite || onOpenRequestDemo) && (
+        {(onOpenAcceptInvite || onOpenRequestDemo || onOpenRequestAccess) && (
           <div
             style={{
               marginTop: "1.25rem",
@@ -271,6 +273,11 @@ export function LoginScreen({
               Pilot onboarding is invitation-only.
             </span>
             <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+              {onOpenRequestAccess && (
+                <button type="button" className="btn btn-primary btn-sm" onClick={onOpenRequestAccess}>
+                  Request Access
+                </button>
+              )}
               {onOpenAcceptInvite && (
                 <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenAcceptInvite}>
                   Accept Invitation Link

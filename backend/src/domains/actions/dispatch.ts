@@ -93,7 +93,29 @@ export async function approvalProblem(tx: Tx, approvalRef: string | null | undef
   if (!["APPROVED", "SCHEDULED", "IMPLEMENTING", "IMPLEMENTED", "VERIFYING"].includes(control.state)) {
     return `The approved control is ${control.state}.`;
   }
+  if (approval.approver_principal_id) {
+    const nowIso = now.toISOString();
+    const mRes = await tx.q(
+      `SELECT domain_role FROM effective_membership
+       WHERE principal_id = $1 AND valid_from <= $2 AND (valid_to IS NULL OR valid_to > $2)`,
+      [approval.approver_principal_id, nowIso]
+    );
+    if (mRes.rowCount && mRes.rowCount > 0) {
+      const stillAuthorized = mRes.rows.some((m: any) => ["APPROVER", "RISK_OWNER"].includes(String(m.domain_role)));
+      if (!stillAuthorized) {
+        return "Approver authority changed since approval; fresh approval is required.";
+      }
+    }
+  }
   return null;
+}
+
+async function assertToolCatalogEnabled(tx: Tx, tool: string): Promise<void> {
+  const catRes = await tx.q("SELECT tool, enabled FROM tool_catalog WHERE tool = $1", [tool]).catch(() => ({ rowCount: 0, rows: [] }));
+  const row = catRes.rows.find((r: any) => r.tool === tool);
+  if (row && row.enabled === false) {
+    throw new AppError("UNAVAILABLE", `Action tool '${tool}' is disabled in tool_catalog.`);
+  }
 }
 
 export async function createActionAttempt(
@@ -154,6 +176,7 @@ export async function proposeAction(args: {
   const input = ActionProposalInput.parse(args.input);
 
   const attempt = await withTenant(args.who.tenantId, async (tx) => {
+    await assertToolCatalogEnabled(tx, input.tool);
     const problem = await approvalProblem(tx, input.approvalRef);
     if (problem) throw new AppError("FORBIDDEN", problem);
     return createActionAttempt(tx, input);
@@ -235,6 +258,7 @@ export async function dispatchAttempt(
     }
 
     // Throwing here rolls the lease back to PENDING: nothing was sent
+    await assertToolCatalogEnabled(tx, attempt.tool);
     await assertNoKillSwitch(tx, [`tool:${attempt.tool}`]);
     return { attempt, fencingToken, blocked: null as string | null };
   });

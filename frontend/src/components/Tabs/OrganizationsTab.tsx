@@ -266,7 +266,7 @@ export function OrganizationsTab({
               : { kind: "ok" }
           }
         >
-          <div className="table-responsive">
+          <div className="table-responsive" tabIndex={0}>
             <table className="data-table">
               <thead>
                 <tr>

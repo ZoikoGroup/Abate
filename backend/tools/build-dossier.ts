@@ -38,6 +38,9 @@ const SUITES: Array<{ name: string; script: string; toolPath: string; phase: str
   { name: "Stage B Pilot Readiness Gate", script: "test-pilot", toolPath: "tools/test-pilot-readiness.ts", phase: "Stage B Item 6 (OIDC/Secrets/Monitoring)" },
   { name: "Hardened Super Admin & Four-Eyes Suite", script: "test-super-admin", toolPath: "tools/test-super-admin.ts", phase: "Platform Admin Governance (0094 / ADR-007)" },
   { name: "Four-Tier Admin & Tenant-Admin Matrix", script: "test-admin-matrix", toolPath: "tools/test-admin-matrix.ts", phase: "Authorization Matrix & Separation of Duties" },
+  { name: "Auth Lifecycle, Invites & Demo Intake Suite", script: "test-auth-lifecycle", toolPath: "tools/test-auth-lifecycle.ts", phase: "Phase 1 & Onboarding Identity Lifecycle" },
+  { name: "Pilot Registration, Verification & Guided Onboarding Suite", script: "test-registration-onboarding", toolPath: "tools/test-registration-onboarding.ts", phase: "Pilot Registration & Guided Onboarding (0096)" },
+  { name: "Property-Based & Phase 1-8 Hardening Suite", script: "test-properties", toolPath: "tools/test-properties.ts", phase: "Section 7 Property & Regression Gates" },
   { name: "Postgres Parity & Fail-Closed Guard", script: "verify-pg", toolPath: "tools/verify-pg-clean.ts", phase: "Infrastructure & Least-Privilege DB" },
   { name: "Daily Endpoint & Contract Drift Check", script: "check:endpoints", toolPath: "tools/endpoint-check.ts", phase: "API Catalog Compliance" }
 ];
@@ -174,7 +177,7 @@ export async function assembleDossier() {
   console.log(`  ✔ Scripted 30-Day HTTP Simulation: ${simReport.summary.passedSteps}/${simReport.summary.totalSteps} PASS`);
 
   const restoreRes = await runRecoveryRehearsal();
-  console.log(`  ✔ Timed Restore Rehearsal: RTO ${restoreRes.rtoMs}ms, RPO ${restoreRes.rpoMinutes}m, 0 resurrected records`);
+  console.log(`  ✔ Restore Rehearsal [SIMULATED]: simulatedRto ${restoreRes.rtoMs}ms, simulatedRpo ${restoreRes.rpoMinutes}m, 0 resurrected records (in-memory only; not measured staging recovery evidence)`);
 
   // Preserve an existing FIXED_ENV_MEASURED human-operated kill-switch drill report on disk
   // so rebuilding the dossier at final HEAD never clobbers the human staging drill artifact.
@@ -204,16 +207,16 @@ export async function assembleDossier() {
   const challengeStart = Date.now();
   const challengeReport = await runIndependentChallenge({ quiet: true, writeArtifacts: true });
   testSuites.push({
-    name: "Stage B Independent Challenge Harness",
+    name: "In-House Adversarial Challenge Harness (G8 External Review Pending)",
     script: "challenge",
-    phase: "Stage B Item 4 (5 Adversarial Vectors)",
+    phase: "Stage B Item 4 (In-House Harness — External G8 Pending)",
     testsPassed: challengeReport.summary.passed,
     status: challengeReport.summary.p0Open === 0 && challengeReport.summary.failed === 0 ? "PASS" : "FAIL",
     exitCode: challengeReport.summary.p0Open === 0 && challengeReport.summary.failed === 0 ? 0 : 1,
     durationMs: Date.now() - challengeStart,
     lastRun: challengeReport.generatedAt
   });
-  console.log(`  ✔ Independent Challenge Harness: ${challengeReport.summary.passed}/${challengeReport.summary.totalVectors} PASS (P0=${challengeReport.summary.p0Open})`);
+  console.log(`  ✔ In-House Adversarial Harness: ${challengeReport.summary.passed}/${challengeReport.summary.totalVectors} PASS (P0=${challengeReport.summary.p0Open}; G8 independent review pending)`);
 
   // 3. Aggregate Security / Quality Gates & Honest Defect Counters
   const failingSuites = testSuites.filter((s) => s.status !== "PASS");
@@ -286,17 +289,21 @@ export async function assembleDossier() {
       status: allGatesGreen ? "CLEAR (ZERO OPEN P0 DEFECTS)" : "BLOCKED"
     },
     recoveryRehearsal: {
+      evidenceClassification: "SIMULATED",
+      note: "In-memory reconciliation rehearsal only; NOT measured recovery evidence. Only infra/run-staging-evidence.sh on a fixed staging host may produce MEASURED values.",
       reconcileTool: "backend/tools/reconcile-after-restore.ts",
       executedAt: restoreRes.executedAt,
       targetRtoHours: 4,
       targetRpoMinutes: 15,
-      measuredRtoMs: restoreRes.rtoMs,
-      measuredRpoMinutes: restoreRes.rpoMinutes,
+      simulatedRtoMs: restoreRes.rtoMs,
+      simulatedRpoMinutes: restoreRes.rpoMinutes,
+      measuredRtoMs: null,
+      measuredRpoMinutes: null,
       reconciledDeletions: restoreRes.reconciledDeletions,
       unknownActionsReconciled: restoreRes.unknownActionsReconciled,
       outboxPendingCount: restoreRes.outboxPendingCount,
       checksPassed: restoreRes.checks.length,
-      status: restoreRes.success ? "PASSED" : "FAILED"
+      status: restoreRes.success ? "SIMULATED_PASSED" : "FAILED"
     },
     killSwitches: killSwitchReport.results.map((r) => ({
       scope: r.scope,

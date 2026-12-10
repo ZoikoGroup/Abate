@@ -20,11 +20,8 @@ export interface ApproveButtonProps {
 export const ApproveButton: React.FC<ApproveButtonProps> = ({ control, token, onApproved }) => {
   const [state, setState] = useState<"idle" | "saving" | "conflict" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const idempotencyKeyRef = useRef<string>(
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `approve-${control.id}-v${control.version}`
-  );
+  const intentKey = `${control.id}:v${control.version}`;
+  const idempotencyKeyRef = useRef<{ intent: string; key: string } | null>(null);
 
   // Server decides, UI renders: never display Approve unless allowedActions includes it
   const canApprove = control.allowedActions.includes("approve") || control.allowedActions.includes("control.approve");
@@ -33,13 +30,22 @@ export const ApproveButton: React.FC<ApproveButtonProps> = ({ control, token, on
   }
 
   async function handleClick() {
+    if (!idempotencyKeyRef.current || idempotencyKeyRef.current.intent !== intentKey) {
+      idempotencyKeyRef.current = {
+        intent: intentKey,
+        key:
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `approve-${control.id}-v${control.version}`
+      };
+    }
     setState("saving");
     setErrorMessage(null);
     try {
       await api(`/api/v2/controls/${control.id}/approve`, {
         method: "POST",
         token,
-        idempotencyKey: idempotencyKeyRef.current,
+        idempotencyKey: idempotencyKeyRef.current.key,
         headers: {
           "If-Match": control.etag || `"${control.version}"`
         },

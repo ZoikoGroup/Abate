@@ -48,6 +48,7 @@ import {
 import { StateView, type ViewState } from "../StateView";
 import { SectorPackSelector } from "../SectorPackSelector";
 import { ConfirmWithReasonDialog } from "../Admin/AdminDialogs";
+import { OnboardingWizardPanel } from "./OnboardingWizardPanel";
 
 interface TenantAdminTabProps {
   currentTenant: typeof PRESET_TENANTS[0];
@@ -60,6 +61,7 @@ interface TenantAdminTabProps {
 }
 
 type TenantAdminSection =
+  | "onboarding"
   | "users"
   | "invitations"
   | "organizations"
@@ -67,7 +69,9 @@ type TenantAdminSection =
   | "sector"
   | "lifecycle"
   | "audit"
-  | "usage";
+  | "usage"
+  | "account"
+  | "offboarding";
 
 type Feedback = { kind: "success" | "error" | "conflict"; title: string; message: string } | null;
 
@@ -465,6 +469,7 @@ export function TenantAdminTab({
 
         <div className="tabs-navigation" role="tablist" aria-label="Tenant Admin Sections" style={{ marginBottom: "1rem", padding: 0 }}>
           {([
+            ["onboarding", "Onboarding Wizard"],
             ["users", "Users & Roles"],
             ["invitations", "OIDC Invitations"],
             ["organizations", "Organization Structure"],
@@ -472,7 +477,9 @@ export function TenantAdminTab({
             ["sector", "Sector Settings"],
             ["lifecycle", "Data Lifecycle"],
             ["audit", "Own Audit Log"],
-            ["usage", "Usage & Quotas"]
+            ["usage", "Usage & Quotas"],
+            ["account", "Account & Sessions"],
+            ["offboarding", "Offboarding"]
           ] as Array<[TenantAdminSection, string]>).map(([key, label]) => (
             <button
               key={key}
@@ -498,6 +505,18 @@ export function TenantAdminTab({
         )}
 
         <StateView state={viewState}>
+          {section === "onboarding" && (
+            <OnboardingWizardPanel token={token} mode="onboarding" />
+          )}
+
+          {section === "account" && (
+            <OnboardingWizardPanel token={token} mode="account" />
+          )}
+
+          {section === "offboarding" && (
+            <OnboardingWizardPanel token={token} mode="offboarding" />
+          )}
+
           {section === "users" && (
             <section>
               <h3>People &amp; Roles</h3>

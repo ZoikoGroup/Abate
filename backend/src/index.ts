@@ -1,4 +1,6 @@
 // backend/src/index.ts
+import fs from "node:fs";
+import path from "node:path";
 import express, { Request, Response, NextFunction } from "express";
 import cors from "cors";
 import compression from "compression";
@@ -27,6 +29,7 @@ import { drainOnce } from "./worker/outbox-publisher";
 import { seedTwoTenants } from "./fixtures/seed";
 import { getHeader, parseLimit, checkPgHealthSafe } from "./routes/helpers";
 import { registerAuthRoutes } from "./routes/auth";
+import { registerRegistrationRoutes } from "./routes/registration";
 import { registerIngestRoutes } from "./routes/ingest";
 import { registerControlRoutes } from "./routes/control";
 import { registerLifecycleRoutes } from "./routes/lifecycle";
@@ -86,6 +89,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   if (req.path.startsWith("/api/")) {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Pragma", "no-cache");
+    res.setHeader("X-Robots-Tag", "noindex, nofollow");
   }
   next();
 });
@@ -318,7 +322,6 @@ app.get("/robots.txt", (_req: Request, res: Response) => {
     "Disallow: /metrics",
     "Disallow: /demo",
     "Disallow: /pricing",
-    "",
     "Sitemap: https://zoikoabate.com/sitemap.xml",
     ""
   ].join("\n"));
@@ -336,6 +339,24 @@ app.get("/.well-known/security.txt", (_req: Request, res: Response) => {
     "Expires: 2027-12-31T23:59:59.000Z",
     ""
   ].join("\n"));
+});
+
+app.get("/sitemap.xml", (_req: Request, res: Response) => {
+  res.setHeader("Content-Type", "application/xml; charset=utf-8");
+  res.setHeader("X-Robots-Tag", "noindex");
+  const candidates = [
+    path.resolve(__dirname, "../../frontend/public/sitemap.xml"),
+    path.resolve(process.cwd(), "frontend/public/sitemap.xml"),
+    path.resolve(process.cwd(), "../frontend/public/sitemap.xml")
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      return res.status(200).send(fs.readFileSync(p, "utf8"));
+    }
+  }
+  return res.status(200).send(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>https://zoikoabate.com/</loc></url>\n  <url><loc>https://zoikoabate.com/platform</loc></url>\n</urlset>\n`
+  );
 });
 
 
@@ -553,7 +574,8 @@ app.get("/api/v2/audit-events", async (req: Request, res: Response) => {
   try {
     validateAllowedQueryParams(req, ["limit", "cursor", "command", "resourceType"]);
     const who = await authenticate(getHeader(req, "authorization"));
-    await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+    const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+    authorize(actor, "tenant.audit.read", { tenantId: who.tenantId }, who.purpose);
 
     // RLS scopes the audit trail to the authenticated tenant
     const auditLimit = parseLimit(req, 200, 1000);
@@ -583,7 +605,8 @@ app.get("/api/v2/audit-events", async (req: Request, res: Response) => {
 app.post("/api/v2/outbox/drain", async (req: Request, res: Response) => {
   try {
     const who = await authenticate(getHeader(req, "authorization"));
-    await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+    const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+    authorize(actor, "outbox.drain", { tenantId: who.tenantId }, who.purpose);
     const report = await drainOnce();
     res.status(200).json({
       status: "ok",
@@ -648,12 +671,35 @@ app.post("/api/v2/releases/query", async (req: Request, res: Response) => {
     const who = await authenticate(getHeader(req, "authorization"));
     const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
 
+    // Validate top-level & query fields strictly so unknown/prohibited fields are rejected (400 VALIDATION)
+    const bodyObj = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    const allowedQueryKeys = new Set(["metricId", "metricVersion", "cohortRef", "periodStart", "periodEnd", "releaseClass"]);
+    const isWrapped = Object.prototype.hasOwnProperty.call(bodyObj, "query");
+    if (isWrapped) {
+      const unknownTop = Object.keys(bodyObj).filter((k) => k !== "query" && k !== "customCohortMembers");
+      if (unknownTop.length > 0) {
+        throw new AppError("VALIDATION", `The request failed validation on field(s): ${unknownTop.join(", ")}.`, undefined, undefined, unknownTop);
+      }
+      if (!bodyObj.query || typeof bodyObj.query !== "object" || Array.isArray(bodyObj.query)) {
+        throw new AppError("VALIDATION", "Field 'query' must be an object.", undefined, undefined, ["query"]);
+      }
+      const unknownNested = Object.keys(bodyObj.query).filter((k) => !allowedQueryKeys.has(k));
+      if (unknownNested.length > 0) {
+        throw new AppError("VALIDATION", `The request failed validation on field(s): ${unknownNested.join(", ")}.`, undefined, undefined, unknownNested);
+      }
+    } else {
+      const unknownFlat = Object.keys(bodyObj).filter((k) => !allowedQueryKeys.has(k) && k !== "customCohortMembers");
+      if (unknownFlat.length > 0) {
+        throw new AppError("VALIDATION", `The request failed validation on field(s): ${unknownFlat.join(", ")}.`, undefined, undefined, unknownFlat);
+      }
+    }
+
     // Extract query and optional custom cohort members (used by Reconstruction Lab)
-    const rawQuery = (req.body && req.body.query) ? req.body.query : req.body;
+    const rawQuery = isWrapped ? bodyObj.query : bodyObj;
     // Caller-supplied cohorts bypass the n>=10 privacy floor, so they are a Reconstruction Lab feature for local/test only
     const customCohortMembers = (cfg.appEnv === "local" || cfg.appEnv === "test")
-      && req.body && Array.isArray(req.body.customCohortMembers)
-      ? req.body.customCohortMembers
+      && Array.isArray(bodyObj.customCohortMembers)
+      ? bodyObj.customCohortMembers
       : undefined;
 
     // Validate using strict SemanticQueryV1 schema
@@ -732,7 +778,8 @@ app.get("/api/v2/releases/:id/export.csv", async (req: Request, res: Response) =
 app.post("/api/v2/metrics/:id/recalculate", async (req: Request, res: Response) => {
   try {
     const who = await authenticate(getHeader(req, "authorization"));
-    await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+    const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+    authorize(actor, "metric.recalculate", { tenantId: who.tenantId }, who.purpose);
 
     const jobId = crypto.randomUUID();
     let recalculatedCount = 0;
@@ -769,6 +816,7 @@ registerLifecycleRoutes(app);
 registerOpsRoutes(app);
 registerAdminRoutes(app);
 registerTenantAdminRoutes(app);
+registerRegistrationRoutes(app);
 registerAiActionRoutes(app);
 registerPlanesRoutes(app);
 // -------------------------------------------------------------

@@ -199,6 +199,8 @@ const READ_ROLES = [
   "CONTROL_OWNER",
   "APPROVER",
   "REVIEWER",
+  "RISK_REVIEWER",
+  "OUTCOME_ANALYST",
   "EMPLOYER_ADMIN",
   "IMPLEMENTATION_OWNER",
   "DPO",
@@ -210,11 +212,18 @@ const ADMIN_ROLES = ["RISK_OWNER", "EMPLOYER_ADMIN"] as const;
 const RETENTION_ROLES = ["RISK_OWNER", "EMPLOYER_ADMIN", "DPO", "PRIVACY_OFFICER"] as const;
 const INGEST_ROLES = ["RISK_OWNER", "CONTROL_OWNER", "REVIEWER", "EMPLOYER_ADMIN", "INGESTION_OPERATOR"] as const;
 const ACTION_ROLES = ["RISK_OWNER", "CONTROL_OWNER"] as const;
-// Separation rule (ADR-007): Tenant Admin (EMPLOYER_ADMIN) NEVER receives control/hazard approval authority from the admin role alone.
+// Separation rule (ADR-007 & Phase 7):
+// - Tenant Admin (EMPLOYER_ADMIN) NEVER receives control/hazard approval authority from the admin role alone.
+// - OUTCOME_ANALYST holds Plane B performance write rights ONLY (never Plane A closure).
+// - RISK_REVIEWER holds Plane A verification/disposition rights ONLY (never Plane B writes).
 export const APPROVAL_ROLES = ["RISK_OWNER", "APPROVER"] as const;
+const PLANE_A_CLOSURE_ROLES = ["RISK_OWNER", "APPROVER", "RISK_REVIEWER"] as const;
+const PLANE_A_VERIFY_ROLES = ["RISK_OWNER", "REVIEWER", "RISK_REVIEWER", "APPROVER", "EMPLOYER_ADMIN"] as const;
+const PLANE_B_OUTCOME_ROLES = ["RISK_OWNER", "CONTROL_OWNER", "OUTCOME_ANALYST", "EMPLOYER_ADMIN"] as const;
+const AI_EXEC_ROLES = ["RISK_OWNER", "CONTROL_OWNER", "REVIEWER", "RISK_REVIEWER", "OUTCOME_ANALYST", "APPROVER", "EMPLOYER_ADMIN"] as const;
 const TENANT_ADMIN_ONLY_ROLES = ["EMPLOYER_ADMIN"] as const;
 const TENANT_ADMIN_READ_ROLES = ["EMPLOYER_ADMIN", "RISK_OWNER", "DPO", "PRIVACY_OFFICER"] as const;
-const AUDIT_READ_ROLES = ["EMPLOYER_ADMIN", "RISK_OWNER", "REVIEWER", "DPO", "PRIVACY_OFFICER"] as const;
+const AUDIT_READ_ROLES = ["EMPLOYER_ADMIN", "RISK_OWNER", "REVIEWER", "RISK_REVIEWER", "DPO", "PRIVACY_OFFICER"] as const;
 
 /**
  * Single RBAC permission registry (BE-004 / CR-01 / Completion Plan §6).
@@ -232,6 +241,10 @@ export const PERMISSION_REGISTRY: Record<string, PermissionRule> = {
   "tenant.memberships.manage": { allowedRoles: TENANT_ADMIN_ONLY_ROLES },
   "tenant.audit.read": { allowedRoles: AUDIT_READ_ROLES },
   "tenant.usage.read": { allowedRoles: TENANT_ADMIN_READ_ROLES },
+  "tenant.onboarding.read": { allowedRoles: TENANT_ADMIN_READ_ROLES },
+  "tenant.onboarding.manage": { allowedRoles: TENANT_ADMIN_ONLY_ROLES },
+  "tenant.terms.accept": { allowedRoles: TENANT_ADMIN_ONLY_ROLES },
+  "tenant.offboarding.request": { allowedRoles: TENANT_ADMIN_ONLY_ROLES },
   "connection.read": { allowedRoles: READ_ROLES },
   "connection.admin": { allowedRoles: INGEST_ROLES },
   "receipt.read": { allowedRoles: READ_ROLES },
@@ -243,6 +256,7 @@ export const PERMISSION_REGISTRY: Record<string, PermissionRule> = {
   "entitlements.read": { allowedRoles: READ_ROLES },
   "policy.read": { allowedRoles: READ_ROLES },
   "evidence_package.read": { allowedRoles: READ_ROLES },
+  "evidence.export": { allowedRoles: ["RISK_OWNER", "CONTROL_OWNER", "APPROVER", "REVIEWER", "RISK_REVIEWER", "EMPLOYER_ADMIN", "DPO", "PRIVACY_OFFICER"] },
   "retention.read": { allowedRoles: READ_ROLES },
   "retention.class.set": { allowedRoles: RETENTION_ROLES },
   "retention.run": { allowedRoles: RETENTION_ROLES },
@@ -250,15 +264,24 @@ export const PERMISSION_REGISTRY: Record<string, PermissionRule> = {
   "legal_hold.release": { allowedRoles: RETENTION_ROLES },
   "rights_request.erase": { allowedRoles: RETENTION_ROLES },
   "ai.run.read": { allowedRoles: READ_ROLES },
+  "ai.run.execute": { allowedRoles: AI_EXEC_ROLES },
+  "ai.run.accept": { allowedRoles: CORE_GOVERNANCE_ROLES },
   "ai.kill_switch.read": { allowedRoles: READ_ROLES },
+  "action.read": { allowedRoles: READ_ROLES },
   "action.propose": { allowedRoles: ACTION_ROLES },
   "action.dispatch": { allowedRoles: ACTION_ROLES },
   "control.approve": { allowedRoles: APPROVAL_ROLES },
   "control.create": { allowedRoles: CORE_GOVERNANCE_ROLES },
   "control.implement": { allowedRoles: ["RISK_OWNER", "CONTROL_OWNER", "IMPLEMENTATION_OWNER", "EMPLOYER_ADMIN"] },
-  "control.verify": { allowedRoles: ["RISK_OWNER", "REVIEWER", "APPROVER", "EMPLOYER_ADMIN"] },
+  "control.verify": { allowedRoles: PLANE_A_VERIFY_ROLES },
   "hazard.create": { allowedRoles: CORE_GOVERNANCE_ROLES },
-  "hazard.disposition": { allowedRoles: APPROVAL_ROLES },
+  "hazard.manage": { allowedRoles: ["RISK_OWNER", "CONTROL_OWNER", "REVIEWER", "RISK_REVIEWER", "APPROVER", "EMPLOYER_ADMIN"] },
+  "hazard.disposition": { allowedRoles: PLANE_A_CLOSURE_ROLES },
+  "outbox.drain": { allowedRoles: CORE_GOVERNANCE_ROLES },
+  "metric.recalculate": { allowedRoles: CORE_GOVERNANCE_ROLES },
+  "flags.manage": { allowedRoles: ADMIN_ROLES },
+  "outcomes.manage": { allowedRoles: PLANE_B_OUTCOME_ROLES },
+  "ai_change.manage": { allowedRoles: PLANE_B_OUTCOME_ROLES },
   "support.diagnostic.generate": { allowedRoles: CORE_GOVERNANCE_ROLES }
 };
 
@@ -343,9 +366,21 @@ export function authorize(
     throw new AppError("FORBIDDEN", `Purpose '${purpose}' is not permitted for command '${command}'.`);
   }
 
-  const hasValidRole = actor.memberships.some((m) => rule.allowedRoles.includes(m.domain_role));
-  if (!hasValidRole) {
+  const matchingMemberships = actor.memberships.filter((m) => rule.allowedRoles.includes(m.domain_role));
+  if (matchingMemberships.length === 0) {
     throw new AppError("FORBIDDEN", `Insufficient role privileges to execute '${command}'.`);
+  }
+
+  // Organization scope check: if caller holds only org-scoped memberships for this command (no tenant-wide null org),
+  // require an effective membership covering the target organizationId.
+  if (resource?.organizationId) {
+    const hasTenantWide = matchingMemberships.some((m) => !m.organization_id);
+    if (!hasTenantWide) {
+      const hasOrgScope = matchingMemberships.some((m) => m.organization_id === resource.organizationId);
+      if (!hasOrgScope) {
+        throw new AppError("FORBIDDEN", `Actor membership does not cover organization scope for '${command}'.`);
+      }
+    }
   }
 }
 

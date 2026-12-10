@@ -62,7 +62,7 @@ export async function recordCorrection(args: {
   input: CorrectionInput;
   idempotencyKey: string | null | undefined;
 }) {
-  authorize(args.actor, "correction.record");
+  authorize(args.actor, "correction.record", { tenantId: args.who.tenantId }, args.who.purpose);
   const input = CorrectionInputSchema.parse(args.input);
   if (!args.idempotencyKey) {
     throw new AppError("VALIDATION", "Header 'Idempotency-Key' is required for all state-changing commands.");
@@ -203,7 +203,7 @@ export async function acknowledgeCorrection(args: {
   input: AcknowledgeCorrectionInput;
   idempotencyKey: string | null | undefined;
 }) {
-  authorize(args.actor, "correction.acknowledge");
+  authorize(args.actor, "correction.acknowledge", { tenantId: args.who.tenantId }, args.who.purpose);
   const input = AcknowledgeCorrectionInputSchema.parse(args.input);
   if (!args.idempotencyKey) {
     throw new AppError("VALIDATION", "Header 'Idempotency-Key' is required for all state-changing commands.");

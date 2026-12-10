@@ -1,5 +1,6 @@
 // backend/src/routes/lifecycle.ts
 import type { Express, Request, Response } from "express";
+import { z } from "zod";
 import { toErrorResponse, AppError } from "../platform/errors";
 import { authenticate, resolveActor, authorize } from "../domains/tenant/auth";
 import { withTenant } from "../platform/db/with-tenant";
@@ -21,7 +22,7 @@ import {
   releaseLegalHold,
   runRetention,
   canTenantFeature,
-  getDefaultEntitlements,
+  loadTenantEntitlements,
   resolvePolicy,
   issuePackage,
   getEvidencePackage,
@@ -159,7 +160,7 @@ export function registerLifecycleRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       authorize(await resolveActor(who.tenantId, who.subject, new Date(), who.role), "entitlements.read");
-      const entitlements = getDefaultEntitlements(who.tenantId);
+      const entitlements = await withTenant(who.tenantId, async (tx) => loadTenantEntitlements(tx));
       res.status(200).json({
         tenantId: who.tenantId,
         entitlements
@@ -187,21 +188,35 @@ export function registerLifecycleRoutes(app: Express): void {
   });
 
   // Issue Content-Addressed Evidence Package
+  const IssueEvidencePackageInput = z.object({
+    hazardId: z.string().uuid().optional(),
+    hazardIds: z.array(z.string().uuid()).optional(),
+    releaseIds: z.array(z.string().uuid()).optional(),
+    controlIds: z.array(z.string().uuid()).optional(),
+    subject: z.string().min(1).max(200).optional(),
+    classification: z.enum(["RESTRICTED", "CONFIDENTIAL", "PUBLIC"]).optional(),
+    supersedesId: z.string().uuid().nullable().optional()
+  }).strict();
+
   app.post("/api/v2/evidence-packages", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "evidence.export", { tenantId: who.tenantId }, who.purpose);
+      const input = IssueEvidencePackageInput.parse(req.body ?? {});
 
       const out = await withTenant(who.tenantId, async (tx) => {
         const hRes = await tx.q("SELECT * FROM hazard WHERE tenant_id = $1 LIMIT 1", [who.tenantId]);
-        const hazardId = req.body.hazardId || (hRes.rows[0]?.id);
+        const hazardId = input.hazardId || input.hazardIds?.[0] || (hRes.rows[0]?.id);
         if (!hazardId) {
           throw new AppError("NOT_FOUND", "No hazard available to generate evidence package.");
         }
         return await issuePackage(tx, {
           hazardId,
           // evidence_package.issuer_principal_id is a uuid: the resolved principal, never the token's subject string
-          issuerPrincipalId: actor.principalId
+          issuerPrincipalId: actor.principalId,
+          classification: input.classification,
+          supersedesId: input.supersedesId ?? null
         });
       });
 
@@ -251,8 +266,8 @@ export function registerLifecycleRoutes(app: Express): void {
     }
   });
 
-  // Verify Evidence Package Objects & Manifest Against Active ObjectStore
-  app.get("/api/v2/evidence-packages/:id/verify", async (req: Request, res: Response) => {
+  // Verify Evidence Package Objects & Manifest Against Active ObjectStore (POST per Phase 5 §5 + GET alias)
+  const handleVerifyEvidencePackage = async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       authorize(await resolveActor(who.tenantId, who.subject, new Date(), who.role), "evidence_package.read");
@@ -262,11 +277,17 @@ export function registerLifecycleRoutes(app: Express): void {
       if (!out) {
         throw new AppError("NOT_FOUND", "Evidence package not found.");
       }
-      res.status(200).json(out);
+      res.status(200).json({
+        ...out,
+        valid: out.verified,
+        itemsVerified: out.verifiedItems
+      });
     } catch (err) {
       toErrorResponse(err, res);
     }
-  });
+  };
+  app.get("/api/v2/evidence-packages/:id/verify", handleVerifyEvidencePackage);
+  app.post("/api/v2/evidence-packages/:id/verify", handleVerifyEvidencePackage);
 
   // List Late Corrections for Tenant
   app.get("/api/v2/corrections", async (req: Request, res: Response) => {

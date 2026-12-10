@@ -12,6 +12,9 @@ import {
   setKillSwitch,
   fetchOpsJobs,
   fetchOpsAiQuota,
+  fetchOpsConnectors,
+  fetchOpsAlerts,
+  fetchOpsReleaseReadiness,
   fetchReleaseDossier,
   replayDeadLetter,
   type AiQuotaStatus,
@@ -57,6 +60,9 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
   const [killSwitches, setKillSwitches] = useState<KillSwitchRecord[]>([]);
   const [opsAiQuotas, setOpsAiQuotas] = useState<AiQuotaStatus[]>([]);
   const [opsJobs, setOpsJobs] = useState<OpsJobsOverview | null>(null);
+  const [opsConnectors, setOpsConnectors] = useState<any[]>([]);
+  const [opsAlerts, setOpsAlerts] = useState<any[]>([]);
+  const [opsReadiness, setOpsReadiness] = useState<Record<string, unknown> | null>(null);
   const [dossier, setDossier] = useState<any | null>(null);
   const [requestId, setRequestId] = useState("");
   const [requestRecord, setRequestRecord] = useState<OpsRequestRecord | null>(null);
@@ -96,12 +102,15 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
   };
 
   const refreshOps = async (t: string) => {
-    const [r, e, ks, oj, aq] = await Promise.all([
+    const [r, e, ks, oj, aq, connRes, alertRes, readyRes] = await Promise.all([
       fetchSloReport(t),
       fetchOpsErrors(t),
       fetchKillSwitchesOps(t).catch(() => []),
       fetchOpsJobs(t).catch(() => null),
       fetchOpsAiQuota(t).catch(() => []),
+      fetchOpsConnectors(t).catch(() => null),
+      fetchOpsAlerts(t).catch(() => null),
+      fetchOpsReleaseReadiness(t).catch(() => null),
       loadDossier()
     ]);
     setReport(r);
@@ -109,6 +118,9 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
     setKillSwitches(ks);
     setOpsJobs(oj);
     setOpsAiQuotas(aq);
+    setOpsConnectors(connRes?.connectors ?? connRes?.items ?? []);
+    setOpsAlerts(alertRes?.alerts ?? alertRes?.items ?? []);
+    setOpsReadiness(readyRes);
     return r;
   };
 
@@ -606,6 +618,47 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {supportToken && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3>Live Connector Lag, Operational Alerts &amp; Release Readiness (B8)</h3>
+              <p className="card-desc">
+                Real-time aggregate health from <code>/api/v2/ops/connectors</code>, <code>/api/v2/ops/alerts</code>, and <code>/api/v2/ops/release-readiness</code> (zero tenant PII).
+              </p>
+            </div>
+            <span className="badge badge-aubergine">
+              {opsAlerts.length} Alert(s) &bull; {opsConnectors.length} Connector(s)
+            </span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(260px, 100%), 1fr))", gap: "0.75rem" }}>
+            <div className="info-block">
+              <div className="data-row">
+                <span className="data-label">Active Operational Alerts</span>
+                <span className="data-value"><strong>{opsAlerts.length}</strong></span>
+              </div>
+              {opsAlerts.slice(0, 4).map((al: any, idx: number) => (
+                <div key={idx} className="text-sm" style={{ marginTop: "0.25rem", color: "#92400E" }}>
+                  &bull; {al.category || al.name || "Alert"}: {al.status || al.severity || "ACTIVE"}
+                </div>
+              ))}
+            </div>
+            <div className="info-block">
+              <div className="data-row">
+                <span className="data-label">Monitored Connectors</span>
+                <span className="data-value"><strong>{opsConnectors.length}</strong></span>
+              </div>
+              <div className="data-row">
+                <span className="data-label">Release Readiness Endpoint</span>
+                <span className="data-value monospace">
+                  {String((opsReadiness as any)?.status || (opsReadiness as any)?.overall || "LOADED")}
+                </span>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

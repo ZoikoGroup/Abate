@@ -16,6 +16,8 @@ export const PermittedClaims: React.FC<PermittedClaimsProps> = ({ claims, confid
 
   return (
     <div
+      role="note"
+      aria-label="Permitted performance claims"
       style={{
         background: "#F8FAFC",
         border: "1px solid #E2E8F0",

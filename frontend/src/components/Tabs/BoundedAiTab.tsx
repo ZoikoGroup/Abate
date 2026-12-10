@@ -11,8 +11,12 @@ import {
   fetchAiQuota,
   setKillSwitch,
   explainReleaseAi,
+  acceptAiRun,
+  discardAiRun,
   proposeAction,
   dispatchAction,
+  fetchActionAttempts,
+  reconcileActionAttempt,
   PRESET_TENANTS,
   requestSupportToken,
   BASELINE_RELEASE_ID,
@@ -47,6 +51,7 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true }: B
 
   // Action execution states
   const [actionAttempt, setActionAttempt] = useState<ActionAttemptView | null>(null);
+  const [actionHistory, setActionHistory] = useState<ActionAttemptView[]>([]);
   const [grantToken, setGrantToken] = useState<string | null>(null);
   const [supportToken, setSupportToken] = useState<string | null>(null);
 
@@ -54,20 +59,76 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true }: B
     if (!token) return;
     try {
       setLoading(true);
-      const [rList, ksList, qStatus] = await Promise.all([
+      const [rList, ksList, qStatus, aList] = await Promise.all([
         fetchAiRuns(token),
         fetchKillSwitches(token),
-        fetchAiQuota(token).catch(() => null)
+        fetchAiQuota(token).catch(() => null),
+        fetchActionAttempts(token).catch(() => [])
       ]);
       setRuns(rList);
       setKillSwitches(ksList);
       setQuota(qStatus);
+      setActionHistory(aList);
     } catch (err: unknown) {
       setFeedback({
         type: "error",
         title: "✖ FAILED TO LOAD AI GOVERNANCE DATA",
         details: fmtBoundedAiErr(err)
       });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAcceptProposalFromLog = async (runId: string) => {
+    if (!token) return;
+    setLoading(true);
+    try {
+      const res = await acceptAiRun(runId, {}, token);
+      setFeedback({
+        type: "success",
+        title: "✔ AI PROPOSAL ACCEPTED",
+        details: `Run ${runId.slice(0, 8)}... marked ACCEPTED (${res.decisionRef}).`
+      });
+      await loadData();
+    } catch (err: unknown) {
+      setFeedback({ type: "error", title: "✖ ACCEPT FAILED", details: fmtBoundedAiErr(err) });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDiscardProposalFromLog = async (runId: string) => {
+    if (!token) return;
+    setLoading(true);
+    try {
+      await discardAiRun(runId, token);
+      setFeedback({
+        type: "warning",
+        title: "PROPOSAL DISCARDED",
+        details: `Run ${runId.slice(0, 8)}... marked DISCARDED.`
+      });
+      await loadData();
+    } catch (err: unknown) {
+      setFeedback({ type: "error", title: "✖ DISCARD FAILED", details: fmtBoundedAiErr(err) });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleReconcileAction = async (attemptId: string) => {
+    if (!token) return;
+    setLoading(true);
+    try {
+      const res = await reconcileActionAttempt(attemptId, token);
+      setFeedback({
+        type: "success",
+        title: "✔ ACTION OUTCOME RECONCILED",
+        details: `Attempt ${attemptId.slice(0, 8)}... reconciled to state ${res.state}.`
+      });
+      await loadData();
+    } catch (err: unknown) {
+      setFeedback({ type: "error", title: "✖ RECONCILIATION FAILED", details: fmtBoundedAiErr(err) });
     } finally {
       setLoading(false);
     }
@@ -505,6 +566,9 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true }: B
           {[
             { scope: "all_ai", title: "Global AI Master Switch", desc: "Instantly shuts down all AI endpoints across all tenants." },
             { scope: "use_case:explain_release", title: "Explain Release Use-Case", desc: "Disables explanation generation while leaving other features active." },
+            { scope: "use_case:draft_cause", title: "Draft Cause Use-Case", desc: "Disables AI organizational cause hypothesis drafting." },
+            { scope: "use_case:draft_control", title: "Draft Control Use-Case", desc: "Disables AI control parameter drafting." },
+            { scope: "use_case:ai_change_suggest", title: "AI-Change Hazard Suggestions", desc: "Disables AI candidate hazard suggestions for AI-change profiles." },
             { scope: "tool:ticket_notification", title: "Ticket Notification Tool", desc: "Disables external action broker ticket dispatching." }
           ].map(item => {
             const ks = killSwitches.find(k => k.scope === item.scope);
@@ -572,6 +636,7 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true }: B
                   <th>Status</th>
                   <th>Tokens In/Out</th>
                   <th>Created At</th>
+                  <th>Review Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -587,12 +652,77 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true }: B
                     </td>
                     <td>{r.tokensIn || 0} / {r.tokensOut || 0}</td>
                     <td>{new Date(r.createdAt).toLocaleTimeString()}</td>
+                    <td>
+                      {r.status === "PROPOSED" ? (
+                        <div style={{ display: "flex", gap: "0.35rem" }}>
+                          <button type="button" className="btn btn-primary btn-sm" disabled={loading} onClick={() => void handleAcceptProposalFromLog(r.id)}>
+                            Accept
+                          </button>
+                          <button type="button" className="btn btn-secondary btn-sm" disabled={loading} onClick={() => void handleDiscardProposalFromLog(r.id)}>
+                            Discard
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-muted text-sm">—</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         </StateView>
+      </div>
+
+      {/* Action Attempts & UNKNOWN_OUTCOME Reconciliation (Phase 6 Step 9) */}
+      <div className="card" style={{ marginTop: "1rem" }}>
+        <div className="card-header">
+          <div>
+            <h3>External Action Attempts &amp; Outcome Reconciliation</h3>
+            <p className="card-desc">
+              Lists every fencing-token-protected action attempt. Any attempt in <code>UNKNOWN_OUTCOME</code> must be reconciled against provider receipts before retry.
+            </p>
+          </div>
+          <span className="monospace-badge">{actionHistory.length} Attempts</span>
+        </div>
+        {actionHistory.length === 0 ? (
+          <p className="empty-message">No external action attempts recorded for this tenant yet.</p>
+        ) : (
+          <div style={{ overflowX: "auto" }}>
+            <table className="table" style={{ width: "100%", fontSize: "0.8rem" }}>
+              <thead>
+                <tr>
+                  <th>Attempt ID</th>
+                  <th>Tool</th>
+                  <th>Target</th>
+                  <th>State</th>
+                  <th>Fencing Token</th>
+                  <th>Reconcile</th>
+                </tr>
+              </thead>
+              <tbody>
+                {actionHistory.slice(0, 10).map((att: any) => (
+                  <tr key={att.id}>
+                    <td><code className="monospace">{String(att.id).slice(0, 8)}...</code></td>
+                    <td className="monospace">{att.tool}</td>
+                    <td className="monospace">{att.target}</td>
+                    <td><span className={`badge ${att.state === "SUCCEEDED" ? "badge-success" : att.state === "UNKNOWN_OUTCOME" ? "badge-warning" : "badge-dark"}`}>{att.state}</span></td>
+                    <td className="monospace">#{att.fencing_token ?? att.fencingToken ?? 0}</td>
+                    <td>
+                      {att.state === "UNKNOWN_OUTCOME" ? (
+                        <button type="button" className="btn btn-secondary btn-sm" disabled={loading} onClick={() => void handleReconcileAction(att.id)}>
+                          Reconcile Provider Receipt
+                        </button>
+                      ) : (
+                        <span className="text-muted text-sm">Settled</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

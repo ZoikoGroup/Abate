@@ -9,6 +9,7 @@ export type ViewState =
   | { kind: "suppressed" } // NOTE: carries no count, ever per constitutional privacy rule
   | { kind: "unauthorized" }
   | { kind: "conflict"; hint: string }
+  | { kind: "cancelled"; reason?: string }
   | { kind: "failed"; requestId: string; message?: string }
   | { kind: "ok" };
 
@@ -58,6 +59,14 @@ export function StateView({ state, children }: StateViewProps) {
           <span className="state-badge badge-warning">CONFLICT (409)</span>
           <p><strong>Version or Idempotency Conflict:</strong> {state.hint}</p>
           <small>This changed or the idempotency key was reused with different payload content.</small>
+        </div>
+      );
+
+    case "cancelled":
+      return (
+        <div className="state-box state-empty" role="status">
+          <span className="state-badge">CANCELLED</span>
+          <p>{state.reason || "This operation was cancelled before completion."}</p>
         </div>
       );
 

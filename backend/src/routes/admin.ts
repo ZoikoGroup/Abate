@@ -12,7 +12,7 @@
 import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { loadConfig, isDevTokenEnabled } from "../platform/config";
+import { loadConfig, isDevTokenEnabled, isHardenedEnv } from "../platform/config";
 import { sendInviteEmail } from "../platform/mailer";
 import { toErrorResponse, AppError } from "../platform/errors";
 import {
@@ -133,7 +133,7 @@ const RevokeMembershipBody = z.object({
 
 const FeatureFlagBody = z.object({
   tenantId: z.string().uuid().nullable(),
-  flag: z.enum(["planeBOutcomes", "aiWorkDesign", "aiProposals"]),
+  flag: z.enum(["planeBOutcomes", "aiWorkDesign", "aiProposals", "outcomes_plane_b", "ai_change_assessment", "ai_proposals"]),
   enabled: z.boolean(),
   reason: z.string().trim().min(5).max(500)
 }).strict();
@@ -780,6 +780,7 @@ export function registerAdminRoutes(app: Express): void {
         allowedNav: [
           "overview",
           "tenants",
+          "access_requests",
           "platform_users",
           "approvals",
           "users",
@@ -795,6 +796,7 @@ export function registerAdminRoutes(app: Express): void {
           "admin.tenant.suspend.request",
           "admin.tenant.activate",
           "admin.tenant.offboard.request",
+          "admin.access_request.review",
           "admin.sector_pack.set",
           "admin.feature_flag.set",
           "admin.entitlement.set",
@@ -983,6 +985,12 @@ export function registerAdminRoutes(app: Express): void {
            ON CONFLICT (tenant_id) DO UPDATE SET sector_key = EXCLUDED.sector_key, pack_key = EXCLUDED.pack_key, updated_by = EXCLUDED.updated_by, updated_at = now()`,
           [tenantId, pack.sector, pack.packKey, toNullableUuid(admin.operator)]
         );
+        await tx.q(
+          `INSERT INTO tenant_onboarding (tenant_id, current_step, steps_completed, status, completed_by_principal_id, completed_at)
+           VALUES ($1, $2, $3::jsonb, $4, $5, $6)
+           ON CONFLICT (tenant_id) DO NOTHING`,
+          [tenantId, 1, JSON.stringify({}), "IN_PROGRESS", null, null]
+        );
 
         let bootstrapInvite: {
           id: string;
@@ -1074,8 +1082,22 @@ export function registerAdminRoutes(app: Express): void {
         });
       }
 
+      const hideInviteToken = loadConfig().appEnv !== "test";
+      const responsePayload =
+        hideInviteToken && created.bootstrapInvite
+          ? {
+              ...created,
+              bootstrapInvite: {
+                id: created.bootstrapInvite.id,
+                maskedEmail: created.bootstrapInvite.maskedEmail,
+                domainRole: created.bootstrapInvite.domainRole,
+                expiresAt: created.bootstrapInvite.expiresAt
+              }
+            }
+          : created;
+
       res.setHeader("ETag", `"1"`);
-      res.status(201).json(created);
+      res.status(201).json(responsePayload);
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -1206,7 +1228,13 @@ export function registerAdminRoutes(app: Express): void {
         kind: "first-admin"
       });
 
-      res.status(201).json(created);
+      const hideInviteToken = loadConfig().appEnv !== "test";
+      if (hideInviteToken) {
+        const { inviteToken: _omitted, ...safeCreated } = created;
+        res.status(201).json(safeCreated);
+      } else {
+        res.status(201).json(created);
+      }
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -1436,6 +1464,12 @@ export function registerAdminRoutes(app: Express): void {
            VALUES ($1, $2, $3, $4, now())
            ON CONFLICT (tenant_id) DO UPDATE SET sector_key = EXCLUDED.sector_key, pack_key = EXCLUDED.pack_key, updated_by = EXCLUDED.updated_by, updated_at = now()`,
           [tenantId, pack.sector, pack.packKey, toNullableUuid(admin.operator)]
+        );
+        await tx.q(
+          `INSERT INTO tenant_onboarding (tenant_id, current_step, steps_completed, status, completed_by_principal_id, completed_at)
+           VALUES ($1, $2, $3::jsonb, $4, $5, $6)
+           ON CONFLICT (tenant_id) DO NOTHING`,
+          [tenantId, 1, JSON.stringify({}), "IN_PROGRESS", null, null]
         );
         await recordPlatformAudit(tx, {
           operator: admin.operator,

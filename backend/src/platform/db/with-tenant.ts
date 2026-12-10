@@ -20,6 +20,7 @@ export let releaseCompilerPool: Pool | null = null;
 export let performancePool: Pool | null = null;
 export let opsPool: Pool | null = null;
 export let platformAdminPool: Pool | null = null;
+export let publicIntakePool: Pool | null = null;
 
 function createRolePool(connectionString: string, max: number, connectionTimeoutMillis = 5000): Pool {
   const p = new Pool({
@@ -43,6 +44,7 @@ try {
   performancePool = createRolePool(cfg.databaseUrlPerformance, 5, 3000);
   opsPool = createRolePool(cfg.databaseUrlOps, 3, 2000);
   platformAdminPool = createRolePool(cfg.databaseUrlPlatformAdmin, 3, 2000);
+  publicIntakePool = createRolePool(cfg.databaseUrlPublicIntake, 3, 2000);
 } catch {
   // Graceful fallback to embedded store if Postgres is not available
 }
@@ -246,6 +248,58 @@ export async function withOps<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
 }
 
 /**
+ * withPublicIntake: Strictly insert-only transaction as `abate_public_intake`.
+ * Can INSERT into access_request, email_verification_token, and demo_request only.
+ * Cannot SELECT, UPDATE, or DELETE any table (enforced by PostgreSQL grants + memDb guard).
+ */
+export async function withPublicIntake<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+  const usePg = await checkPgHealth();
+  if (usePg && publicIntakePool) {
+    const client: PoolClient = await publicIntakePool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL statement_timeout = '10000ms'");
+      await client.query("SET LOCAL lock_timeout = '5000ms'");
+      const out = await fn({ q: client.query.bind(client) as QueryFn, tenantId: "" });
+      await client.query("COMMIT");
+      return out;
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => { });
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  const memClient = new MemoryClient(false, true);
+  const insertOnlyQ: QueryFn = async (text: string, params?: any[]) => {
+    const norm = text.trim().replace(/\s+/g, " ").toUpperCase();
+    const allowed =
+      norm.startsWith("INSERT INTO ACCESS_REQUEST ") ||
+      norm.startsWith("INSERT INTO EMAIL_VERIFICATION_TOKEN ") ||
+      norm.startsWith("INSERT INTO DEMO_REQUEST ");
+    if (!allowed) {
+      const err: any = new Error("permission denied for role abate_public_intake (insert-only intake boundary)");
+      err.code = "42501";
+      throw err;
+    }
+    return memClient.query(text, params);
+  };
+
+  try {
+    await memClient.query("BEGIN");
+    const out = await fn({ q: insertOnlyQ, tenantId: "" });
+    await memClient.query("COMMIT");
+    return out;
+  } catch (e) {
+    await memClient.query("ROLLBACK");
+    throw e;
+  } finally {
+    memClient.release();
+  }
+}
+
+/**
  * withMigrator: Platform-side catalog publication helper (abate_migrator role).
  * Used only by platform publication workflows and test harnesses (e.g. policy_pack),
  * never exposed to tenant HTTP routes (abate_app holds SELECT only on policy_pack).
@@ -359,12 +413,36 @@ export async function withWorker<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
 }
 
 /**
- * withTenantOn: Helper used by boundary tests to verify pooled connection isolation.
+ * withTenantOn: Helper used by boundary tests to verify pooled connection isolation
+ * directly against the caller-supplied PostgreSQL pool (or in-memory fallback when PG is inactive).
  */
 export async function withTenantOn<T>(
-  _pool: Pool | { query: QueryFn; connect: () => Promise<any> },
+  pool: Pool | { query: QueryFn; connect: () => Promise<any> },
   tenantId: string,
   fn: (tx: Tx) => Promise<T>
 ): Promise<T> {
+  if (!/^[0-9a-f-]{36}$/i.test(tenantId)) {
+    throw new AppError("VALIDATION", "Invalid tenant ID format");
+  }
+  const usePg = await checkPgHealth();
+  if (usePg && pool && typeof pool.connect === "function") {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL statement_timeout = '30000ms'");
+      await client.query("SET LOCAL lock_timeout = '10000ms'");
+      await client.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.write_plane', 'A', true)", [tenantId]);
+      const out = await fn({ q: client.query.bind(client) as QueryFn, tenantId });
+      await client.query("COMMIT");
+      return out;
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => { });
+      throw e;
+    } finally {
+      if (typeof client.release === "function") {
+        client.release();
+      }
+    }
+  }
   return withTenant(tenantId, fn);
 }

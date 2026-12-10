@@ -40,6 +40,24 @@ export function computeRequestHash(payload: any): string {
   return crypto.createHash("sha256").update(normalized).digest("hex");
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Ensures an identifier written to PostgreSQL `uuid` columns (audit_event.resource_id, outbox_event.aggregate_id)
+ * is always a valid RFC-4122 UUID. Preserves valid UUIDs unchanged and deterministically hashes text keys (such as
+ * outcome_definition keys like `OUTCOME_SIM_WORKLOAD`) into a valid v5-shaped UUID.
+ */
+export function toPgUuid(id: string): string {
+  if (UUID_REGEX.test(id)) {
+    return id;
+  }
+  const hex = crypto.createHash("sha256").update(`abate:uuid:${id}`).digest("hex");
+  const versionByte = `5${hex.slice(13, 16)}`;
+  const variantNibble = ((parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
+  const variantPart = `${variantNibble}${hex.slice(17, 20)}`;
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${versionByte}-${variantPart}-${hex.slice(20, 32)}`;
+}
+
 async function writeAudit(tx: Tx, actor: Actor, audit: AuditInput): Promise<void> {
   await tx.q(
     `INSERT INTO audit_event (tenant_id, actor_id, purpose, command, resource_type, resource_id, resource_version, result, evidence_refs)
@@ -50,7 +68,7 @@ async function writeAudit(tx: Tx, actor: Actor, audit: AuditInput): Promise<void
       audit.purpose,
       audit.command,
       audit.resourceType,
-      audit.resourceId,
+      toPgUuid(audit.resourceId),
       audit.resourceVersion || 1,
       audit.result,
       JSON.stringify(audit.evidenceRefs || [])
@@ -67,7 +85,7 @@ async function writeOutbox(tx: Tx, event: OutboxInput): Promise<void> {
       eventId,
       tx.tenantId,
       event.aggregate,
-      event.aggregateId,
+      toPgUuid(event.aggregateId),
       event.aggregateVersion,
       event.eventType,
       event.schemaVersion,

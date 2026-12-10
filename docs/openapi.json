@@ -2111,6 +2111,79 @@
         }
       }
     },
+    "/controls/{id}/start": {
+      "post": {
+        "tags": [
+          "Hazards & Controls (Phase 4)"
+        ],
+        "summary": "Start control implementation (BE-007 APPROVED/SCHEDULED -> IMPLEMENTING with version-bound approval check)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated ControlDetailView in IMPLEMENTING state"
+          },
+          "403": {
+            "description": "Approval revoked, expired, or insufficient role"
+          },
+          "409": {
+            "description": "Invalid state transition or stale version conflict"
+          }
+        }
+      }
+    },
+    "/controls/{id}/reopen": {
+      "post": {
+        "tags": [
+          "Hazards & Controls (Phase 4)"
+        ],
+        "summary": "Reopen a closed control (BE-007 CLOSED -> REOPENED)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated ControlDetailView in REOPENED state"
+          },
+          "409": {
+            "description": "Invalid state transition or stale version conflict"
+          }
+        }
+      }
+    },
     "/controls/{id}/implementation": {
       "post": {
         "tags": [
@@ -2633,7 +2706,7 @@
         "tags": [
           "Audit & Evidence"
         ],
-        "summary": "Server-side verification of stored EvidencePackage",
+        "summary": "Server-side verification of stored EvidencePackage (GET alias)",
         "parameters": [
           {
             "name": "id",
@@ -2647,6 +2720,30 @@
         "responses": {
           "200": {
             "description": "Verification result"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Audit & Evidence"
+        ],
+        "summary": "Server-side cryptographic recheck of stored EvidencePackage against ObjectStore (Phase 5 §5)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verification result"
+          },
+          "404": {
+            "description": "Package not found"
           }
         }
       }
@@ -2878,6 +2975,73 @@
         "responses": {
           "200": {
             "description": "Array of KillSwitchRecord"
+          }
+        }
+      }
+    },
+    "/actions": {
+      "get": {
+        "tags": [
+          "Bounded AI & Actions (Phase 6)"
+        ],
+        "summary": "List external action attempts for the authenticated tenant",
+        "responses": {
+          "200": {
+            "description": "Paginated list of ActionAttemptView items"
+          }
+        }
+      }
+    },
+    "/actions/{id}/reconcile": {
+      "post": {
+        "tags": [
+          "Bounded AI & Actions (Phase 6)"
+        ],
+        "summary": "Reconcile an UNKNOWN_OUTCOME action attempt against provider receipts before retry",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reconciled action attempt receipt"
+          },
+          "404": {
+            "description": "Action attempt not found"
+          }
+        }
+      }
+    },
+    "/ai-changes/{id}/suggest-hazards": {
+      "post": {
+        "tags": [
+          "Work-Design & Outcomes (Plane B)"
+        ],
+        "summary": "Generate draft-only AI candidate hazard suggestions from released baseline evidence",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Draft-only AiRunView proposal"
+          },
+          "400": {
+            "description": "Validation error"
           }
         }
       }
@@ -4456,6 +4620,348 @@
           },
           "401": {
             "description": "Step-up re-authentication required"
+          }
+        }
+      }
+    },
+    "/public/access-requests": {
+      "post": {
+        "tags": [
+          "Registration & Onboarding"
+        ],
+        "summary": "Submit approval-based pilot access request via insert-only DB role (honeypot, disposable-email block, IP/email rate limit, uniform non-enumerating 202 response)",
+        "security": [],
+        "responses": {
+          "202": {
+            "description": "Uniform non-enumerating acceptance response"
+          },
+          "400": {
+            "description": "Validation, disposable email, or honeypot refusal"
+          },
+          "429": {
+            "description": "Rate limited by IP or work email with Retry-After"
+          }
+        }
+      }
+    },
+    "/public/email-verification/confirm": {
+      "post": {
+        "tags": [
+          "Registration & Onboarding"
+        ],
+        "summary": "Confirm single-use hashed email verification code submitted in JSON body",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Email verified"
+          },
+          "400": {
+            "description": "Invalid verification code"
+          },
+          "409": {
+            "description": "Expired or already used verification code"
+          }
+        }
+      }
+    },
+    "/public/invitations/accept": {
+      "post": {
+        "tags": [
+          "Registration & Onboarding"
+        ],
+        "summary": "Accept a single-use signed invitation and bind it to the verified OIDC subject with MFA",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Accepted invitation and created effective_membership"
+          },
+          "401": {
+            "description": "MFA verification required"
+          },
+          "403": {
+            "description": "Invalid signature, wrong email, or wrong tenant"
+          },
+          "409": {
+            "description": "Expired, reused, or revoked invitation"
+          }
+        }
+      }
+    },
+    "/admin/access-requests": {
+      "get": {
+        "tags": [
+          "Platform Super Admin"
+        ],
+        "summary": "List approval-based pilot access requests (masked emails, review status)",
+        "responses": {
+          "200": {
+            "description": "{ items, total }"
+          }
+        }
+      }
+    },
+    "/admin/access-requests/{id}": {
+      "get": {
+        "tags": [
+          "Platform Super Admin"
+        ],
+        "summary": "Get detail for a single pilot access request",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Access request detail"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/admin/access-requests/{id}/approve": {
+      "post": {
+        "tags": [
+          "Platform Super Admin"
+        ],
+        "summary": "Approve verified access request and atomically provision tenant, root org, sector pack, onboarding state, and first EMPLOYER_ADMIN invite (Idempotency-Key required)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Idempotent replay of already provisioned tenant"
+          },
+          "201": {
+            "description": "Provisioned tenant and first-admin bootstrap invite"
+          },
+          "401": {
+            "description": "Step-up required"
+          },
+          "409": {
+            "description": "Access request not verified"
+          }
+        }
+      }
+    },
+    "/admin/access-requests/{id}/reject": {
+      "post": {
+        "tags": [
+          "Platform Super Admin"
+        ],
+        "summary": "Reject an access request with mandatory audited reason",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rejected access request"
+          }
+        }
+      }
+    },
+    "/admin/access-requests/{id}/request-info": {
+      "post": {
+        "tags": [
+          "Platform Super Admin"
+        ],
+        "summary": "Mark an access request as INFO_REQUESTED with mandatory audited reason",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated access request status to INFO_REQUESTED"
+          }
+        }
+      }
+    },
+    "/admin/access-requests/prune": {
+      "post": {
+        "tags": [
+          "Platform Super Admin"
+        ],
+        "summary": "Prune expired unapproved/rejected access requests past retain_until and expired email verification tokens (step-up + mandatory audited reason)",
+        "responses": {
+          "200": {
+            "description": "{ prunedRequests, prunedTokens, asOf }"
+          },
+          "401": {
+            "description": "Step-up required"
+          }
+        }
+      }
+    },
+    "/legal/documents": {
+      "get": {
+        "tags": [
+          "Registration & Onboarding"
+        ],
+        "summary": "List versioned legal documents (Terms of Service, DPA, Privacy Notice placeholders awaiting G-07 sign-off)",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "{ documents, notice }"
+          }
+        }
+      }
+    },
+    "/tenant-admin/terms-acceptance": {
+      "get": {
+        "tags": [
+          "Tenant Admin Workspace"
+        ],
+        "summary": "List accepted versioned legal documents for the active tenant",
+        "responses": {
+          "200": {
+            "description": "{ items }"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Tenant Admin Workspace"
+        ],
+        "summary": "Record acceptance of a versioned legal document (Terms/DPA/Privacy Notice) for the active tenant",
+        "responses": {
+          "201": {
+            "description": "Recorded terms acceptance"
+          }
+        }
+      }
+    },
+    "/tenant-admin/onboarding": {
+      "get": {
+        "tags": [
+          "Tenant Admin Workspace"
+        ],
+        "summary": "Get guided 8-step onboarding wizard state, terms acceptance status, and ingestion readiness",
+        "responses": {
+          "200": {
+            "description": "TenantOnboardingState"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Tenant Admin Workspace"
+        ],
+        "summary": "Save and resume guided 8-step onboarding progress",
+        "responses": {
+          "200": {
+            "description": "Updated onboarding progress"
+          }
+        }
+      }
+    },
+    "/tenant-admin/onboarding/complete": {
+      "post": {
+        "tags": [
+          "Tenant Admin Workspace"
+        ],
+        "summary": "Complete tenant onboarding (refuses until all 8 steps and all 3 legal documents are accepted; unlocks connector ingestion)",
+        "responses": {
+          "200": {
+            "description": "Onboarding completed and ingestion unlocked"
+          },
+          "409": {
+            "description": "Missing onboarding steps or unaccepted legal documents"
+          }
+        }
+      }
+    },
+    "/account/sessions": {
+      "get": {
+        "tags": [
+          "Onboarding & Auth Lifecycle"
+        ],
+        "summary": "List active and recent server-side sessions for the authenticated user",
+        "responses": {
+          "200": {
+            "description": "{ subject, principalId, tenantId, sessions }"
+          }
+        }
+      }
+    },
+    "/account/sessions/{id}/revoke": {
+      "post": {
+        "tags": [
+          "Onboarding & Auth Lifecycle"
+        ],
+        "summary": "Revoke one of the authenticated user's own active server-side sessions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ id, revoked: true, revokedAt }"
+          },
+          "404": {
+            "description": "Session not found"
+          }
+        }
+      }
+    },
+    "/tenant-admin/offboarding-requests": {
+      "get": {
+        "tags": [
+          "Tenant Admin Workspace"
+        ],
+        "summary": "List tenant-initiated offboarding requests and legal-hold gate status",
+        "responses": {
+          "200": {
+            "description": "{ items }"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Tenant Admin Workspace"
+        ],
+        "summary": "Submit tenant offboarding request routed through retention classes, legal holds, and tombstones",
+        "responses": {
+          "201": {
+            "description": "Recorded offboarding request"
           }
         }
       }

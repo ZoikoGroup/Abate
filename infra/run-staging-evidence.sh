@@ -11,6 +11,8 @@
 #   DATABASE_URL_APP="postgres://abate_app:...@localhost:5432/abate" \
 #   DATABASE_URL_WORKER="postgres://abate_worker:...@localhost:5432/abate" \
 #   DATABASE_URL_PLATFORM_ADMIN="postgres://abate_platform_admin:...@localhost:5432/abate" \
+#   DATABASE_URL_PUBLIC_INTAKE="postgres://abate_public_intake:...@localhost:5432/abate" \
+#   STAGING_BASE_URL="https://staging.abate.example" \
 #   ./infra/run-staging-evidence.sh
 
 set -euo pipefail
@@ -51,7 +53,7 @@ COMMIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
 echo "=== Zoiko Abate Fixed-Environment Staging Evidence Run (${ABATE_MEASURED_ENV}, commit ${COMMIT_SHA}) ==="
 
-echo "[1/11] Pre-run hardened staging pre-flight check (APP_ENV=${APP_ENV:-staging}, OIDC/secrets, 9 non-superuser pools, WAL/PITR, S3 versioning & integrity)..."
+echo "[1/11] Pre-run hardened staging pre-flight check (APP_ENV=${APP_ENV:-staging}, OIDC/secrets, 10 non-superuser pools incl. abate_public_intake, WAL/PITR, S3 versioning & integrity)..."
 npm --prefix backend run preflight:staging
 
 echo "[2/11] Running clean/forward SQL migrations..."
@@ -66,10 +68,13 @@ npm --prefix backend run db:audit -- --require-live
 # while preserving ABATE_MEASURED_ENV, ABATE_REQUIRE_PG=1, OBJECT_STORE_MODE=s3, and all 9 PG pools.
 HARNESS_ENV=(env APP_ENV=test ABATE_DISABLE_DEV_TOKEN=0 ABATE_REQUIRE_PG=1)
 
-echo "[4/11] Running live PostgreSQL role, trigger, parity & 4-tier admin governance suites..."
+echo "[4/11] Running live PostgreSQL role, trigger, parity, property, 4-tier admin & registration/onboarding suites..."
 "${HARNESS_ENV[@]}" npm --prefix backend run test-pg-parity -- --require-live
 "${HARNESS_ENV[@]}" npm --prefix backend run test-super-admin
 "${HARNESS_ENV[@]}" npm --prefix backend run test-admin-matrix
+"${HARNESS_ENV[@]}" npm --prefix backend run test-auth-lifecycle
+"${HARNESS_ENV[@]}" npm --prefix backend run test-registration-onboarding
+"${HARNESS_ENV[@]}" npm --prefix backend run test-properties
 
 echo "[5/11] Running manifest-scale HTTP/TCP load benchmark (20 tenants, 1,500 principals, 400k facts, 150 concurrency)..."
 "${HARNESS_ENV[@]}" npm --prefix backend run test-load:manifest
@@ -88,8 +93,11 @@ echo "[9/11] Running key-rotation rehearsal, 5-kill-switch drill & live incident
 "${HARNESS_ENV[@]}" npm --prefix backend run drill-kill-switches -- --operator="${DRILL_OPERATOR}"
 "${HARNESS_ENV[@]}" npm --prefix backend run drill:incident -- --lead="${INCIDENT_LEAD}"
 
-echo "[10/11] Post-run hardened staging pre-flight verification (proving APP_ENV=${APP_ENV:-staging} & dev tokens OFF remain enforced)..."
+echo "[10/11] Post-run hardened staging pre-flight & optional live URL smoke verification (proving APP_ENV=${APP_ENV:-staging} & dev tokens OFF remain enforced)..."
 npm --prefix backend run preflight:staging
+if [[ -n "${STAGING_BASE_URL:-}" ]]; then
+  SMOKE_EXPECT_HARDENED=1 BASE_URL="${STAGING_BASE_URL}" npm --prefix backend run smoke
+fi
 
 WINDOW_COMPLETED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 mkdir -p evidence
