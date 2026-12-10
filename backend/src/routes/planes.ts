@@ -1,5 +1,6 @@
 // backend/src/routes/planes.ts
 import crypto from "node:crypto";
+import { z } from "zod";
 import type { Express, Request, Response } from "express";
 import { toErrorResponse, AppError } from "../platform/errors";
 import { runCommand, computeRequestHash } from "../platform/command";
@@ -35,6 +36,10 @@ import { getRelease } from "../domains/privacy";
 import { canTenantFeature } from "../domains/lifecycle";
 import { withTenant, withPerformance } from "../platform/db/with-tenant";
 import { getHeader } from "./helpers";
+
+const SuggestHazardsInput = z.object({
+  baselineReleaseId: z.string().trim().uuid()
+}).strict();
 
 export function registerPlanesRoutes(app: Express): void {
   // -------------------------------------------------------------
@@ -349,13 +354,38 @@ export function registerPlanesRoutes(app: Express): void {
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
       authorize(actor, "ai_change.manage", { tenantId: who.tenantId }, who.purpose);
       const assessmentId = String(req.params.id);
-      const baselineReleaseId = typeof req.body?.baselineReleaseId === "string" ? req.body.baselineReleaseId.trim() : "";
-      if (!baselineReleaseId) {
-        throw new AppError("VALIDATION", "Field 'baselineReleaseId' (UUID of a released baseline artifact) is required.");
+      // Creating an ai_run spends tenant AI quota, so this is a state-changing command like the rest:
+      // an Idempotency-Key is required and the run is audited in the same transaction as the run itself.
+      const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key");
+      if (!idempotencyKey) {
+        throw new AppError("VALIDATION", "Header 'Idempotency-Key' is required for all state-changing commands.", undefined, undefined, ["Idempotency-Key"]);
       }
-      const out = await withTenant(who.tenantId, async (tx) => {
-        const assessment = await getAssessment(tx, who.tenantId, assessmentId);
-        return await suggestAiChangeHazards(tx, actor, assessment.profileId, baselineReleaseId);
+      // Strict contract like every other route: a UUID is required and unknown fields are refused, so a bad id
+      // fails here with a 400 instead of reaching the database as a malformed uuid.
+      const { baselineReleaseId } = SuggestHazardsInput.parse(req.body ?? {});
+      const { body: out } = await runCommand({
+        tenantId: who.tenantId,
+        operation: "ai_change.suggest_hazards",
+        idempotencyKey,
+        requestHash: computeRequestHash({ assessmentId, baselineReleaseId }),
+        actor,
+        body: async (tx) => {
+          const assessment = await getAssessment(tx, who.tenantId, assessmentId);
+          const run = await suggestAiChangeHazards(tx, actor, assessment.profileId, baselineReleaseId);
+          return {
+            result: run,
+            audit: {
+              purpose: who.purpose,
+              command: "ai_change.suggest_hazards",
+              resourceType: "ai_run",
+              resourceId: run.id,
+              resourceVersion: 1,
+              result: "SUCCESS",
+              evidenceRefs: [`ai_run/${run.id}`, `assessment/${assessmentId}`, `release/${baselineReleaseId}`]
+            },
+            events: []
+          };
+        }
       });
       res.status(201).json(out);
     } catch (err) {

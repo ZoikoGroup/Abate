@@ -66,7 +66,7 @@ export function SectorPackSelector({ token, sectorProfile, onChanged }: SectorPa
         <span className="badge badge-secondary">{sectorProfile.displayName ?? sectorProfile.sectorKey}</span>
       </div>
 
-      <div className="form-group" style={{ display: "flex", gap: "0.75rem", alignItems: "flex-end", flexWrap: "wrap" }}>
+      <div className="form-group" style={{ display: "flex", flexDirection: "row", gap: "0.75rem", alignItems: "flex-end", flexWrap: "wrap" }}>
         <div style={{ flex: "1 1 260px" }}>
           <label htmlFor="sector-pack-select" className="form-label">Active Sector Pack:</label>
           <select

@@ -1184,7 +1184,8 @@ export function SuperAdminConsole({
                             <option value="GENERIC">GENERIC (Core)</option>
                           </select>
                         </td>
-                        <td style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                        <td>
+                          <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
@@ -1227,6 +1228,7 @@ export function SuperAdminConsole({
                           >
                             Offboard Request
                           </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1250,7 +1252,8 @@ export function SuperAdminConsole({
                           <td><code>{dr.region}</code></td>
                           <td>{dr.areaOfInterest}</td>
                           <td><span className={`badge ${dr.status === "PROVISIONED" ? "badge-success" : dr.status === "DECLINED" ? "badge-coral" : "badge-dark"}`}>{dr.status}</span></td>
-                          <td style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                          <td>
+                            <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
                             {dr.status === "PENDING" && (
                               <>
                                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleReviewDemoRequest(dr, "REVIEWED")} disabled={busy}>
@@ -1277,6 +1280,7 @@ export function SuperAdminConsole({
                                 Pre-fill Provisioning
                               </button>
                             )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -1334,7 +1338,8 @@ export function SuperAdminConsole({
                       <td><strong>{u.platformRole}</strong></td>
                       <td><span className={`badge ${u.status === "ACTIVE" ? "badge-success" : "badge-dark"}`}>{u.status}</span></td>
                       <td>{u.mfaEnforced ? "MFA Required" : "No MFA"}{u.breakGlass ? " · BREAK-GLASS" : ""}</td>
-                      <td style={{ display: "flex", gap: "0.4rem" }}>
+                      <td>
+                        <div style={{ display: "flex", gap: "0.4rem" }}>
                         {u.status === "ACTIVE" && (
                           <>
                             <button
@@ -1392,6 +1397,7 @@ export function SuperAdminConsole({
                             </button>
                           </>
                         )}
+                        </div>
                       </td>
                     </tr>
                   ))}

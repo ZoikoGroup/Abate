@@ -2,7 +2,7 @@
 import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { loadConfig, isDevTokenEnabled, isHardenedEnv } from "../platform/config";
+import { loadConfig, isDevTokenEnabled, isHardenedEnv, type AppConfig } from "../platform/config";
 import { sendDemoRequestAck } from "../platform/mailer";
 import {
   verifyOidcJwt,
@@ -71,6 +71,58 @@ const LogoutBody = z.object({
   postLogoutRedirectUri: z.string().trim().max(1024).optional(),
   rpInitiated: z.boolean().optional()
 }).strict();
+
+/**
+ * Server-side revocation shared by every logout route: revokes the tenant CookieSession (with an audit event)
+ * and the platform-admin session named by the request cookies. Invalid or expired cookies are ignored so the
+ * caller can still clear them. Returns how many tenant sessions were revoked.
+ */
+async function revokeSessionsFromRequestCookies(req: Request, cfg: AppConfig, rpInitiated: boolean): Promise<number> {
+  let revokedSessions = 0;
+
+  const cookieToken = readCookieFromHeader(req.headers.cookie, SESSION_COOKIE_NAME);
+  if (cookieToken) {
+    try {
+      const session = verifySessionCookieToken(cookieToken, cfg);
+      if (session.sessionId) {
+        revokedSessions += await revokeAuthSession(session.tenantId, session.sessionId, "USER_LOGOUT");
+        await withTenant(session.tenantId, async (tx) => {
+          await tx.q(
+            `INSERT INTO audit_event (tenant_id, actor_id, purpose, command, resource_type, resource_id, resource_version, result, evidence_refs)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            [
+              session.tenantId,
+              null,
+              "WORKPLACE_RISK_ASSESSMENT",
+              "auth.logout",
+              "auth_session",
+              session.sessionId,
+              1,
+              "SUCCESS",
+              JSON.stringify(["revoked:server_session", `rp_initiated:${rpInitiated}`])
+            ]
+          );
+        }).catch(() => { });
+      }
+    } catch {
+      // Expired/invalid cookie still gets cleared
+    }
+  }
+
+  const adminCookie = readCookieFromHeader(req.headers.cookie, ADMIN_SESSION_COOKIE_NAME);
+  if (adminCookie) {
+    try {
+      const oidcAdmin = verifyAdminOidcSessionCookieToken(adminCookie, cfg);
+      if (oidcAdmin?.sessionId) {
+        await revokeAdminSession(oidcAdmin.sessionId, "ADMIN_LOGOUT");
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return revokedSessions;
+}
 
 function assertLogoutCsrf(req: Request): void {
   const cfg = loadConfig();
@@ -183,7 +235,13 @@ export function registerAuthRoutes(app: Express): void {
       }
 
       if (!mfaSatisfied) {
-        throw new AppError("UNAUTHENTICATED", "MFA verification is required to accept an invitation.");
+        // Say why, so an operator in staging/production does not chase the (ignored) self-attested checkbox.
+        throw new AppError(
+          "UNAUTHENTICATED",
+          isHardenedEnv(cfg.appEnv)
+            ? "MFA verification is required to accept an invitation. In this environment it must be proven by a valid OIDC ID token that carries an MFA claim (amr/acr); the self-attested confirmation is not accepted."
+            : "MFA verification is required to accept an invitation."
+        );
       }
 
       const now = new Date();
@@ -791,50 +849,7 @@ export function registerAuthRoutes(app: Express): void {
         : resolveSafeLogoutRedirect(null, cfg);
       const endSessionUrl = buildRpInitiatedLogoutUrl(redirectUri, cfg);
 
-      let revokedSessions = 0;
-
-      // Revoke tenant CookieSession server-side if present
-      const cookieToken = readCookieFromHeader(req.headers.cookie, SESSION_COOKIE_NAME);
-      if (cookieToken) {
-        try {
-          const session = verifySessionCookieToken(cookieToken, cfg);
-          if (session.sessionId) {
-            revokedSessions += await revokeAuthSession(session.tenantId, session.sessionId, "USER_LOGOUT");
-            await withTenant(session.tenantId, async (tx) => {
-              await tx.q(
-                `INSERT INTO audit_event (tenant_id, actor_id, purpose, command, resource_type, resource_id, resource_version, result, evidence_refs)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-                [
-                  session.tenantId,
-                  null,
-                  "WORKPLACE_RISK_ASSESSMENT",
-                  "auth.logout",
-                  "auth_session",
-                  session.sessionId,
-                  1,
-                  "SUCCESS",
-                  JSON.stringify(["revoked:server_session", `rp_initiated:${Boolean(endSessionUrl)}`])
-                ]
-              );
-            }).catch(() => { });
-          }
-        } catch {
-          // Expired/invalid cookie still gets cleared
-        }
-      }
-
-      // Revoke admin session server-side if present
-      const adminCookie = readCookieFromHeader(req.headers.cookie, ADMIN_SESSION_COOKIE_NAME);
-      if (adminCookie) {
-        try {
-          const oidcAdmin = verifyAdminOidcSessionCookieToken(adminCookie, cfg);
-          if (oidcAdmin?.sessionId) {
-            await revokeAdminSession(oidcAdmin.sessionId, "ADMIN_LOGOUT");
-          }
-        } catch {
-          // ignore
-        }
-      }
+      const revokedSessions = await revokeSessionsFromRequestCookies(req, cfg, Boolean(endSessionUrl));
 
       res.setHeader("Set-Cookie", [
         formatClearSessionCookie(cfg),
@@ -920,27 +935,14 @@ export function registerAuthRoutes(app: Express): void {
     try {
       assertLogoutCsrf(req);
       const cfg = loadConfig();
-      const sessionCookie = readCookieFromHeader(req.headers.cookie, SESSION_COOKIE_NAME);
-      if (sessionCookie) {
-        const claims = verifySessionCookieToken(sessionCookie, cfg);
-        if (claims?.sessionId && claims?.tenantId) {
-          await revokeAuthSession(claims.tenantId, claims.sessionId, "user_logout").catch(() => false);
-        }
-      }
-      const adminCookie = readCookieFromHeader(req.headers.cookie, ADMIN_SESSION_COOKIE_NAME);
-      if (adminCookie) {
-        const adminClaims = verifyAdminOidcSessionCookieToken(adminCookie, cfg);
-        if (adminClaims?.sessionId) {
-          await revokeAdminSession(adminClaims.sessionId, "user_logout").catch(() => false);
-        }
-      }
+      const revokedSessions = await revokeSessionsFromRequestCookies(req, cfg, false);
       res.setHeader("X-Robots-Tag", "noindex, nofollow");
       res.setHeader("Set-Cookie", [
         formatClearSessionCookie(cfg),
         formatClearCsrfCookie(cfg),
         ...formatClearAdminSessionCookies(cfg)
       ]);
-      res.status(200).json({ loggedOut: true, scope: "CURRENT_SESSION" });
+      res.status(200).json({ loggedOut: true, scope: "CURRENT_SESSION", revokedSessions });
     } catch (err) {
       toErrorResponse(err, res);
     }

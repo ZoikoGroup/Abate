@@ -410,6 +410,22 @@ async function main() {
       const replayAfterLogout = await expressCall("GET", "/api/v2/me", { headers: { cookie: cA.sessionCookie } });
       assert.strictEqual(replayAfterLogout.status, 401, "Replaying cookie after logout must return 401");
 
+      // Spec path POST /auth/logout (ZAB-WEB-URL-001 §14) must revoke the server session too, not only clear cookies
+      const loginSpec = await expressCall("POST", "/api/v2/auth/oidc/exchange", { body: { idToken: validJwt } });
+      const cSpec = extractCookies(loginSpec.headers);
+      assert.strictEqual((await expressCall("GET", "/api/v2/me", { headers: { cookie: cSpec.sessionCookie } })).status, 200);
+      const getLogout = await expressCall("GET", "/auth/logout");
+      assert.strictEqual(getLogout.status, 405, "GET /auth/logout must be refused");
+      const specNoCsrf = await expressCall("POST", "/auth/logout", { headers: { cookie: cSpec.cookieHeader } });
+      assert.strictEqual(specNoCsrf.status, 403, "/auth/logout without matching X-Csrf-Token must be blocked");
+      const specLogout = await expressCall("POST", "/auth/logout", {
+        headers: { cookie: cSpec.cookieHeader, "x-csrf-token": cSpec.csrfToken }
+      });
+      assert.strictEqual(specLogout.status, 200);
+      assert.strictEqual(specLogout.body.revokedSessions, 1, "/auth/logout must revoke the server-side session");
+      const replayAfterSpecLogout = await expressCall("GET", "/api/v2/me", { headers: { cookie: cSpec.sessionCookie } });
+      assert.strictEqual(replayAfterSpecLogout.status, 401, "Replaying cookie after /auth/logout must return 401");
+
       // Login C alongside active session B, then Sign Out Everywhere kills BOTH B and C
       const loginC = await expressCall("POST", "/api/v2/auth/oidc/exchange", { body: { idToken: validJwt } });
       const cC = extractCookies(loginC.headers);

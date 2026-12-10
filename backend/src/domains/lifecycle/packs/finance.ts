@@ -5,7 +5,8 @@
 // minimization rules, not regulatory claims.
 // NOT authored here: statutory citations, retention schedules, and trading conduct boundaries. Those come
 // from the Legal & Policy Lead. Until they are supplied the pack stays PREVIEW:
-// it is selectable, it is not claimed as launched, and the neutral ISO 45003 wording applies.
+// tenants cannot select it (outside test environments), it is not claimed as launched, and the neutral
+// ISO 45003 wording applies.
 import { SectorPackDefinition, SectorVocabulary } from "../sector-pack";
 
 export const FINANCE_VOCABULARY: SectorVocabulary = {

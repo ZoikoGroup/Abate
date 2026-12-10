@@ -574,6 +574,23 @@ async function main() {
       }
     });
 
+    // Two unexecuted AI proposals: one grounded on the release about to go stale, one on an unrelated release
+    const staleRunId = crypto.randomUUID();
+    const unrelatedRunId = crypto.randomUUID();
+    await withTenant(tenantAId, async (tx) => {
+      for (const [id, ref] of [[staleRunId, releaseId], [unrelatedRunId, crypto.randomUUID()]] as const) {
+        await tx.q(
+          `INSERT INTO ai_run (
+            id, tenant_id, use_case_key, use_case_version, actor_id, context_refs,
+            output, status, validator_report, model_ref, prompt_version,
+            tokens_in, tokens_out, cost_minor, created_at
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+          [id, tenantAId, "explain_release", 1, actorA.principalId, JSON.stringify([{ type: "RELEASE", id: ref }]),
+           null, "PROPOSED", null, "test-model", "test_v1", 0, 0, 0, new Date().toISOString()]
+        );
+      }
+    });
+
     const corr = await recordCorrection({
       who: whoA,
       actor: actorA,
@@ -581,6 +598,15 @@ async function main() {
       input: { connectionId: connAId, sourceRecordId: corrRecordId, revision: 2 }
     });
     assert.strictEqual(corr.body.status, "STALE_MARKED");
+    const runStatuses = await withTenant(tenantAId, async (tx) => {
+      const out: Record<string, string> = {};
+      for (const id of [staleRunId, unrelatedRunId]) {
+        out[id] = (await tx.q("SELECT status FROM ai_run WHERE id = $1", [id])).rows[0]?.status;
+      }
+      return out;
+    });
+    assert.strictEqual(runStatuses[staleRunId], "DISCARDED", "AI proposal grounded on a corrected release must be discarded");
+    assert.strictEqual(runStatuses[unrelatedRunId], "PROPOSED", "AI proposal on an unrelated release must be left alone");
     assert.ok(corr.body.impactedReleases.includes(releaseId), "Overlapping release must be marked STALE");
     assert.ok(corr.body.impactedPackages.includes(issued.id), "Issued package containing release must be SUPERSEDED");
 

@@ -116,24 +116,31 @@ export async function recordCorrection(args: {
         await tx.q("UPDATE evidence_package SET state = $1 WHERE id = $2", ["SUPERSEDED", id]);
       }
 
-      // Phase 5 Step 8: Flag/revalidate unexecuted AI proposals referencing corrected/stale releases
+      // Phase 5 Step 8: discard unexecuted AI proposals that reference a corrected/stale release.
+      // No try/catch here: this runs inside the correction transaction, so a failure must roll the whole
+      // correction back. Swallowing it would leave stale proposals acceptable (and, on Postgres, would leave the
+      // transaction aborted so the later INSERT fails with an unrelated "current transaction is aborted" error).
       if (impactedReleases.length > 0) {
-        try {
-          const runs = (await tx.q("SELECT id, status, context_refs FROM ai_run WHERE status = $1", ["PROPOSED"])).rows;
-          for (const run of runs) {
-            const refs = typeof run.context_refs === "string"
-              ? (() => { try { return JSON.parse(run.context_refs); } catch { return []; } })()
-              : (Array.isArray(run.context_refs) ? run.context_refs : []);
-            const referencesStale = refs.some((r: any) =>
-              (typeof r === "string" && impactedReleases.some((rid) => r.includes(rid))) ||
-              (r && typeof r === "object" && r.type === "RELEASE" && impacted.has(String(r.id)))
-            );
-            if (referencesStale) {
-              await tx.q("UPDATE ai_run SET status = $1 WHERE id = $2", ["DISCARDED", run.id]);
+        const runs = (await tx.q("SELECT id, status, context_refs FROM ai_run WHERE status = $1", ["PROPOSED"])).rows;
+        for (const run of runs) {
+          let refs: unknown[];
+          if (typeof run.context_refs === "string") {
+            try {
+              const parsed = JSON.parse(run.context_refs);
+              refs = Array.isArray(parsed) ? parsed : [];
+            } catch {
+              refs = [run.context_refs];
             }
+          } else {
+            refs = Array.isArray(run.context_refs) ? run.context_refs : [];
           }
-        } catch {
-          // ai_run table may not exist in isolated minimal migration tests
+          const referencesStale = refs.some((r: any) =>
+            (typeof r === "string" && impactedReleases.some((rid) => r.includes(rid))) ||
+            (r && typeof r === "object" && r.type === "RELEASE" && impacted.has(String(r.id)))
+          );
+          if (referencesStale) {
+            await tx.q("UPDATE ai_run SET status = $1 WHERE id = $2", ["DISCARDED", run.id]);
+          }
         }
       }
 
