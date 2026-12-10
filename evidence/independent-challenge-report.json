@@ -1,11 +1,11 @@
 {
   "schema": "abate.independent-challenge.v1",
-  "generatedAt": "2026-12-09T11:17:58.130Z",
+  "generatedAt": "2026-12-10T10:25:34.488Z",
   "backingMode": "MEMDB_PARITY",
   "status": "NO_OPEN_P0",
   "summary": {
-    "totalVectors": 6,
-    "passed": 6,
+    "totalVectors": 7,
+    "passed": 7,
     "failed": 0,
     "p0Open": 0,
     "p1Open": 0,
@@ -20,7 +20,7 @@
       "severity": "P0",
       "passed": true,
       "detail": "Verified 9 direct-ID routes, 5 list routes, and bidirectional support/tenant 403 perimeter.",
-      "durationMs": 66
+      "durationMs": 62
     },
     {
       "id": "CHAL-1.2",
@@ -29,7 +29,7 @@
       "severity": "P0",
       "passed": true,
       "detail": "Verified 0-row uncontextualized SQL, Tenant A->B connection reuse isolation, and 6 abate_worker table denials.",
-      "durationMs": 7
+      "durationMs": 10
     },
     {
       "id": "CHAL-2.1",
@@ -38,7 +38,7 @@
       "severity": "P0",
       "passed": true,
       "detail": "Verified n=9 suppression, n=10 single read path, overlap/residual=4 blocks, and concurrent race serialization (1/2 released).",
-      "durationMs": 49
+      "durationMs": 46
     },
     {
       "id": "CHAL-3.1",
@@ -47,7 +47,7 @@
       "severity": "P0",
       "passed": true,
       "detail": "Injected 4 unique decoy canaries across ZoikoTime & CalendarCadence; verified 400 fail-closed and 0 bytes leaked in logs, error tracker, APIs, or DB.",
-      "durationMs": 31
+      "durationMs": 21
     },
     {
       "id": "CHAL-4.1",
@@ -56,7 +56,7 @@
       "severity": "P0",
       "passed": true,
       "detail": "Verified pre-model individual blocking across all 3 AI endpoints, proposal-only injection containment, and 403 on mutated action params.",
-      "durationMs": 26
+      "durationMs": 27
     },
     {
       "id": "CHAL-5.1",
@@ -65,7 +65,16 @@
       "severity": "P0",
       "passed": true,
       "detail": "Verified Plane B->A perimeter (400/disposition unchanged), 200/409/400 idempotency replay, and 0 worker failures across connection transitions.",
-      "durationMs": 102
+      "durationMs": 94
+    },
+    {
+      "id": "CHAL-6.1",
+      "vector": "PUBLIC_INTAKE_ENUMERATION_AND_GATE_BYPASS",
+      "name": "Public intake enumeration, honeypot, insert-only role boundary, verification replay, and un-onboarded ingestion bypass",
+      "severity": "P0",
+      "passed": true,
+      "detail": "Verified uniform 202 non-enumeration, honeypot/disposable refusal, insert-only abate_public_intake denial, and 409 token replay refusal.",
+      "durationMs": 184
     }
   ]
 }

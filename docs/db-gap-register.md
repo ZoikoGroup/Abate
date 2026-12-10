@@ -1,14 +1,14 @@
 # Zoiko Abate — Database Integrity & Gap Register (Plan Section 5)
 
-- **Date:** 2026-12-09
-- **Migrations Audited:** `backend/db/init/01-roles.sql` and `backend/db/migrations/0001_roles.sql` through `0095_auth_sessions_invites_demo_intake.sql` (`32` ordered migration files)
+- **Last Updated:** 2026-12-10
+- **Migrations Audited:** `backend/db/init/01-roles.sql` and `backend/db/migrations/0001_roles.sql` through `0096_registration_onboarding_and_intake_role.sql` (`33` ordered migration files)
 - **Automated Verification:** `npm --prefix backend run db:audit -- --require-live` (writes `evidence/db-audit-report.json`), `npm --prefix backend run verify-pg -- --require-live`, `npm --prefix backend run test-pg-parity -- --require-live`, `npm --prefix backend run test-explain -- --require-live`
 
 ---
 
 ## 1. Database Roles & Connection Pools (Section 5.1 + `0094`)
 
-All 10 application/migration roles are created with `NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE` and verified on live PostgreSQL 16.2 by `01-roles.sql` + `ci.yml` + `db:audit -- --require-live`.
+All 11 application/migration roles are created with `NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE` and verified on live PostgreSQL 16.2 by `01-roles.sql` + `ci.yml` + `db:audit -- --require-live`.
 
 | Role | Pool / Helper (`with-tenant.ts`) | Env Var (`config.ts`) | Privileges & Boundary | Migration Ref | Status |
 | :--- | :--- | :--- | :--- | :--- | :---: |
@@ -21,7 +21,8 @@ All 10 application/migration roles are created with `NOSUPERUSER NOBYPASSRLS NOC
 | `abate_release_compiler` | `releaseCompilerPool` / `withReleaseCompiler` | `DATABASE_URL_RELEASE_COMPILER` | Reads `metric_snapshot`/`disclosure_ledger`, writes `privacy_decision`/`privacy_release`/`released_artifact` under `FORCE RLS` | `01-roles.sql`, `0082`, `0084`, `0087` | **DONE** |
 | `abate_performance` | `performancePool` / `withPerformance` | `DATABASE_URL_PERFORMANCE` | Plane B runtime (`app.write_plane = 'B'`); trigger blocks any mutation of Plane A `hazard.disposition` | `01-roles.sql`, `0070`, `0084`, `0087` | **DONE** |
 | `abate_ops` | `opsPool` / `withOps` | `DATABASE_URL_OPS` | De-escalated in `0094`: narrow `security_invoker` views (`ops_active_tenants`, `ops_connector_health`), dead-letter replay, operational kill switches, `tenant_ai_quota_config` read; ZERO grants on `tenant.name`, `connection.contract_id`, `principal`, `platform_audit_event`, or tenant business tables | `01-roles.sql`, `0084`, `0085`, `0087`–`0089`, `0091`, `0094` | **DONE** |
-| `abate_platform_admin` | `platformAdminPool` / `withPlatformAdmin` | `DATABASE_URL_PLATFORM_ADMIN` | Dedicated Super Admin pool: column-limited metadata grants on `tenant`, `organization` (root create), `principal`, `effective_membership`, `tenant_sector_setting`, `feature_flag`, `ai_kill_switch`, `platform_user`, `admin_approval_request`, `tenant_ai_quota_config`, `tenant_entitlement`, append-only `platform_audit_event`; ZERO grants on all 29 tenant business/protected/invitation tables | `01-roles.sql`, `0094_platform_admin_role_and_governance.sql` | **DONE** |
+| `abate_platform_admin` | `platformAdminPool` / `withPlatformAdmin` | `DATABASE_URL_PLATFORM_ADMIN` | Dedicated Super Admin pool: column-limited metadata grants on `tenant`, `organization` (root create), `principal`, `effective_membership`, `tenant_sector_setting`, `feature_flag`, `ai_kill_switch`, `platform_user`, `admin_approval_request`, `tenant_ai_quota_config`, `tenant_entitlement`, `access_request` review/prune, append-only `platform_audit_event`; ZERO grants on all 29 tenant business/protected/invitation tables | `01-roles.sql`, `0094`, `0096` | **DONE** |
+| `abate_public_intake` | `publicIntakePool` / `withPublicIntake` | `DATABASE_URL_PUBLIC_INTAKE` | Strictly insert-only public intake role (`INSERT` on `access_request`, `email_verification_token`, `demo_request`); ZERO `SELECT`/`UPDATE`/`DELETE` grants anywhere in `public` | `01-roles.sql`, `0096` | **DONE** |
 
 ---
 
@@ -39,6 +40,7 @@ All 10 application/migration roles are created with `NOSUPERUSER NOBYPASSRLS NOC
 | **Outcomes & AI Change (B7)** | `outcome_definition`, `outcome_evaluation`, `ai_change_profile`, `ai_workdesign_assessment` | `ENABLE + FORCE RLS`; Plane B role + write-plane guard trigger | `0070`, `0084`, `0087` | **DONE** | Verified by `test-planes` (`9/9`, incl. all 4 outcome families & Phase 3 disclosure tests) on live PG |
 | **Ops Views & Platform Governance (`0087`–`0094`)** | `ops_active_tenants` (view), `ops_connector_health` (view), `platform_audit_event`, `platform_user`, `admin_approval_request`, `tenant_ai_quota_config`, `tenant_entitlement`, `tenant_invitation` | Both ops views enforce `security_invoker = true` (`0091`); `tenant_ai_quota_config`, `tenant_entitlement`, `tenant_invitation` enforce `FORCE RLS`; `platform_audit_event` append-only | `0087`, `0088`, `0091`, `0092`, `0093`, `0094` | **DONE** | Verified by `db:audit -- --require-live` (`14/14` = `0` violations), `test-super-admin` (`13/13`), `test-admin-matrix` (`5/5`) |
 | **Auth Sessions & Demo Intake (`0095`)** | `auth_session`, `admin_session`, `demo_request`, extended `tenant_invitation` token hashes | `ENABLE + FORCE RLS` on `auth_session`; `abate_platform_admin` scoped grants on `admin_session` & `demo_request`; zero password storage | `0095` | **DONE** | Verified by `test-auth-lifecycle` (`7/7`) & `e2e/auth-lifecycle.spec.ts` on live PG |
+| **Registration, Onboarding & Terms (`0096`)** | `access_request`, `email_verification_token`, `terms_version`, `terms_acceptance`, `tenant_onboarding`, `tenant_offboarding_request`, `outcome_definition.id` | `ENABLE + FORCE RLS` on `terms_acceptance`, `tenant_onboarding`, `tenant_offboarding_request`; `abate_public_intake` strictly insert-only; `self_serve_signup` flag OFF | `0096` | **DONE** | Verified by `test-registration-onboarding` (`11/11`) & `e2e/registration-onboarding.spec.ts` on live PG; legal text `PLACEHOLDER_DRAFT` awaits `G-07` |
 
 ---
 
@@ -81,4 +83,5 @@ Confirmed against `backend/src/platform/db/with-tenant.ts` and `backend/tools/*.
 | `test-completion`, `challenge`, `sim-30d`, `check:endpoints` | Full Express API pools (`abate_app`, `abate_worker`, `abate_ops`, `abate_platform_admin`, `abate_protected_compute`, `abate_release_compiler`, `abate_performance`, `abate_identity`) | **PASS** (all green on live PG 16.2) |
 | `measure-restore` | `abate_admin` (`POSTGRES_ADMIN_URL` for `pg_dump`/`pg_restore` under `FORCE RLS`) + `abate_app`/`abate_migrator` smoke checks | **PASS** in CI (`pg_dump -Fc` + `pg_restore` verified locally; fixed-host measured timing pending staging) |
 | `test-auth-lifecycle` & `test-properties` | `abate_app`, `abate_platform_admin`, `abate_protected_compute`, `abate_release_compiler` | **PASS** (`7/7`, `10/10`) |
-| `tests` Playwright + Axe E2E (`56/56`) | Full Express backend (`ABATE_REQUIRE_PG=1`) using all runtime pools | **PASS** (`56/56` on live PG 16.2 CI) |
+| `test-registration-onboarding` | `abate_public_intake` (insert-only), `abate_platform_admin`, `abate_app` | **PASS** (`11/11`) |
+| `tests` Playwright + Axe E2E (`57/57`) | Full Express backend (`ABATE_REQUIRE_PG=1`) using all runtime pools | **PASS** (56/56 + new `registration-onboarding.spec.ts`) |

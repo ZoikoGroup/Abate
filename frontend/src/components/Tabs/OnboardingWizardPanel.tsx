@@ -493,20 +493,21 @@ export function OnboardingWizardPanel({ token, mode, onSignOut }: OnboardingWiza
             {currentStepDef.key === "retention_placeholders" && (
               <div style={{ display: "grid", gap: "0.6rem" }}>
                 <div role="note" style={{ background: "#F5F2F8", borderLeft: "4px solid #2B1B38", padding: "0.65rem 0.9rem", borderRadius: 4, fontSize: "0.83rem", color: "#2F343A" }}>
-                  {legalNotice || "Placeholder documents awaiting Legal & DPO sign-off (G-07)."}
+                  {legalNotice || "Draft pending legal review (G-07): acknowledging a placeholder satisfies the pilot workflow test gate only and does not constitute agreement to final legal terms."}
                 </div>
                 {legalDocs.map((doc) => {
                   const accepted = acceptedDocTypes.has(doc.docType);
+                  const statusLabel = doc.status === "PLACEHOLDER_DRAFT" ? "Draft pending legal review" : doc.status;
                   return (
                     <div key={doc.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", padding: "0.65rem 0.85rem", border: "1px solid #CBD5E1", borderRadius: 6, background: "#FFFFFF", flexWrap: "wrap" }}>
                       <div>
                         <div style={{ fontWeight: 600, fontSize: "0.88rem", color: "#2B1B38" }}>
-                          {doc.title} <span className="badge badge-aubergine">{doc.status}</span>
+                          {doc.title} <span className="badge badge-aubergine">{statusLabel}</span>
                         </div>
                         <div style={{ fontSize: "0.8rem", color: "#475569" }}>{doc.summary}</div>
                       </div>
                       {accepted ? (
-                        <span className="badge" style={{ background: "#0F766E", color: "#FFFFFF" }}>Accepted</span>
+                        <span className="badge" style={{ background: "#0F766E", color: "#FFFFFF" }}>Draft Acknowledged (Pending Legal Review)</span>
                       ) : (
                         <button
                           type="button"
@@ -514,7 +515,7 @@ export function OnboardingWizardPanel({ token, mode, onSignOut }: OnboardingWiza
                           disabled={busy}
                           onClick={() => void handleAcceptDoc(doc)}
                         >
-                          Accept {doc.docType}
+                          Acknowledge Draft {doc.docType} (Pending Legal Review)
                         </button>
                       )}
                     </div>

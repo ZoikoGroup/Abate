@@ -2601,6 +2601,16 @@ export const openApiSpec = {
         }
       }
     },
+    "/admin/access-requests/prune": {
+      post: {
+        tags: ["Platform Super Admin"],
+        summary: "Prune expired unapproved/rejected access requests past retain_until and expired email verification tokens (step-up + mandatory audited reason)",
+        responses: {
+          "200": { description: "{ prunedRequests, prunedTokens, asOf }" },
+          "401": { description: "Step-up required" }
+        }
+      }
+    },
     "/legal/documents": {
       get: {
         tags: ["Registration & Onboarding"],

@@ -1,142 +1,296 @@
 // backend/src/platform/mailer.ts
-// Transactional email (invitations, demo-request acknowledgement) over SMTP.
-// Best-effort by design: a mail failure never fails or rolls back the business command, and the
-// invite token is never written to logs. Disabled when SMTP_HOST is unset, so local runs work without it.
-import nodemailer, { type Transporter } from "nodemailer";
-import { loadConfig } from "./config";
+// Transactional email provider interface + Console & SMTP implementations.
+// Security & Privacy Rules:
+// - Never log verification tokens, invitation tokens, tokenized links, or raw email addresses.
+// - Never include tracking pixels (<img>) or external beacons in email templates.
+// - Never include protected workforce data in transactional emails.
+// - In staging/production, configure SMTP over TLS with SPF/DKIM/DMARC alignment.
 
-export type MailStatus = "sent" | "failed" | "disabled";
+import nodemailer from "nodemailer";
 
-interface Mail {
+export type MailStatus = "sent" | "failed" | "disabled" | "logged";
+
+export interface EmailMessage {
   to: string;
   subject: string;
   text: string;
   html: string;
+  kind: "access-verification" | "invite" | "demo-ack";
 }
 
-let cached: { key: string; transport: Transporter } | null = null;
+export interface EmailProvider {
+  readonly name: "console" | "smtp";
+  send(msg: EmailMessage): Promise<{ status: MailStatus; error?: string }>;
+}
 
-// Fixture / reserved domains used by the test suites and demos; never mail them.
-const SUPPRESSED_DOMAINS = ["zoikoabate.dev", "example.com", "example.org", "example.net"];
-const SUPPRESSED_SUFFIXES = [".test", ".invalid", ".internal", ".local", ".example"];
+const SUPPRESSED_DOMAINS = new Set([
+  "example.com",
+  "example.org",
+  "example.net",
+  "invalid",
+  "localhost",
+  "test"
+]);
 
 export function isSuppressedRecipient(email: string): boolean {
-  const domain = email.trim().toLowerCase().split("@").pop() || "";
-  return !domain || SUPPRESSED_DOMAINS.includes(domain) || SUPPRESSED_SUFFIXES.some((s) => domain.endsWith(s));
+  const at = email.lastIndexOf("@");
+  if (at <= 0 || at === email.length - 1) return true;
+  const domain = email.slice(at + 1).trim().toLowerCase();
+  return SUPPRESSED_DOMAINS.has(domain) || domain.endsWith(".example") || domain.endsWith(".invalid");
+}
+
+function safeRecipientDomain(email: string): string {
+  const at = email.lastIndexOf("@");
+  return at > 0 ? email.slice(at + 1).trim().toLowerCase() : "unknown";
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function inviteLink(_token?: string): string {
+  // Never place invitation tokens in URL paths or query strings (avoids proxy log, history, and Referer leakage).
+  const base = (process.env.APP_PUBLIC_URL || process.env.PUBLIC_APP_URL || "http://localhost:5173").replace(/\/+$/, "");
+  return `${base}/accept-invite`;
+}
+
+export class ConsoleEmailProvider implements EmailProvider {
+  public readonly name = "console" as const;
+  private readonly sink: (line: string) => void;
+
+  constructor(sink: (line: string) => void = (line) => console.log(line)) {
+    this.sink = sink;
+  }
+
+  async send(msg: EmailMessage): Promise<{ status: MailStatus; error?: string }> {
+    // Metadata-only log: never emits tokens, links, bodies, or full email addresses.
+    this.sink(
+      JSON.stringify({
+        event: "mailer.console",
+        kind: msg.kind,
+        recipientDomain: safeRecipientDomain(msg.to),
+        subject: msg.subject
+      })
+    );
+    return { status: "logged" };
+  }
+}
+
+export class SmtpEmailProvider implements EmailProvider {
+  public readonly name = "smtp" as const;
+
+  async send(msg: EmailMessage): Promise<{ status: MailStatus; error?: string }> {
+    const host = (process.env.SMTP_HOST || "").trim();
+    const port = Number(process.env.SMTP_PORT || "587");
+    const user = (process.env.SMTP_USER || "").trim();
+    const pass = (process.env.SMTP_PASS || "").trim();
+    const from = (process.env.SMTP_FROM || user || "no-reply@abate.local").trim();
+
+    if (!host || !user || !pass) {
+      return { status: "disabled" };
+    }
+
+    try {
+      const transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure: port === 465,
+        requireTLS: port !== 465,
+        auth: { user, pass }
+      });
+
+      await transporter.sendMail({
+        from,
+        to: msg.to,
+        subject: msg.subject,
+        text: msg.text,
+        html: msg.html,
+        headers: {
+          "X-Auto-Response-Suppress": "All"
+        }
+      });
+
+      console.log(
+        JSON.stringify({
+          event: "mailer.smtp",
+          status: "sent",
+          kind: msg.kind,
+          recipientDomain: safeRecipientDomain(msg.to)
+        })
+      );
+      return { status: "sent" };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      console.error(
+        JSON.stringify({
+          event: "mailer.smtp",
+          status: "failed",
+          kind: msg.kind,
+          recipientDomain: safeRecipientDomain(msg.to),
+          error
+        })
+      );
+      return { status: "failed", error };
+    }
+  }
 }
 
 export function isMailerEnabled(): boolean {
-  const cfg = loadConfig();
-  return Boolean(cfg.smtpHost && cfg.smtpUser && cfg.smtpPass) && process.env.ABATE_DISABLE_EMAIL !== "1";
+  return Boolean((process.env.SMTP_HOST || "").trim() && (process.env.SMTP_USER || "").trim() && (process.env.SMTP_PASS || "").trim());
 }
 
-function getTransport(): Transporter {
-  const cfg = loadConfig();
-  const key = `${cfg.smtpHost}:${cfg.smtpPort}:${cfg.smtpSecure}:${cfg.smtpUser}`;
-  if (!cached || cached.key !== key) {
-    cached = {
-      key,
-      transport: nodemailer.createTransport({
-        host: cfg.smtpHost,
-        port: cfg.smtpPort,
-        secure: cfg.smtpSecure,
-        auth: { user: cfg.smtpUser, pass: cfg.smtpPass },
-        connectionTimeout: 10_000,
-        greetingTimeout: 10_000,
-        socketTimeout: 20_000
-      })
-    };
+export function resolveEmailProvider(): EmailProvider | null {
+  const env = (process.env.APP_ENV || "local").trim().toLowerCase();
+  const hardened = env === "staging" || env === "production";
+  const requested = (process.env.ABATE_EMAIL_PROVIDER || "").trim().toLowerCase();
+
+  if (requested === "disabled") {
+    return null;
   }
-  return cached.transport;
-}
-
-const esc = (v: string): string =>
-  v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
-async function deliver(mail: Mail): Promise<MailStatus> {
-  if (!isMailerEnabled() || isSuppressedRecipient(mail.to)) return "disabled";
-  const cfg = loadConfig();
-  try {
-    await getTransport().sendMail({ from: `"Zoiko Abate" <${cfg.smtpFrom}>`, ...mail });
-    return "sent";
-  } catch (err) {
-    // Log the failure class only: never the message body, link or credentials.
-    const code = err instanceof Error ? (err as NodeJS.ErrnoException).code || err.name : "UNKNOWN";
-    console.error(`[mailer] delivery failed (${code})`);
-    return "failed";
+  if (hardened && requested === "console") {
+    throw new Error(`ConsoleEmailProvider is prohibited in APP_ENV=${env}`);
   }
+  if (isMailerEnabled()) {
+    return new SmtpEmailProvider();
+  }
+  if (!hardened && (env === "local" || env === "test" || requested === "console")) {
+    return new ConsoleEmailProvider();
+  }
+  return null;
 }
 
-function layout(heading: string, bodyHtml: string): string {
-  return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#2F343A">
-<h2 style="color:#3B1F5C">${esc(heading)}</h2>${bodyHtml}
-<hr style="border:none;border-top:1px solid #ddd;margin:24px 0"/>
-<p style="font-size:12px;color:#777">Zoiko Abate. Change the work, not the worker. If you were not expecting this email, you can ignore it.</p></div>`;
+export function buildAccessVerificationEmailContent(opts: {
+  fullName: string;
+  organisationName: string;
+  verificationToken: string;
+  expiresAt: string;
+}): Pick<EmailMessage, "subject" | "text" | "html"> {
+  const base = (process.env.APP_PUBLIC_URL || process.env.PUBLIC_APP_URL || "http://localhost:5173").replace(/\/+$/, "");
+  const safeName = escapeHtml(opts.fullName);
+  const safeOrg = escapeHtml(opts.organisationName);
+  const safeToken = escapeHtml(opts.verificationToken);
+  const safeExpiry = escapeHtml(opts.expiresAt);
+  const subject = "Verify your Zoiko Abate pilot access request";
+  const text = [
+    `Hello ${opts.fullName},`,
+    "",
+    `Please verify your email address for the Zoiko Abate pilot access request for ${opts.organisationName}.`,
+    `Open ${base}/verify-email and enter your single-use verification code:`,
+    "",
+    opts.verificationToken,
+    "",
+    `This code expires at ${opts.expiresAt} and can only be used once.`
+  ].join("\n");
+  const html = [
+    `<p>Hello ${safeName},</p>`,
+    `<p>Please verify your email address for the Zoiko Abate pilot access request for <strong>${safeOrg}</strong>.</p>`,
+    `<p>Open <a href="${escapeHtml(base)}/verify-email">${escapeHtml(base)}/verify-email</a> and enter your single-use verification code:</p>`,
+    `<p><code>${safeToken}</code></p>`,
+    `<p>This code expires at ${safeExpiry} and can only be used once.</p>`
+  ].join("");
+  return { subject, text, html };
 }
 
-export function inviteLink(inviteToken: string): string {
-  const base = loadConfig().clientUrl.replace(/\/+$/, "");
-  return `${base}/accept-invite?invite=${encodeURIComponent(inviteToken)}`;
+export function buildInviteEmailContent(opts: {
+  inviteToken: string;
+  expiresAt: string;
+  kind: "first-admin" | "member";
+  tenantName?: string;
+  roleLabel?: string;
+}): Pick<EmailMessage, "subject" | "text" | "html"> {
+  const link = inviteLink();
+  const roleDesc = opts.roleLabel || (opts.kind === "first-admin" ? "Tenant Administrator" : "Tenant Member");
+  const orgDesc = opts.tenantName ? ` for ${opts.tenantName}` : "";
+  const subject = `Your Zoiko Abate ${roleDesc} invitation${orgDesc}`;
+  const text = [
+    `You have been invited as ${roleDesc}${orgDesc} in Zoiko Abate.`,
+    "",
+    `Open ${link} and enter your single-use invitation code:`,
+    "",
+    opts.inviteToken,
+    "",
+    `This invitation expires at ${opts.expiresAt} and can only be used once.`
+  ].join("\n");
+  const html = [
+    `<p>You have been invited as <strong>${escapeHtml(roleDesc)}</strong>${escapeHtml(orgDesc)} in Zoiko Abate.</p>`,
+    `<p>Open <a href="${escapeHtml(link)}">${escapeHtml(link)}</a> and enter your single-use invitation code:</p>`,
+    `<p><code>${escapeHtml(opts.inviteToken)}</code></p>`,
+    `<p>This invitation expires at ${escapeHtml(opts.expiresAt)} and can only be used once.</p>`
+  ].join("");
+  return { subject, text, html };
 }
 
-export async function sendInviteEmail(args: {
+export function buildDemoRequestAckContent(opts: {
+  fullName?: string;
+  contactName?: string;
+  organizationName?: string;
+  companyName?: string;
+  requestId?: string;
+}): Pick<EmailMessage, "subject" | "text" | "html"> {
+  const name = opts.fullName || opts.contactName || "there";
+  const org = opts.organizationName || opts.companyName || "your organization";
+  const refSuffix = opts.requestId ? ` (reference ${opts.requestId})` : "";
+  const refHtml = opts.requestId ? ` (reference <code>${escapeHtml(opts.requestId)}</code>)` : "";
+  const subject = "Zoiko Abate pilot request received";
+  const text = [
+    `Hello ${name},`,
+    "",
+    `We have received your Zoiko Abate pilot request for ${org}${refSuffix}.`
+  ].join("\n");
+  const html = [
+    `<p>Hello ${escapeHtml(name)},</p>`,
+    `<p>We have received your Zoiko Abate pilot request for <strong>${escapeHtml(org)}</strong>${refHtml}.</p>`
+  ].join("");
+  return { subject, text, html };
+}
+
+async function dispatchEmail(msg: EmailMessage): Promise<{ status: MailStatus; error?: string }> {
+  if (isSuppressedRecipient(msg.to)) {
+    return { status: "disabled" };
+  }
+  const provider = resolveEmailProvider();
+  if (!provider) {
+    return { status: "disabled" };
+  }
+  return provider.send(msg);
+}
+
+export async function sendAccessVerificationEmail(opts: {
+  to: string;
+  fullName: string;
+  organisationName: string;
+  verificationToken: string;
+  expiresAt: string;
+}): Promise<{ status: MailStatus; error?: string }> {
+  const content = buildAccessVerificationEmailContent(opts);
+  return dispatchEmail({ to: opts.to, kind: "access-verification", ...content });
+}
+
+export async function sendInviteEmail(opts: {
   to: string;
   inviteToken: string;
   expiresAt: string;
   kind: "first-admin" | "member";
   tenantName?: string;
   roleLabel?: string;
-}): Promise<MailStatus> {
-  const link = inviteLink(args.inviteToken);
-  const expires = new Date(args.expiresAt).toUTCString();
-  const what = args.kind === "first-admin"
-    ? `You have been invited to set up${args.tenantName ? ` the ${args.tenantName}` : " a"} workspace on Zoiko Abate as its first Tenant Admin.`
-    : `You have been invited to join${args.tenantName ? ` ${args.tenantName}` : " a workspace"} on Zoiko Abate${args.roleLabel ? ` as ${args.roleLabel}` : ""}.`;
-  const text = `${what}
-
-Accept your invitation: ${link}
-
-The link is single-use, tied to this email address, expires ${expires}, and requires multi-factor authentication.`;
-  const html = layout("You're invited to Zoiko Abate", `<p>${esc(what)}</p>
-<p><a href="${esc(link)}" style="display:inline-block;background:#3B1F5C;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">Accept invitation</a></p>
-<p style="font-size:13px">Or paste this link into your browser:<br/><span style="word-break:break-all">${esc(link)}</span></p>
-<p style="font-size:13px">The link is single-use, tied to this email address, expires ${esc(expires)}, and requires multi-factor authentication.</p>`);
-  return deliver({ to: args.to, subject: "Your Zoiko Abate invitation", text, html });
+}): Promise<{ status: MailStatus; error?: string }> {
+  const content = buildInviteEmailContent(opts);
+  return dispatchEmail({ to: opts.to, kind: "invite", ...content });
 }
 
-export async function sendDemoRequestAck(args: { to: string; fullName: string; organizationName: string }): Promise<MailStatus> {
-  const text = `Hello ${args.fullName},
-
-Thanks for your interest in Zoiko Abate. We received the demo request for ${args.organizationName}. Our onboarding team will review your sector pack, region and jurisdiction and get back to you before provisioning a workspace.`;
-  const html = layout("We received your demo request", `<p>Hello ${esc(args.fullName)},</p>
-<p>Thanks for your interest in Zoiko Abate. We received the demo request for <strong>${esc(args.organizationName)}</strong>.</p>
-<p>Our onboarding team will review your sector pack, region and jurisdiction and get back to you before provisioning a workspace.</p>`);
-  return deliver({ to: args.to, subject: "We received your Zoiko Abate demo request", text, html });
-}
-
-export async function sendAccessVerificationEmail(args: {
+export async function sendDemoRequestAck(opts: {
   to: string;
-  fullName: string;
-  organisationName: string;
-  verificationToken: string;
-  expiresAt: string;
-}): Promise<MailStatus> {
-  const base = loadConfig().clientUrl.replace(/\/+$/, "");
-  const verifyPage = `${base}/request-access`;
-  const expires = new Date(args.expiresAt).toUTCString();
-  // Plain template, zero tracking pixels, zero protected workforce data; token is entered into the verify form body.
-  const text = `Hello ${args.fullName},
-
-Please confirm your work email address to continue your pilot access request for ${args.organisationName} on Zoiko Abate.
-
-Open ${verifyPage} and enter your single-use verification code:
-${args.verificationToken}
-
-This code is single-use and expires ${expires}. If you did not request access, you can ignore this email.`;
-  const html = layout("Confirm your work email for Zoiko Abate", `<p>Hello ${esc(args.fullName)},</p>
-<p>Please confirm your work email address to continue your pilot access request for <strong>${esc(args.organisationName)}</strong>.</p>
-<p>Open <a href="${esc(verifyPage)}">${esc(verifyPage)}</a> and enter your single-use verification code:</p>
-<p style="font-family:monospace;font-size:14px;background:#F5F2F8;padding:10px 12px;border-radius:4px;word-break:break-all">${esc(args.verificationToken)}</p>
-<p style="font-size:13px">This code is single-use and expires ${esc(expires)}.</p>`);
-  return deliver({ to: args.to, subject: "Confirm your work email — Zoiko Abate pilot access", text, html });
+  fullName?: string;
+  contactName?: string;
+  organizationName?: string;
+  companyName?: string;
+  requestId?: string;
+}): Promise<{ status: MailStatus; error?: string }> {
+  const content = buildDemoRequestAckContent(opts);
+  return dispatchEmail({ to: opts.to, kind: "demo-ack", ...content });
 }

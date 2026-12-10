@@ -1,7 +1,7 @@
 {
   "schema": "abate.release-dossier.v1",
-  "commitSha": "07bd9e3",
-  "generatedAt": "2026-12-09T11:17:02.397Z",
+  "commitSha": "81b96fc",
+  "generatedAt": "2026-12-10T10:24:59.978Z",
   "system": {
     "name": "Zoiko Abate",
     "specification": "ZAB-ENG-001",
@@ -50,8 +50,8 @@
       "testsPassed": 57,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 3202,
-      "lastRun": "2026-12-09T11:17:05.599Z"
+      "durationMs": 2533,
+      "lastRun": "2026-12-10T10:25:02.512Z"
     },
     {
       "name": "Phase 2 Ingestion & Decoy Lab",
@@ -60,8 +60,8 @@
       "testsPassed": 9,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 2412,
-      "lastRun": "2026-12-09T11:17:08.011Z"
+      "durationMs": 2006,
+      "lastRun": "2026-12-10T10:25:04.519Z"
     },
     {
       "name": "Phase 3 Reconstruction Attack Lab",
@@ -70,8 +70,8 @@
       "testsPassed": 9,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 2355,
-      "lastRun": "2026-12-09T11:17:10.367Z"
+      "durationMs": 1587,
+      "lastRun": "2026-12-10T10:25:06.106Z"
     },
     {
       "name": "Phase 4 Control & Evidence Suite",
@@ -80,8 +80,8 @@
       "testsPassed": 11,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 4023,
-      "lastRun": "2026-12-09T11:17:14.391Z"
+      "durationMs": 3437,
+      "lastRun": "2026-12-10T10:25:09.543Z"
     },
     {
       "name": "Phase 5 Retention & Legal Hold Suite",
@@ -90,8 +90,8 @@
       "testsPassed": 13,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 2333,
-      "lastRun": "2026-12-09T11:17:16.724Z"
+      "durationMs": 1676,
+      "lastRun": "2026-12-10T10:25:11.219Z"
     },
     {
       "name": "Phase 6 Bounded AI & Actions Suite",
@@ -100,8 +100,8 @@
       "testsPassed": 17,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 4152,
-      "lastRun": "2026-12-09T11:17:20.876Z"
+      "durationMs": 2281,
+      "lastRun": "2026-12-10T10:25:13.500Z"
     },
     {
       "name": "Phase 7 Two-Plane & AI Change Suite",
@@ -110,8 +110,8 @@
       "testsPassed": 9,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 2596,
-      "lastRun": "2026-12-09T11:17:23.473Z"
+      "durationMs": 1133,
+      "lastRun": "2026-12-10T10:25:14.633Z"
     },
     {
       "name": "Worker Outbox Crash & Lease Suite",
@@ -120,8 +120,8 @@
       "testsPassed": 9,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 2141,
-      "lastRun": "2026-12-09T11:17:25.615Z"
+      "durationMs": 1183,
+      "lastRun": "2026-12-10T10:25:15.816Z"
     },
     {
       "name": "Stage B Pilot Readiness Gate",
@@ -130,8 +130,8 @@
       "testsPassed": 5,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 4454,
-      "lastRun": "2026-12-09T11:17:30.069Z"
+      "durationMs": 2568,
+      "lastRun": "2026-12-10T10:25:18.384Z"
     },
     {
       "name": "Hardened Super Admin & Four-Eyes Suite",
@@ -140,8 +140,8 @@
       "testsPassed": 13,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 4462,
-      "lastRun": "2026-12-09T11:17:34.531Z"
+      "durationMs": 2990,
+      "lastRun": "2026-12-10T10:25:21.375Z"
     },
     {
       "name": "Four-Tier Admin & Tenant-Admin Matrix",
@@ -150,8 +150,8 @@
       "testsPassed": 5,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 4322,
-      "lastRun": "2026-12-09T11:17:38.853Z"
+      "durationMs": 1828,
+      "lastRun": "2026-12-10T10:25:23.203Z"
     },
     {
       "name": "Auth Lifecycle, Invites & Demo Intake Suite",
@@ -160,18 +160,18 @@
       "testsPassed": 7,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 4274,
-      "lastRun": "2026-12-09T11:17:43.128Z"
+      "durationMs": 2903,
+      "lastRun": "2026-12-10T10:25:26.106Z"
     },
     {
       "name": "Pilot Registration, Verification & Guided Onboarding Suite",
       "script": "test-registration-onboarding",
       "phase": "Pilot Registration & Guided Onboarding (0096)",
-      "testsPassed": 10,
+      "testsPassed": 13,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 4274,
-      "lastRun": "2026-12-09T11:17:47.402Z"
+      "durationMs": 3071,
+      "lastRun": "2026-12-10T10:25:29.177Z"
     },
     {
       "name": "Property-Based & Phase 1-8 Hardening Suite",
@@ -180,8 +180,8 @@
       "testsPassed": 10,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 4309,
-      "lastRun": "2026-12-09T11:17:51.711Z"
+      "durationMs": 1731,
+      "lastRun": "2026-12-10T10:25:30.908Z"
     },
     {
       "name": "Postgres Parity & Fail-Closed Guard",
@@ -190,8 +190,8 @@
       "testsPassed": 2,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 1631,
-      "lastRun": "2026-12-09T11:17:53.343Z"
+      "durationMs": 733,
+      "lastRun": "2026-12-10T10:25:31.641Z"
     },
     {
       "name": "Daily Endpoint & Contract Drift Check",
@@ -200,8 +200,8 @@
       "testsPassed": 24,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 3952,
-      "lastRun": "2026-12-09T11:17:57.296Z"
+      "durationMs": 1960,
+      "lastRun": "2026-12-10T10:25:33.601Z"
     },
     {
       "name": "Evidence Bundle & Merkle Verifier",
@@ -210,8 +210,8 @@
       "testsPassed": 3,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 3,
-      "lastRun": "2026-12-09T11:17:57.299Z"
+      "durationMs": 2,
+      "lastRun": "2026-12-10T10:25:33.603Z"
     },
     {
       "name": "Scripted 30-Day Real HTTP Simulation",
@@ -220,38 +220,42 @@
       "testsPassed": 9,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 442,
-      "lastRun": "2026-12-09T11:17:57.742Z"
+      "durationMs": 349,
+      "lastRun": "2026-12-10T10:25:33.953Z"
     },
     {
       "name": "In-House Adversarial Challenge Harness (G8 External Review Pending)",
       "script": "challenge",
       "phase": "Stage B Item 4 (In-House Harness — External G8 Pending)",
-      "testsPassed": 6,
+      "testsPassed": 7,
       "status": "PASS",
       "exitCode": 0,
-      "durationMs": 293,
-      "lastRun": "2026-12-09T11:17:58.130Z"
+      "durationMs": 463,
+      "lastRun": "2026-12-10T10:25:34.488Z"
     }
   ],
-  "totalChecksPassed": 228,
+  "totalChecksPassed": 232,
   "defects": {
     "p0FailedSuites": 0,
     "failingSuiteScripts": [],
     "status": "CLEAR (ZERO OPEN P0 DEFECTS)"
   },
   "recoveryRehearsal": {
+    "evidenceClassification": "SIMULATED",
+    "note": "In-memory reconciliation rehearsal only; NOT measured recovery evidence. Only infra/run-staging-evidence.sh on a fixed staging host may produce MEASURED values.",
     "reconcileTool": "backend/tools/reconcile-after-restore.ts",
-    "executedAt": "2026-12-09T11:17:57.749Z",
+    "executedAt": "2026-12-10T10:25:33.957Z",
     "targetRtoHours": 4,
     "targetRpoMinutes": 15,
-    "measuredRtoMs": 0,
-    "measuredRpoMinutes": 0,
+    "simulatedRtoMs": 0,
+    "simulatedRpoMinutes": 0,
+    "measuredRtoMs": null,
+    "measuredRpoMinutes": null,
     "reconciledDeletions": 10,
     "unknownActionsReconciled": 1,
     "outboxPendingCount": 1,
     "checksPassed": 9,
-    "status": "PASSED"
+    "status": "SIMULATED_PASSED"
   },
   "killSwitches": [
     {
@@ -310,7 +314,7 @@
     "notice": "Scripted scenario running against real Express HTTP endpoints; synthetic cohort fixtures.",
     "passedSteps": 9,
     "totalSteps": 9,
-    "durationMs": 442
+    "durationMs": 349
   },
   "evidenceVerification": {
     "merkleTreeVersion": "abate.merkle.v1",
@@ -322,8 +326,8 @@
     "harnessCli": "backend/tools/run-independent-challenge.ts",
     "status": "NO_OPEN_P0",
     "p0Open": 0,
-    "vectorsPassed": 6,
-    "totalVectors": 6
+    "vectorsPassed": 7,
+    "totalVectors": 7
   },
   "status": "READY FOR REVIEW",
   "signOff": {
@@ -336,9 +340,9 @@
     "expiresAt": null,
     "scope": null,
     "conditions": null,
-    "commitSha": "07bd9e3",
+    "commitSha": "81b96fc",
     "imageDigests": null,
-    "dossierHash": "f29c810fd13102fc1f68c91d41be43383fb41cdbe190b1d04fc2c9648d7a560a",
+    "dossierHash": "871187ed1a705fff568ca5b83f5ebf3b2a805c0bf554ee3191d1328b26f5e2a3",
     "instruction": "Run `npm --prefix backend run sign-dossier -- --signer=\"Full Name\" --role=\"Release Authority\" --decision=CONDITIONAL_GO --scope=\"uk-legal-pilot\" --conditions=\"Scoped design-partner pilot only\" --expiry-days=14` after manual review."
   },
   "decision": {

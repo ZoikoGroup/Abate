@@ -1,9 +1,10 @@
 # Abate Button, Demo Step & Endpoint Verification Checklist
 
-> **Verification Date:** 2026-12-09
-> **Verified Against:** Migrations `0001`–`0095`, Four-Tier Admin & Auth Lifecycle (`0094`–`0095`), Phases 0–8, and URL Path Architecture (`ZAB-WEB-URL-001 v1.0`)
-> **Playwright & Axe Suite (GitHub Actions CI on Live PostgreSQL 16.2, non-superuser runtime roles):** `56 / 56 PASS` (`0` failed, `0` skipped)
-> **OpenAPI Registry:** `174` paths matching `149` frontend client call sites (`0` drift)
+> **Verification Date:** 2026-12-10
+> **Verified Against:** Migrations `0001`–`0096` (`11` non-superuser runtime roles including `abate_public_intake`), Registration & Guided Onboarding (`0096`), Four-Tier Admin & Auth Lifecycle (`0094`–`0095`), Phases 0–8, and URL Path Architecture (`ZAB-WEB-URL-001 v1.0`)
+> **Status:** Engineering complete on synthetic data; pilot gates pending (`G3`, `G5`, `G7`, `G8`, `G9`, `G10`)
+> **Playwright & Axe Suite (GitHub Actions CI on Live PostgreSQL 16.2, non-superuser runtime roles):** `57 / 57` specs (`0` failed, `0` skipped on previous baseline; re-verification on `0096`+hardening pending push)
+> **OpenAPI Registry:** `190` paths matching `165` frontend client call sites (`0` drift)
 
 ---
 

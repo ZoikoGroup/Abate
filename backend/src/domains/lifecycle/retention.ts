@@ -7,6 +7,7 @@ import { AppError } from "../../platform/errors";
 import { loadConfig } from "../../platform/config";
 import { AuthenticatedIdentity, authorize } from "../tenant/auth";
 import { recordKeyDigest } from "../work/record-key";
+import { deriveTenantPseudonymKey } from "../work/pseudonym";
 import {
   DataCategory,
   SetRetentionClassInput,
@@ -380,7 +381,7 @@ export async function releaseLegalHold(args: {
 export async function purgeWithTombstones(
   tx: Tx,
   facts: Array<FactRow & { source_record_id?: string; revision?: number; [key: string]: any }>,
-  opts: { runId: string; category: DataCategory; tenantSecret: string }
+  opts: { runId: string; category: DataCategory; tenantSecret: string | Buffer }
 ): Promise<number> {
   if (facts.length === 0) return 0;
 
@@ -490,7 +491,7 @@ export async function runRetention(args: {
 }) {
   requireRetentionAdmin(args.actor, "retention.run");
   const now = args.now ?? new Date();
-  const tenantSecret = `${cfg.pseudonymSecret}:${args.who.tenantId}`;
+  const tenantSecret = deriveTenantPseudonymKey(cfg.pseudonymSecret, args.who.tenantId);
 
   return runCommand<RetentionRunReceipt>({
     tenantId: args.who.tenantId,

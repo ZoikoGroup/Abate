@@ -29,7 +29,7 @@ import {
 } from "../src/platform/db/with-tenant";
 import { ZoikoTimeIntervalV1 } from "../src/contracts/sources/zoikotime.v1";
 import { CalendarCadenceEventV1 } from "../src/contracts/sources/calendar-cadence.v1";
-import { derivePseudonym } from "../src/domains/work/pseudonym";
+import { derivePseudonym, deriveTenantPseudonymKey } from "../src/domains/work/pseudonym";
 
 console.log("\x1b[36m=== Abate Task Runner: test-phase2-ingestion (Phase 2 Suite) ===\x1b[0m\n");
 
@@ -250,8 +250,12 @@ async function main() {
     "Pseudonyms: Isolated in identity_map, tenant-scoped, unreadable by abate_worker",
     async () => {
       const subject = "emp-secret-individual-99";
-      const pseudoA = derivePseudonym(`auth-secret-key:${tenantAId}`, subject);
-      const pseudoB = derivePseudonym(`auth-secret-key:${tenantBId}`, subject);
+      const keyA = deriveTenantPseudonymKey("auth-secret-key", tenantAId);
+      const keyB = deriveTenantPseudonymKey("auth-secret-key", tenantBId);
+      assert.strictEqual(keyA.length, 32, "HKDF-SHA256 derived tenant key must be 32 bytes");
+      assert.strictEqual(keyA.equals(keyB), false, "HKDF-SHA256 keys must be distinct per tenant");
+      const pseudoA = derivePseudonym(keyA, subject);
+      const pseudoB = derivePseudonym(keyB, subject);
 
       // Tenant isolation: same employee gets distinct pseudonyms across tenants
       assert.notStrictEqual(pseudoA, pseudoB, "Pseudonyms must be strictly tenant-scoped HMACs");

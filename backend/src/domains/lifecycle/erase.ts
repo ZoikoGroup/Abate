@@ -7,6 +7,7 @@ import { AuthenticatedIdentity } from "../tenant/auth";
 import { RightsRequestInput, RightsRequestInputSchema } from "../../contracts/governance";
 import { holdCovers, HoldRow } from "./policy";
 import { purgeWithTombstones, requireRetentionAdmin } from "./retention";
+import { deriveTenantPseudonymKey } from "../work/pseudonym";
 
 const cfg = loadConfig();
 
@@ -56,7 +57,7 @@ export async function requestErasure(args: {
       const verified = await purgeWithTombstones(tx, toDelete, {
         runId: requestId,
         category: "WORK_FACT",
-        tenantSecret: `${cfg.pseudonymSecret}:${tx.tenantId}`
+        tenantSecret: deriveTenantPseudonymKey(cfg.pseudonymSecret, tx.tenantId)
       });
 
       const completedAt = new Date().toISOString();

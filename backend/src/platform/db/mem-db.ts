@@ -3708,6 +3708,40 @@ export class MemoryClient {
       return { rows: [rec], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
     }
 
+    if (upper.includes("DELETE FROM ACCESS_REQUEST")) {
+      const cutoffMs = params[0] ? Date.parse(String(params[0])) : Date.now();
+      const removedIds: string[] = [];
+      for (const [id, rec] of memDb.accessRequests.entries()) {
+        const retainMs = Date.parse(String(rec.retain_until || ""));
+        if (rec.status !== "PROVISIONED" && Number.isFinite(retainMs) && retainMs <= cutoffMs) {
+          memDb.accessRequests.delete(id);
+          removedIds.push(id);
+        }
+      }
+      if (removedIds.length > 0) {
+        const removedSet = new Set(removedIds);
+        for (const [tid, tok] of memDb.emailVerificationTokens.entries()) {
+          if (removedSet.has(tok.access_request_id)) {
+            memDb.emailVerificationTokens.delete(tid);
+          }
+        }
+      }
+      return { rows: removedIds.map((id) => ({ id })), rowCount: removedIds.length, command: "DELETE", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("DELETE FROM EMAIL_VERIFICATION_TOKEN")) {
+      const cutoffMs = params[0] ? Date.parse(String(params[0])) : Date.now();
+      let removed = 0;
+      for (const [tid, tok] of memDb.emailVerificationTokens.entries()) {
+        const expMs = Date.parse(String(tok.expires_at || ""));
+        if (Number.isFinite(expMs) && expMs <= cutoffMs) {
+          memDb.emailVerificationTokens.delete(tid);
+          removed++;
+        }
+      }
+      return { rows: [], rowCount: removed, command: "DELETE", oid: 0, fields: [] };
+    }
+
     if (upper.includes("FROM ACCESS_REQUEST")) {
       let rows = Array.from(memDb.accessRequests.values());
       if (upper.includes("WHERE ID = $1") && params.length > 0) {
@@ -3749,6 +3783,8 @@ export class MemoryClient {
         rows = rows.filter((t) => t.token_hash === params[0]);
       } else if (upper.includes("WHERE ACCESS_REQUEST_ID = $1") && params.length > 0) {
         rows = rows.filter((t) => t.access_request_id === params[0]);
+      } else if (upper.includes("WHERE ID = $1") && params.length > 0) {
+        rows = rows.filter((t) => t.id === params[0]);
       }
       return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
     }

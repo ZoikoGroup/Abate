@@ -292,6 +292,7 @@ export function validateRuntimeConfig(cfg: AppConfig, inputEnv: NodeJS.ProcessEn
     ["DATABASE_URL_APP", cfg.databaseUrlApp, DEV_DEFAULTS.databaseUrlApp],
     ["DATABASE_URL_WORKER", cfg.databaseUrlWorker, DEV_DEFAULTS.databaseUrlWorker],
     ["DATABASE_URL_PLATFORM_ADMIN", cfg.databaseUrlPlatformAdmin, DEV_DEFAULTS.databaseUrlPlatformAdmin],
+    ["DATABASE_URL_PUBLIC_INTAKE", cfg.databaseUrlPublicIntake, DEV_DEFAULTS.databaseUrlPublicIntake],
     ["OBJECT_STORE_ENDPOINT", cfg.objectStoreEndpoint, DEV_DEFAULTS.objectStoreEndpoint]
   ];
   for (const [name, value, devDefault] of urls) {
@@ -316,6 +317,13 @@ export function validateRuntimeConfig(cfg: AppConfig, inputEnv: NodeJS.ProcessEn
   ) {
     problems.push("DATABASE_URL_PLATFORM_ADMIN must be its own dedicated role");
   }
+  if (
+    cfg.databaseUrlPublicIntake === cfg.databaseUrlMigrator ||
+    cfg.databaseUrlPublicIntake === cfg.databaseUrlPlatformAdmin ||
+    cfg.databaseUrlPublicIntake === cfg.databaseUrlApp
+  ) {
+    problems.push("DATABASE_URL_PUBLIC_INTAKE must be its own insert-only role");
+  }
 
   if (env.ABATE_REQUIRE_PG !== "1") {
     problems.push("ABATE_REQUIRE_PG must be 1 so the app never falls back to the in-memory database");
@@ -331,6 +339,18 @@ export function validateRuntimeConfig(cfg: AppConfig, inputEnv: NodeJS.ProcessEn
 
   if (env.FIXED_CLOCK) {
     problems.push("FIXED_CLOCK must not be set; a frozen clock is a time-travel hazard");
+  }
+
+  if ((env.ABATE_EMAIL_PROVIDER || "").trim().toLowerCase() === "console") {
+    problems.push("ABATE_EMAIL_PROVIDER=console is prohibited in staging and production; configure SMTP");
+  }
+
+  if (env.ABATE_DISABLE_DEV_TOKEN === "0" || env.ABATE_DISABLE_DEV_TOKEN === "false") {
+    problems.push("ABATE_DISABLE_DEV_TOKEN cannot be disabled in staging or production");
+  }
+
+  if (env.ABATE_SELF_SERVE_SIGNUP === "1" || env.ABATE_SELF_SERVE_SIGNUP === "true") {
+    problems.push("ABATE_SELF_SERVE_SIGNUP must remain disabled for the approval-based pilot");
   }
 
   // Pilot OIDC & TLS hygiene: outside local/test, dev tokens are off so asymmetric OIDC keys are mandatory

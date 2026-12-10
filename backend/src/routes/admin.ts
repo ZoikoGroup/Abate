@@ -12,7 +12,7 @@
 import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { loadConfig, isDevTokenEnabled } from "../platform/config";
+import { loadConfig, isDevTokenEnabled, isHardenedEnv } from "../platform/config";
 import { sendInviteEmail } from "../platform/mailer";
 import { toErrorResponse, AppError } from "../platform/errors";
 import {
@@ -1082,8 +1082,22 @@ export function registerAdminRoutes(app: Express): void {
         });
       }
 
+      const hideInviteToken = loadConfig().appEnv !== "test";
+      const responsePayload =
+        hideInviteToken && created.bootstrapInvite
+          ? {
+              ...created,
+              bootstrapInvite: {
+                id: created.bootstrapInvite.id,
+                maskedEmail: created.bootstrapInvite.maskedEmail,
+                domainRole: created.bootstrapInvite.domainRole,
+                expiresAt: created.bootstrapInvite.expiresAt
+              }
+            }
+          : created;
+
       res.setHeader("ETag", `"1"`);
-      res.status(201).json(created);
+      res.status(201).json(responsePayload);
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -1214,7 +1228,13 @@ export function registerAdminRoutes(app: Express): void {
         kind: "first-admin"
       });
 
-      res.status(201).json(created);
+      const hideInviteToken = loadConfig().appEnv !== "test";
+      if (hideInviteToken) {
+        const { inviteToken: _omitted, ...safeCreated } = created;
+        res.status(201).json(safeCreated);
+      } else {
+        res.status(201).json(created);
+      }
     } catch (err) {
       toErrorResponse(err, res);
     }

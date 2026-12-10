@@ -12,6 +12,7 @@ export const OPENAPI_PATHS = {
   "/actions/{id}/dispatch": ["POST"] as const,
   "/actions/{id}/reconcile": ["POST"] as const,
   "/admin/access-requests": ["GET"] as const,
+  "/admin/access-requests/prune": ["POST"] as const,
   "/admin/access-requests/{id}": ["GET"] as const,
   "/admin/access-requests/{id}/approve": ["POST"] as const,
   "/admin/access-requests/{id}/reject": ["POST"] as const,

@@ -207,7 +207,237 @@ body {
   color: var(--ivory);
 }
 
-/* Nav Tabs */
+/* Workspace Shell & Accessible Left Sidebar */
+.workspace-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.sidebar-mobile-bar {
+  display: none;
+}
+
+.sidebar-drawer-backdrop {
+  display: none;
+}
+
+.app-sidebar {
+  width: 268px;
+  flex-shrink: 0;
+  background: #FFFFFF;
+  border-right: 1px solid var(--card-border);
+  display: flex;
+  flex-direction: column;
+  padding: 1rem 0.75rem 1.5rem;
+}
+
+.sidebar-header-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--card-border);
+  margin-bottom: 0.75rem;
+}
+
+.sidebar-brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.sidebar-brand-mark {
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  font-size: 0.85rem;
+  color: var(--aubergine);
+}
+
+.sidebar-tenant-pill {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #2B1B38;
+  background: #F5F2F8;
+  border: 1px solid #D8CEE3;
+  border-radius: 999px;
+  padding: 0.15rem 0.55rem;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-synthetic-banner {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #2B1B38;
+  background: #FEF3C7;
+  border: 1px solid #D97706;
+  border-radius: 6px;
+  padding: 0.35rem 0.55rem;
+}
+
+.tabs-navigation.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  background: transparent;
+  padding: 0;
+  border-bottom: none;
+  overflow-y: auto;
+}
+
+.sidebar-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.sidebar-group-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.73rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #475569;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.sidebar-group-toggle:hover {
+  background: #F8FAFC;
+  color: #2B1B38;
+}
+
+.sidebar-group-toggle:focus-visible,
+.sidebar-item:focus-visible,
+.sidebar-drawer-trigger:focus-visible,
+.sidebar-drawer-close:focus-visible {
+  outline: 2px solid #2B1B38;
+  outline-offset: 2px;
+}
+
+.sidebar-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.tab-button.sidebar-item {
+  width: 100%;
+  text-align: left;
+  padding: 0.55rem 0.75rem;
+  background: transparent;
+  border: none;
+  border-left: 3px solid transparent;
+  border-bottom: none;
+  border-radius: 6px;
+  color: #2F343A;
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.tab-button.sidebar-item:hover {
+  background: #F5F2F8;
+  color: #2B1B38;
+}
+
+.tab-button.sidebar-item.active {
+  background: #F5F2F8;
+  color: #2B1B38;
+  font-weight: 700;
+  border-left-color: var(--coral);
+}
+
+.tab-button.sidebar-item.demo-tab-btn {
+  color: #9A2B1D;
+  font-weight: 700;
+  border: 1px solid #E5B8B2;
+  border-left: 3px solid #A83828;
+  background: #FFF7F5;
+}
+
+.sidebar-drawer-close {
+  background: #F5F2F8;
+  color: #2B1B38;
+  border: 1px solid #CBD5E1;
+  border-radius: 6px;
+  padding: 0.2rem 0.5rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .workspace-shell {
+    flex-direction: column;
+  }
+
+  .sidebar-mobile-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.6rem 1rem;
+    background: #FFFFFF;
+    border-bottom: 1px solid var(--card-border);
+  }
+
+  .sidebar-drawer-trigger {
+    background: #2B1B38;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 6px;
+    padding: 0.45rem 0.85rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .sidebar-mobile-tenant {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: #2B1B38;
+  }
+
+  .app-sidebar {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--card-border);
+    padding: 0.65rem 0.75rem;
+  }
+
+  .app-sidebar.drawer-open {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(310px, 88vw);
+    z-index: 1000;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.28);
+    overflow-y: auto;
+  }
+
+  .sidebar-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.45);
+    z-index: 999;
+  }
+}
+
+/* Nav Tabs (legacy fallback) */
 .tabs-navigation {
   display: flex;
   background: #FFFFFF;

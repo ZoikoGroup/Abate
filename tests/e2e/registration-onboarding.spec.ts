@@ -104,9 +104,10 @@ test.describe("Pilot Request Access, Email Verification, Admin Review & Guided O
       await page.getByRole("button", { name: /Save Step & Continue|Saved — Continue/i }).click();
       await expect(page.getByText(`Saved onboarding progress (Step ${step + 1}).`, { exact: true })).toBeVisible({ timeout: 10_000 });
     }
-    // Step 7: accept TERMS_OF_SERVICE, DPA, PRIVACY_NOTICE
+    // Step 7: acknowledge draft TERMS_OF_SERVICE, DPA, PRIVACY_NOTICE (pending legal review)
+    await expect(page.getByRole("note")).toContainText(/Draft pending legal review/i, { timeout: 10_000 });
     for (const docType of ["TERMS_OF_SERVICE", "DPA", "PRIVACY_NOTICE"]) {
-      await page.getByRole("button", { name: `Accept ${docType}` }).click();
+      await page.getByRole("button", { name: new RegExp(`Acknowledge Draft ${docType}`, "i") }).click();
       await expect(page.getByText(new RegExp(`Recorded acceptance of ${docType}`, "i"))).toBeVisible({ timeout: 10_000 });
     }
     await page.getByRole("button", { name: /Save Step & Continue|Saved — Continue/i }).click();

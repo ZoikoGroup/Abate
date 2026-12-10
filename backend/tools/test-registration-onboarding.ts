@@ -6,14 +6,19 @@
 
 import assert from "node:assert";
 import crypto from "node:crypto";
+import jwt from "jsonwebtoken";
 import { expressCall } from "./simulate-30d-http";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
 import { seedTwoTenants } from "../src/fixtures/seed";
 import { checkPgHealth, withPublicIntake, withPlatformAdmin, withTenant } from "../src/platform/db/with-tenant";
 import { sha256Hex } from "../src/platform/canonical";
+import { buildConfig, isDevTokenEnabled, isHardenedEnv, loadConfig, resetConfigCache } from "../src/platform/config";
+import { resetOidcKeyCache } from "../src/platform/oidc";
+import { SUPER_ADMIN_SCOPE } from "../src/domains/support";
 import {
   resetPublicIntakeRateLimits,
   setPublicIntakeRateLimitsForTest,
+  setVerifyAttemptLimitsForTest,
   setFailProvisioningHookForTest,
   ONBOARDING_REQUIRED_STEPS
 } from "../src/routes/registration";
@@ -36,6 +41,8 @@ async function runTest(name: string, fn: () => Promise<void> | void) {
 }
 
 async function main() {
+  // Ensure X-Abate-Dev-Verify-Token test echo is enabled for Tests 1-11 (Test 12 explicitly verifies local/staging suppression)
+  process.env.APP_ENV = "test";
   const pgLive = await checkPgHealth();
   await seedTwoTenants({ persistToPostgres: pgLive });
   resetPublicIntakeRateLimits();
@@ -487,6 +494,298 @@ async function main() {
     assert.strictEqual(offRes.status, 201);
     assert.strictEqual(offRes.body.workflow, "RETENTION_LEGAL_HOLD_TOMBSTONE");
     assert.strictEqual(offRes.body.status, "REQUESTED");
+  });
+
+  // ---------------------------------------------------------------------------
+  // TEST 11: Short-retention prune removes expired unapproved access requests, preserves PROVISIONED
+  // ---------------------------------------------------------------------------
+  await runTest("Test 11: Short-retention prune removes expired unapproved access requests and tokens while preserving PROVISIONED rows", async () => {
+    const expiredArId = crypto.randomUUID();
+    const expiredTokId = crypto.randomUUID();
+    const pastIso = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+
+    await withPlatformAdmin(async (tx) => {
+      await tx.q(
+        `INSERT INTO access_request (
+           id, full_name, work_email, work_email_hash, organisation_name, job_title,
+           size_band, sector_interest, country, region_interest, message,
+           consent_privacy, consent_contact, no_employee_data_confirmed,
+           idempotency_key, retain_until
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+        [
+          expiredArId,
+          "Expired Applicant",
+          `expired-${uniq}@stale-org.example`,
+          sha256Hex(`expired-${uniq}`),
+          `Expired Org ${uniq}`,
+          "Lead",
+          "10-49",
+          "GENERIC",
+          "United Kingdom",
+          "eu-west-2",
+          null,
+          true,
+          true,
+          true,
+          `exp-idem-${uniq}`,
+          pastIso
+        ]
+      );
+      await tx.q(
+        `INSERT INTO email_verification_token (id, access_request_id, token_hash, expires_at) VALUES ($1, $2, $3, $4)`,
+        [expiredTokId, expiredArId, sha256Hex(`exp-tok-${uniq}`), pastIso]
+      );
+    });
+
+    const pruneRes = await expressCall("POST", "/api/v2/admin/access-requests/prune", {
+      token: adminToken,
+      headers: { "x-csrf-token": adminCsrf },
+      body: { reason: "Scheduled DPO short-retention sweep of unapproved access requests" }
+    });
+    assert.strictEqual(pruneRes.status, 200);
+    assert.ok(pruneRes.body.prunedRequests >= 1, "Expected expired unapproved request to be pruned");
+
+    await withPlatformAdmin(async (tx) => {
+      const deadAr = await tx.q(`SELECT id FROM access_request WHERE id = $1`, [expiredArId]);
+      assert.strictEqual(deadAr.rowCount, 0, "Expired unapproved access_request must be deleted");
+      const deadTok = await tx.q(`SELECT id FROM email_verification_token WHERE id = $1`, [expiredTokId]);
+      assert.strictEqual(deadTok.rowCount, 0, "Verification token for pruned request must be deleted");
+      const keptProvisioned = await tx.q(`SELECT id, status FROM access_request WHERE id = $1`, [verifiedAr.id]);
+      assert.strictEqual(keptProvisioned.rowCount, 1);
+      assert.strictEqual(keptProvisioned.rows[0].status, "PROVISIONED");
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // TEST 12: Prompt A #1 — Verification & invitation tokens never leak in HTTP responses outside APP_ENV=test
+  // ---------------------------------------------------------------------------
+  await runTest("Test 12: Verification and invitation tokens never appear in API responses outside APP_ENV=test", async () => {
+    const prevEnv = process.env.APP_ENV;
+    try {
+      const envList = pgLive ? (["local", "staging"] as const) : (["local"] as const);
+      for (const nonTestEnv of envList) {
+        process.env.APP_ENV = nonTestEnv;
+        const probeRes = await expressCall("POST", "/api/v2/public/access-requests", {
+          idempotencyKey: `nontest-ar-${nonTestEnv}-${uniq}`,
+          headers: { "x-abate-test-echo-token": "1", "x-forwarded-for": `198.51.100.${nonTestEnv === "local" ? 50 : 51}` },
+          body: {
+            fullName: "Non-Test Probe",
+            workEmail: `probe-${nonTestEnv}-${uniq}@example-corp.example`,
+            organisationName: `Probe Org ${nonTestEnv}`,
+            jobTitle: "Security Lead",
+            sizeBand: "50-249",
+            sectorInterest: "GENERIC",
+            country: "United Kingdom",
+            regionInterest: "eu-west-2",
+            consentPrivacy: true,
+            consentContact: true,
+            noEmployeeDataConfirmed: true
+          }
+        });
+        assert.strictEqual(probeRes.status, 202);
+        assert.strictEqual(
+          probeRes.headers["x-abate-dev-verify-token"],
+          undefined,
+          `X-Abate-Dev-Verify-Token must never be emitted in APP_ENV=${nonTestEnv}`
+        );
+        assert.strictEqual((probeRes.body as any).verifyToken, undefined);
+        assert.strictEqual((probeRes.body as any).verificationToken, undefined);
+      }
+
+      // Always verify hardened staging config disables dev token echo
+      const stagingCfg = buildConfig({ ...process.env, APP_ENV: "staging" });
+      assert.strictEqual(isHardenedEnv(stagingCfg.appEnv), true);
+      assert.strictEqual(isDevTokenEnabled(stagingCfg), false);
+
+      // Verify inviteToken is omitted from HTTP responses outside APP_ENV=test (local always; staging with RS256 OIDC when PG live)
+      const inviteCheckEnvs = pgLive ? (["local", "staging"] as const) : (["local"] as const);
+      const provisionedOrgId = await withPlatformAdmin(async (tx) => {
+        const orgRow = await tx.q(`SELECT id FROM organization WHERE tenant_id = $1 LIMIT 1`, [provisionedTenantId]);
+        return String(orgRow.rows[0]?.id || "");
+      });
+      assert.ok(provisionedOrgId, "Expected provisioned root organization ID");
+
+      const prevOidcPem = process.env.OIDC_PUBLIC_KEY_PEM;
+      try {
+        for (const nonTestEnv of inviteCheckEnvs) {
+          process.env.APP_ENV = nonTestEnv;
+          let activeAdminToken = adminToken;
+          let activeTenantAdminToken = tenantAdminToken;
+
+          if (nonTestEnv === "staging") {
+            const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+            process.env.OIDC_PUBLIC_KEY_PEM = publicKey.export({ type: "spki", format: "pem" }).toString();
+            resetConfigCache();
+            resetOidcKeyCache();
+
+            // Confirm HS256 dev tokens fail closed (401) in staging
+            const devRejected = await expressCall("POST", "/api/v2/admin/tenants", {
+              token: adminToken,
+              idempotencyKey: `staging-dev-reject-${uniq}`,
+              headers: { "x-csrf-token": adminCsrf },
+              body: { name: "Should Reject", region: "eu-west-2", sectorKey: "GENERIC", reason: "Staging dev token check" }
+            });
+            assert.strictEqual(devRejected.status, 401, "HS256 dev token must be refused (401) in APP_ENV=staging");
+
+            const liveCfg = loadConfig();
+            const nowSec = Math.floor(Date.now() / 1000);
+            activeAdminToken = jwt.sign(
+              {
+                sub: "oidc|staging-super-admin",
+                email: "staging.admin@zoikoabate.dev",
+                role: "SUPER_ADMIN",
+                scope: SUPER_ADMIN_SCOPE,
+                amr: ["pwd", "mfa"],
+                auth_time: nowSec
+              },
+              privateKey,
+              {
+                algorithm: "RS256",
+                issuer: liveCfg.authIssuer,
+                audience: `${liveCfg.authAudience}:support`,
+                expiresIn: 600
+              }
+            );
+            activeTenantAdminToken = jwt.sign(
+              {
+                sub: workEmail,
+                tenant_id: provisionedTenantId,
+                role: "EMPLOYER_ADMIN",
+                amr: ["pwd", "mfa"],
+                auth_time: nowSec
+              },
+              privateKey,
+              {
+                algorithm: "RS256",
+                issuer: liveCfg.authIssuer,
+                audience: liveCfg.authAudience,
+                expiresIn: 600
+              }
+            );
+          } else {
+            resetConfigCache();
+          }
+
+          const adminCreateTenant = await expressCall("POST", "/api/v2/admin/tenants", {
+            token: activeAdminToken,
+            idempotencyKey: `nontest-tenant-${nonTestEnv}-${uniq}`,
+            headers: { "x-csrf-token": adminCsrf },
+            body: {
+              name: `Non-Test Token Isolation Org ${nonTestEnv} ${uniq}`,
+              region: "eu-west-2",
+              sectorKey: "GENERIC",
+              firstAdminEmail: `nontest-admin-${nonTestEnv}-${uniq}@example-corp.example`,
+              reason: "Verify bootstrap inviteToken is omitted outside APP_ENV=test"
+            }
+          });
+          assert.strictEqual(adminCreateTenant.status, 201);
+          assert.ok(adminCreateTenant.body.bootstrapInvite, "Expected bootstrapInvite metadata");
+          assert.strictEqual(
+            adminCreateTenant.body.bootstrapInvite.inviteToken,
+            undefined,
+            `bootstrapInvite.inviteToken must be omitted in APP_ENV=${nonTestEnv}`
+          );
+
+          const tenantInviteNonTest = await expressCall("POST", "/api/v2/tenant-admin/invitations", {
+            token: activeTenantAdminToken,
+            idempotencyKey: `nontest-mem-inv-${nonTestEnv}-${uniq}`,
+            body: {
+              organizationId: provisionedOrgId,
+              email: `nontest-member-${nonTestEnv}-${uniq}@example-corp.example`,
+              domainRole: "RISK_OWNER",
+              reason: "Verify member inviteToken is omitted outside APP_ENV=test"
+            }
+          });
+          assert.strictEqual(
+            tenantInviteNonTest.status,
+            201,
+            `Expected 201 Created from POST /api/v2/tenant-admin/invitations, got ${tenantInviteNonTest.status}`
+          );
+          assert.strictEqual(
+            tenantInviteNonTest.body.inviteToken,
+            undefined,
+            `member inviteToken must be omitted in APP_ENV=${nonTestEnv}`
+          );
+        }
+      } finally {
+        if (prevOidcPem === undefined) delete process.env.OIDC_PUBLIC_KEY_PEM;
+        else process.env.OIDC_PUBLIC_KEY_PEM = prevOidcPem;
+        resetConfigCache();
+        resetOidcKeyCache();
+      }
+      console.log(
+        `    [Test 12 mode] pgLive=${pgLive} -> verified HTTP token omission in: ${inviteCheckEnvs.join(", ")}`
+      );
+    } finally {
+      if (prevEnv === undefined) delete process.env.APP_ENV;
+      else process.env.APP_ENV = prevEnv;
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // TEST 13: Email verification code enforces per-IP and per-request brute-force limits & never logs codes
+  // ---------------------------------------------------------------------------
+  await runTest("Test 13: Email verification code enforces per-IP and per-request attempt limits (429 + Retry-After) and never logs codes", async () => {
+    const capturedLogs: string[] = [];
+    const origLog = console.log;
+    const origErr = console.error;
+    console.log = (...args: unknown[]) => {
+      capturedLogs.push(args.map(String).join(" "));
+    };
+    console.error = (...args: unknown[]) => {
+      capturedLogs.push(args.map(String).join(" "));
+    };
+
+    try {
+      setVerifyAttemptLimitsForTest({ ipPerWindow: 3, perRequest: 2, windowMs: 60_000 });
+
+      // (a) Per-IP brute-force limit: 4th guess from same IP returns 429 + Retry-After
+      const sameIp = "198.51.100.80";
+      for (let i = 1; i <= 3; i++) {
+        const badGuess = `brute_force_guess_ip_${i}_${uniq}_padding`;
+        const r = await expressCall("POST", "/api/v2/public/email-verification/confirm", {
+          headers: { "x-forwarded-for": sameIp },
+          body: { token: badGuess }
+        });
+        assert.strictEqual(r.status, 400, `Attempt ${i} should be 400 before IP cap`);
+        assert.strictEqual(
+          capturedLogs.some((line) => line.includes(badGuess)),
+          false,
+          "Verification code guess must never appear in logs"
+        );
+      }
+      const ipLimited = await expressCall("POST", "/api/v2/public/email-verification/confirm", {
+        headers: { "x-forwarded-for": sameIp },
+        body: { token: `brute_force_guess_ip_4_${uniq}_padding` }
+      });
+      assert.strictEqual(ipLimited.status, 429, "4th attempt from same IP must return 429 RATE_LIMITED");
+      assert.ok(Number(ipLimited.headers["retry-after"]) >= 1, "429 must include Retry-After header");
+
+      // (b) Per-request brute-force limit across distinct IPs: 3rd attempt against same code/request returns 429
+      const sharedCode = `shared_target_code_${uniq}_padding_1234`;
+      for (let i = 1; i <= 2; i++) {
+        const r = await expressCall("POST", "/api/v2/public/email-verification/confirm", {
+          headers: { "x-forwarded-for": `198.51.100.${90 + i}` },
+          body: { token: sharedCode }
+        });
+        assert.strictEqual(r.status, 400, `Per-request attempt ${i} should be 400 before per-request cap`);
+      }
+      const reqLimited = await expressCall("POST", "/api/v2/public/email-verification/confirm", {
+        headers: { "x-forwarded-for": "198.51.100.99" },
+        body: { token: sharedCode }
+      });
+      assert.strictEqual(reqLimited.status, 429, "3rd attempt across distinct IPs must hit per-request 429 limit");
+      assert.ok(Number(reqLimited.headers["retry-after"]) >= 1, "Per-request 429 must include Retry-After header");
+      assert.strictEqual(
+        capturedLogs.some((line) => line.includes(sharedCode)),
+        false,
+        "Verification code must never appear in stdout/stderr logs"
+      );
+    } finally {
+      console.log = origLog;
+      console.error = origErr;
+      resetPublicIntakeRateLimits();
+    }
   });
 
   assert.strictEqual(passed, total);

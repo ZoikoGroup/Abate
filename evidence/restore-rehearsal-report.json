@@ -1,7 +1,7 @@
 {
   "schema": "abate.restore-rehearsal.v1",
   "success": true,
-  "executedAt": "2026-12-09T11:17:57.749Z",
+  "executedAt": "2026-12-10T10:25:33.957Z",
   "rtoMs": 0,
   "rpoMinutes": 0,
   "reconciledDeletions": 10,

@@ -10,7 +10,7 @@
 import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { loadConfig } from "../platform/config";
+import { loadConfig, isHardenedEnv } from "../platform/config";
 import { toErrorResponse, AppError } from "../platform/errors";
 import { runCommand, computeRequestHash } from "../platform/command";
 import { authenticate, resolveActor, authorize, APPROVAL_ROLES } from "../domains/tenant/auth";
@@ -816,8 +816,15 @@ export function registerTenantAdminRoutes(app: Express): void {
         });
       }
 
+      const hideInviteToken = loadConfig().appEnv !== "test";
+      let responseBody = result.body as Record<string, unknown>;
+      if (hideInviteToken && responseBody && typeof responseBody === "object" && "inviteToken" in responseBody) {
+        const { inviteToken: _omitted, ...safeBody } = responseBody;
+        responseBody = safeBody;
+      }
+
       res.setHeader("ETag", `"1"`);
-      res.status(result.status === 200 ? 200 : 201).json(result.body);
+      res.status(freshInvite ? 201 : 200).json(responseBody);
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -1010,7 +1017,14 @@ export function registerTenantAdminRoutes(app: Express): void {
         });
       }
 
-      res.status(201).json(result.body);
+      const hideInviteToken = loadConfig().appEnv !== "test";
+      let responseBody = result.body as Record<string, unknown>;
+      if (hideInviteToken && responseBody && typeof responseBody === "object" && "inviteToken" in responseBody) {
+        const { inviteToken: _omitted, ...safeBody } = responseBody;
+        responseBody = safeBody;
+      }
+
+      res.status(201).json(responseBody);
     } catch (err) {
       toErrorResponse(err, res);
     }
