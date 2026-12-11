@@ -979,7 +979,8 @@ export function registerAuthRoutes(app: Express): void {
         "HAZARD_CONTROL",
         "AUDIT",
         "VERIFIER",
-        "CONSTITUTIONAL"
+        "CONSTITUTIONAL",
+        "HELP_DOCS"
       ];
 
       if (sectorProfile.sectorKey !== "GENERIC") {
@@ -1006,6 +1007,7 @@ export function registerAuthRoutes(app: Express): void {
         principalId: actor.principalId,
         tenantId: who.tenantId,
         tenantName: tenant.name,
+        displayTimezone: tenant.display_timezone || "Europe/London",
         subject: who.subject,
         purpose: who.purpose,
         role: who.role,

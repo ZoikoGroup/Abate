@@ -3,7 +3,7 @@ import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
 import { CreateOrganizationBody } from "../src/contracts";
-import { createDevToken, authenticate, authorize, canActorPerform } from "../src/domains/tenant/auth";
+import { createDevToken, authenticate, authorize, assertAdminMfa, canActorPerform } from "../src/domains/tenant/auth";
 import { computeRequestHash, toPgUuid } from "../src/platform/command";
 import { AppError } from "../src/platform/errors";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
@@ -30,6 +30,8 @@ import {
   setAiBudgetUtilizationRatio,
   resetOperationalSignals
 } from "../src/platform/monitoring";
+import { parseLimit, parseOptionalIsoTimestamp } from "../src/routes/helpers";
+import { claimScheduledJobLease, completeScheduledJobLease, runDueScheduledJobs, listScheduledJobs } from "../src/worker/scheduler";
 
 console.log("\x1b[36m=== Abate Task Runner: test-fast (Unit & Policy Invariants) ===\x1b[0m");
 
@@ -561,6 +563,60 @@ async function runTests() {
     } finally {
       resetPrivacyCounters();
       resetOperationalSignals();
+    }
+  });
+
+  await it("PR1 Pagination helpers reject invalid limit and malformed ISO timestamps with 400 VALIDATION", async () => {
+    assert.strictEqual(parseLimit({ query: {} } as any, 50, 200), 50);
+    assert.strictEqual(parseLimit({ query: { limit: "25" } } as any, 50, 200), 25);
+    assert.strictEqual(parseLimit({ query: { limit: "999" } } as any, 50, 200), 200);
+    assert.throws(() => parseLimit({ query: { limit: "abc" } } as any, 50, 200), (err: any) => err?.code === "VALIDATION");
+    assert.throws(() => parseLimit({ query: { limit: "-5" } } as any, 50, 200), (err: any) => err?.code === "VALIDATION");
+    assert.throws(() => parseLimit({ query: { limit: "0" } } as any, 50, 200), (err: any) => err?.code === "VALIDATION");
+
+    assert.strictEqual(parseOptionalIsoTimestamp(undefined, "from"), null);
+    assert.ok(typeof parseOptionalIsoTimestamp("2026-12-01T00:00:00Z", "from") === "number");
+    assert.throws(() => parseOptionalIsoTimestamp("not-a-date", "from"), (err: any) => err?.code === "VALIDATION");
+  });
+
+  await it("PR2 Scheduled jobs enforce lease overlap protection and record only safe errorCode + requestId on failure", async () => {
+    const claimA = await claimScheduledJobLease("connector_freshness_check", "worker-a", 120);
+    assert.ok(claimA, "First worker should acquire lease");
+    const claimB = await claimScheduledJobLease("connector_freshness_check", "worker-b", 120);
+    assert.strictEqual(claimB, null, "Second concurrent worker must not overlap an active lease");
+    await completeScheduledJobLease(claimA!, { ok: true, durationMs: 12, summary: { checked: 2, stale: 0 } });
+
+    const tick = await runDueScheduledJobs({
+      workerId: "worker-test",
+      jobKeys: ["retention_sweep"],
+      handlers: {
+        retention_sweep: async () => {
+          throw new Error("SENSITIVE_DB_PAYLOAD_LEAK_XYZ");
+        }
+      }
+    });
+    assert.strictEqual(tick.executed.length, 1);
+    assert.strictEqual(tick.executed[0].status, "FAILED");
+    assert.strictEqual(tick.executed[0].errorCode, "JOB_EXECUTION_FAILED");
+    assert.ok(tick.executed[0].requestId.startsWith("job-"));
+
+    const jobs = await listScheduledJobs();
+    const retJob = jobs.find((j) => j.jobKey === "retention_sweep");
+    assert.ok(retJob);
+    assert.strictEqual(retJob!.errorCode, "JOB_EXECUTION_FAILED");
+    assert.ok(retJob!.requestId?.startsWith("job-"));
+    assert.ok(!JSON.stringify(retJob).includes("SENSITIVE_DB_PAYLOAD_LEAK_XYZ"), "Raw exception payload must never appear in scheduled job metadata");
+  });
+
+  await it("Item 3 assertAdminMfa refuses unverified MFA in hardened environments and allows verified MFA", async () => {
+    const prevDisable = process.env.ABATE_DISABLE_DEV_TOKEN;
+    try {
+      process.env.ABATE_DISABLE_DEV_TOKEN = "1";
+      assert.throws(() => assertAdminMfa({ mfaVerified: false }), (err: any) => err?.code === "UNAUTHENTICATED");
+      assert.doesNotThrow(() => assertAdminMfa({ mfaVerified: true }));
+    } finally {
+      if (prevDisable === undefined) delete process.env.ABATE_DISABLE_DEV_TOKEN;
+      else process.env.ABATE_DISABLE_DEV_TOKEN = prevDisable;
     }
   });
 

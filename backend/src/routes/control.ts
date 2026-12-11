@@ -440,16 +440,31 @@ export function registerControlRoutes(app: Express): void {
   // List Interventions (Controls) for caller's tenant
   app.get("/api/v2/controls", async (req: Request, res: Response) => {
     try {
+      validateAllowedQueryParams(req, ["limit", "cursor", "state", "hazardId"]);
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
       const role = who.role || actor.memberships[0]?.domain_role || "RISK_OWNER";
+      const limit = parseLimit(req, 100, 500);
+      const filterState = typeof req.query.state === "string" && req.query.state.trim() ? req.query.state.trim().toUpperCase() : undefined;
+      const filterHazardId = typeof req.query.hazardId === "string" && req.query.hazardId.trim() ? req.query.hazardId.trim() : undefined;
       const items = await withTenant(who.tenantId, async (tx) => {
-        const rows = (await tx.q("SELECT * FROM intervention ORDER BY due_date ASC")).rows;
+        const rows = (await tx.q("SELECT * FROM intervention ORDER BY due_date ASC, id ASC")).rows;
+        const filtered = rows.filter((r: any) => {
+          if (filterState && String(r.state || "").toUpperCase() !== filterState) return false;
+          if (filterHazardId && String(r.hazard_id || "") !== filterHazardId) return false;
+          return true;
+        });
         return await Promise.all(
-          rows.map((r: any) => buildControlDetailView(tx, r, role, r.owner_principal_id === actor.principalId))
+          filtered.map((r: any) => buildControlDetailView(tx, r, role, r.owner_principal_id === actor.principalId))
         );
       });
-      res.status(200).json(items);
+      const page = applyCursorPagination(items, {
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
+        limit,
+        getKey: (c: any) => String(c.id)
+      });
+      setPaginationHeaders(res, page);
+      res.status(200).json(page.items);
     } catch (err) {
       toErrorResponse(err, res);
     }

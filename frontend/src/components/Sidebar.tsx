@@ -23,7 +23,8 @@ export type SidebarTabKey =
   | "operations"
   | "outbox"
   | "audit"
-  | "verifier";
+  | "verifier"
+  | "help";
 
 export interface SidebarProps {
   activeTab: SidebarTabKey;
@@ -161,6 +162,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }
   if (isNavAllowed("CONSTITUTIONAL")) {
     adminItems.push({ tab: "constitutional", label: "Constitutional Invariants" });
+  }
+  if (isNavAllowed("HELP_DOCS")) {
+    adminItems.push({ tab: "help", label: "Help, Glossary & API Docs" });
   }
 
   const toggleGroup = (groupKey: string) => {

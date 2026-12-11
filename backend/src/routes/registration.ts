@@ -30,9 +30,17 @@ import {
   hashInviteEmail,
   hashToken
 } from "../platform/session-store";
+import {
+  CSRF_COOKIE_NAME,
+  formatClearCsrfCookie,
+  formatClearSessionCookie,
+  readCookieFromHeader
+} from "../platform/oidc";
 import { sendAccessVerificationEmail, sendInviteEmail } from "../platform/mailer";
 import { getSectorMapping, BASELINE_SECTOR_KEY } from "../domains/lifecycle/sector-registry";
 import { SECTOR_KEY_PATTERN } from "../domains/lifecycle/sector-pack";
+import { applyCursorPagination, setPaginationHeaders, validateAllowedQueryParams } from "../platform/pagination";
+import { parseLimit } from "./helpers";
 import { getHeader } from "./helpers";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -461,12 +469,14 @@ export function registerRegistrationRoutes(app: Express): void {
   // -------------------------------------------------------------
   app.get("/api/v2/admin/access-requests", async (req: Request, res: Response) => {
     try {
+      validateAllowedQueryParams(req, ["limit", "cursor", "status"]);
       await authenticateSuperAdminRequest(req);
+      const limit = parseLimit(req, 100, 500);
       const statusFilter = typeof req.query.status === "string" ? req.query.status.trim().toUpperCase() : "";
-      const items = await withPlatformAdmin(async (tx) => {
+      const allItems = await withPlatformAdmin(async (tx) => {
         const resQ = statusFilter
-          ? await tx.q(`SELECT * FROM access_request WHERE status = $1 ORDER BY created_at DESC`, [statusFilter])
-          : await tx.q(`SELECT * FROM access_request ORDER BY created_at DESC`);
+          ? await tx.q(`SELECT * FROM access_request WHERE status = $1 ORDER BY created_at DESC, id DESC`, [statusFilter])
+          : await tx.q(`SELECT * FROM access_request ORDER BY created_at DESC, id DESC`);
         return resQ.rows.map((r: any) => ({
           id: r.id,
           fullName: r.full_name,
@@ -488,7 +498,13 @@ export function registerRegistrationRoutes(app: Express): void {
           createdAt: r.created_at
         }));
       });
-      res.status(200).json({ items, total: items.length });
+      const page = applyCursorPagination(allItems, {
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
+        limit,
+        getKey: (r: any) => String(r.id)
+      });
+      setPaginationHeaders(res, page);
+      res.status(200).json({ items: page.items, total: allItems.length, nextCursor: page.nextCursor, hasMore: page.hasMore });
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -1237,7 +1253,15 @@ export function registerRegistrationRoutes(app: Express): void {
 
   app.post("/api/v2/account/sessions/:id/revoke", async (req: Request, res: Response) => {
     try {
-      const who = await authenticate(getHeader(req, "authorization"));
+      const authHeader = getHeader(req, "authorization");
+      if (authHeader?.startsWith("CookieSession ")) {
+        const cookieCsrf = readCookieFromHeader(req.headers.cookie, CSRF_COOKIE_NAME);
+        const headerCsrf = getHeader(req, "x-csrf-token");
+        if (!cookieCsrf || !headerCsrf || cookieCsrf !== headerCsrf) {
+          throw new AppError("FORBIDDEN", "Invalid or missing CSRF token.");
+        }
+      }
+      const who = await authenticate(authHeader);
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
       const sessionId = String(req.params.id);
       if (!UUID_RE.test(sessionId)) throw new AppError("NOT_FOUND", "Session not found.");
@@ -1255,8 +1279,12 @@ export function registerRegistrationRoutes(app: Express): void {
           `UPDATE auth_session SET revoked_at = $1, revoked_reason = $2, refresh_token_hash = NULL WHERE id = $3 AND revoked_at IS NULL`,
           [nowIso, "USER_REVOKED", sessionId]
         );
-        return { id: sessionId, revoked: true, revokedAt: nowIso };
+        return { id: sessionId, revoked: true, revokedAt: nowIso, clearedCurrentSession: Boolean(who.sessionId && who.sessionId === sessionId) };
       });
+      if (out.clearedCurrentSession) {
+        const cfg = loadConfig();
+        res.setHeader("Set-Cookie", [formatClearSessionCookie(cfg), formatClearCsrfCookie(cfg)]);
+      }
       res.status(200).json(out);
     } catch (err) {
       toErrorResponse(err, res);

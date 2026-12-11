@@ -373,6 +373,55 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
             </div>
           </div>
 
+          {opsJobs?.scheduledJobs && opsJobs.scheduledJobs.length > 0 && (
+            <div style={{ marginBottom: "1rem" }}>
+              <h4 style={{ marginBottom: "0.5rem" }}>Scheduled Background Jobs (Lease-Locked)</h4>
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Job</th>
+                      <th>State</th>
+                      <th>Last Run</th>
+                      <th>Next Run</th>
+                      <th>Last Status</th>
+                      <th>Safe Reference</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {opsJobs.scheduledJobs.map((sj) => (
+                      <tr key={sj.jobKey}>
+                        <td>
+                          <strong className="monospace text-sm">{sj.jobKey}</strong>
+                          <div className="text-xs text-muted">{sj.description}</div>
+                        </td>
+                        <td>
+                          <span className={`badge ${sj.state === "RUNNING" ? "badge-success" : sj.state === "FAILED" ? "badge-coral" : "badge-dark"}`}>
+                            {sj.state}
+                          </span>
+                        </td>
+                        <td className="text-sm">{fmt(sj.lastRunAt)}</td>
+                        <td className="text-sm">{fmt(sj.nextRunAt)}</td>
+                        <td className="text-sm">
+                          {sj.lastStatus ? (
+                            <span className={`badge ${sj.lastStatus === "SUCCESS" ? "badge-success" : "badge-coral"}`}>
+                              {sj.lastStatus}
+                            </span>
+                          ) : (
+                            <span className="text-muted">Not run yet</span>
+                          )}
+                        </td>
+                        <td className="monospace text-xs">
+                          {sj.errorCode ? `${sj.errorCode} (${sj.requestId || "—"})` : sj.requestId || "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           {opsJobs?.items && opsJobs.items.length > 0 && (
             <div className="table-responsive">
               <table className="data-table">

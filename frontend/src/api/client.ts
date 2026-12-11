@@ -172,6 +172,108 @@ export async function api<T>(endpoint: string, options: ApiRequestOptions = {}):
   return (await res.json()) as T;
 }
 
+export interface PaginatedResult<T> {
+  items: T[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+/**
+ * apiPaginated: Executes a paginated GET request and decodes both
+ * X-Has-More / X-Next-Cursor headers and optional { items, nextCursor, hasMore } envelopes.
+ */
+export async function apiPaginated<T>(endpoint: string, options: ApiRequestOptions = {}): Promise<PaginatedResult<T>> {
+  const url = endpoint.startsWith("http") ? endpoint : `${BACKEND_URL}${endpoint}`;
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const headers = new Headers(options.headers);
+  if (options.token && options.token !== COOKIE_SESSION_TOKEN) {
+    headers.set("Authorization", `Bearer ${options.token}`);
+  }
+  const { token: _t, idempotencyKey: _ik, ifMatch: _im, adminCsrfToken: _ac, timeoutMs: _tm, retries: _r, ...fetchOpts } = options;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...fetchOpts,
+      method: "GET",
+      credentials: "same-origin",
+      headers,
+      signal: options.signal || controller.signal
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    throw new ApiError(0, {
+      code: "UNAVAILABLE",
+      message: err instanceof Error ? err.message : `Cannot reach Abate backend at ${endpoint}.`,
+      requestId: "offline"
+    });
+  }
+  clearTimeout(timer);
+
+  if (!res.ok) {
+    let errorData: ApiErrorPayload;
+    const headerRequestId = res.headers.get("X-Request-Id") || res.headers.get("x-request-id") || undefined;
+    try {
+      const parsed = await res.json();
+      errorData = { ...parsed, requestId: parsed?.requestId || headerRequestId || "unknown" };
+    } catch {
+      errorData = {
+        code: "UNAVAILABLE",
+        message: `HTTP ${res.status}: ${res.statusText}`,
+        requestId: headerRequestId || "network-error"
+      };
+    }
+    throw new ApiError(res.status, errorData, res.headers.get("Retry-After") || undefined);
+  }
+
+  const body = await res.json();
+  const headerNextCursor = res.headers.get("X-Next-Cursor") || res.headers.get("x-next-cursor");
+  const headerHasMore = (res.headers.get("X-Has-More") || res.headers.get("x-has-more")) === "true";
+
+  if (Array.isArray(body)) {
+    return {
+      items: body as T[],
+      nextCursor: headerNextCursor || null,
+      hasMore: headerHasMore
+    };
+  }
+
+  return {
+    items: Array.isArray(body?.items) ? (body.items as T[]) : [],
+    nextCursor: body?.nextCursor ?? headerNextCursor ?? null,
+    hasMore: typeof body?.hasMore === "boolean" ? body.hasMore : headerHasMore
+  };
+}
+
+export interface AuditEventsQuery {
+  limit?: number;
+  cursor?: string;
+  command?: string;
+  resourceType?: string;
+  actor?: string;
+  result?: string;
+  from?: string;
+  to?: string;
+}
+
+export async function fetchAuditEventsPage(
+  token: string,
+  query: AuditEventsQuery = {}
+): Promise<PaginatedResult<AuditEvent>> {
+  const qs = new URLSearchParams();
+  if (query.limit) qs.set("limit", String(query.limit));
+  if (query.cursor) qs.set("cursor", query.cursor);
+  if (query.command?.trim()) qs.set("command", query.command.trim());
+  if (query.resourceType?.trim()) qs.set("resourceType", query.resourceType.trim());
+  if (query.actor?.trim()) qs.set("actor", query.actor.trim());
+  if (query.result?.trim()) qs.set("result", query.result.trim());
+  if (query.from?.trim()) qs.set("from", query.from.trim());
+  if (query.to?.trim()) qs.set("to", query.to.trim());
+  const qStr = qs.toString();
+  return apiPaginated<AuditEvent>(qStr ? `/api/v2/audit-events?${qStr}` : "/api/v2/audit-events", { token });
+}
+
 /**
  * Contract-bound API helper typed directly against openapi.generated.ts (Completion Plan §6 & §7.1).
  */
@@ -231,6 +333,19 @@ export interface TenantInfo {
   region: string;
   jurisdiction_config_ref: string;
   created_at: string;
+  display_timezone?: string;
+}
+
+export async function updateTenantTimezone(
+  token: string,
+  displayTimezone: string
+): Promise<{ tenantId: string; displayTimezone: string }> {
+  return api<{ tenantId: string; displayTimezone: string }>("/api/v2/tenant-admin/settings/timezone", {
+    method: "PUT",
+    token,
+    idempotencyKey: `tz-${crypto.randomUUID()}`,
+    body: JSON.stringify({ displayTimezone })
+  });
 }
 
 export interface Organization {
@@ -1902,6 +2017,23 @@ export interface AsyncJobView {
   updatedAt: string;
 }
 
+export interface ScheduledJobSummary {
+  jobKey: string;
+  description: string;
+  intervalSeconds: number;
+  enabled: boolean;
+  state: "IDLE" | "RUNNING" | "FAILED";
+  lockedBy: string | null;
+  leaseExpiresAt: string | null;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  lastStatus: "SUCCESS" | "FAILED" | null;
+  lastDurationMs: number | null;
+  lastSummary: Record<string, number | string | boolean>;
+  errorCode: string | null;
+  requestId: string | null;
+}
+
 export interface OpsJobsOverview {
   workerId?: string;
   workerState?: string;
@@ -1914,13 +2046,15 @@ export interface OpsJobsOverview {
   lastOutboxPruneAt?: string | null;
   outboxPrunedTotal?: number;
   activeWorkers: number;
+  scheduledJobs?: ScheduledJobSummary[];
   items: Array<{
     id: string;
     outboxId?: string;
     type: string;
     state: string;
     attempts?: number;
-    lastError?: string;
+    errorCode?: string | null;
+    requestId?: string | null;
     progress?: number;
     ageSeconds?: number;
     durationMs?: number;

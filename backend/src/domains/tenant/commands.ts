@@ -107,13 +107,17 @@ export async function getTenant(args: {
 }) {
   return withTenant(args.who.tenantId, async (tx) => {
     const res = await tx.q(
-      `SELECT id, name, region, jurisdiction_config_ref, created_at FROM tenant WHERE id = $1`,
+      `SELECT id, name, region, jurisdiction_config_ref, created_at, display_timezone FROM tenant WHERE id = $1`,
       [args.who.tenantId]
     );
     if (res.rowCount === 0) {
       throw new AppError("NOT_FOUND", "Tenant not found.");
     }
-    return res.rows[0];
+    const row = res.rows[0];
+    return {
+      ...row,
+      display_timezone: row.display_timezone || "Europe/London"
+    };
   });
 }
 

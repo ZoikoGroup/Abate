@@ -13,7 +13,7 @@ import { z } from "zod";
 import { loadConfig, isHardenedEnv } from "../platform/config";
 import { toErrorResponse, AppError } from "../platform/errors";
 import { runCommand, computeRequestHash } from "../platform/command";
-import { authenticate, resolveActor, authorize, APPROVAL_ROLES } from "../domains/tenant/auth";
+import { authenticate, resolveActor, authorize, assertAdminMfa, APPROVAL_ROLES } from "../domains/tenant/auth";
 import { withTenant } from "../platform/db/with-tenant";
 import { maskSubjectIdentifier } from "../domains/support";
 import { getAiQuotaStatus } from "../domains/ai";
@@ -24,7 +24,8 @@ import {
   hashToken,
   revokeAllPrincipalSessionsTx
 } from "../platform/session-store";
-import { getHeader, parseLimit } from "./helpers";
+import { getHeader, parseLimit, parseOptionalIsoTimestamp } from "./helpers";
+import { applyCursorPagination, setPaginationHeaders, validateAllowedQueryParams } from "../platform/pagination";
 import { sendInviteEmail } from "../platform/mailer";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -131,14 +132,18 @@ function assertUuidOr404(val: string, label: string): void {
   }
 }
 
-/** Ensures caller's active role (taking dev switcher role into account in local/test) satisfies the command. */
+/** Ensures caller's active role (taking dev switcher role into account in local/test) satisfies the command and MFA in hardened envs. */
 function authorizeTenantAdmin(
   actor: { principalId: string; tenantId: string; memberships: Array<{ organization_id: string; domain_role: string }> },
   command: string,
   claimedRole: string | undefined,
-  purpose: string | undefined
+  purpose: string | undefined,
+  mfaVerified?: boolean
 ): void {
   const cfg = loadConfig();
+  if (mfaVerified !== undefined) {
+    assertAdminMfa({ mfaVerified });
+  }
   const effectiveActor = claimedRole && (cfg.appEnv === "local" || cfg.appEnv === "test")
     ? {
       ...actor,
@@ -157,12 +162,19 @@ export function registerTenantAdminRoutes(app: Express): void {
   // 1. List tenant users & effective-dated role memberships
   app.get("/api/v2/tenant-admin/users", async (req: Request, res: Response) => {
     try {
+      validateAllowedQueryParams(req, ["limit", "cursor", "active", "role"]);
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.users.read", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.users.read", who.role, who.purpose, who.mfaVerified);
+      const limit = parseLimit(req, 100, 500);
+      const activeFilter = typeof req.query.active === "string" ? req.query.active.trim().toLowerCase() : "";
+      if (activeFilter && activeFilter !== "true" && activeFilter !== "false") {
+        throw new AppError("VALIDATION", "Query parameter 'active' must be 'true' or 'false'.");
+      }
+      const roleFilter = typeof req.query.role === "string" ? req.query.role.trim().toUpperCase() : "";
 
-      const items = await withTenant(who.tenantId, async (tx) => {
-        const pRes = await tx.q(`SELECT id, tenant_id, external_subject, kind, active, deactivated_at, version FROM principal`);
+      const allItems = await withTenant(who.tenantId, async (tx) => {
+        const pRes = await tx.q(`SELECT id, tenant_id, external_subject, kind, active, deactivated_at, version FROM principal ORDER BY id ASC`);
         const mRes = await tx.q(
           `SELECT id, tenant_id, principal_id, organization_id, domain_role, valid_from, valid_to, version FROM effective_membership`
         );
@@ -200,7 +212,19 @@ export function registerTenantAdminRoutes(app: Express): void {
         });
       });
 
-      res.status(200).json({ tenantId: who.tenantId, items });
+      const filtered = allItems.filter((u: any) => {
+        if (activeFilter === "true" && !u.active) return false;
+        if (activeFilter === "false" && u.active) return false;
+        if (roleFilter && !u.memberships.some((m: any) => String(m.domainRole || "").toUpperCase() === roleFilter)) return false;
+        return true;
+      });
+      const page = applyCursorPagination(filtered, {
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
+        limit,
+        getKey: (u: any) => String(u.principalId)
+      });
+      setPaginationHeaders(res, page);
+      res.status(200).json({ tenantId: who.tenantId, items: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore });
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -211,7 +235,7 @@ export function registerTenantAdminRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.users.read", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.users.read", who.role, who.purpose, who.mfaVerified);
       const principalId = String(req.params.principalId);
       assertUuidOr404(principalId, "User");
 
@@ -255,7 +279,7 @@ export function registerTenantAdminRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.users.manage", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.users.manage", who.role, who.purpose, who.mfaVerified);
       const idempotencyKey = requireIdempotencyKey(req);
       const principalId = String(req.params.principalId);
       assertUuidOr404(principalId, "User");
@@ -321,7 +345,7 @@ export function registerTenantAdminRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.users.manage", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.users.manage", who.role, who.purpose, who.mfaVerified);
       const idempotencyKey = requireIdempotencyKey(req);
       const principalId = String(req.params.principalId);
       assertUuidOr404(principalId, "User");
@@ -382,7 +406,7 @@ export function registerTenantAdminRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.users.manage", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.users.manage", who.role, who.purpose, who.mfaVerified);
       const idempotencyKey = requireIdempotencyKey(req);
       const principalId = String(req.params.principalId);
       assertUuidOr404(principalId, "User");
@@ -435,7 +459,7 @@ export function registerTenantAdminRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.memberships.manage", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.memberships.manage", who.role, who.purpose, who.mfaVerified);
       const idempotencyKey = requireIdempotencyKey(req);
       const input = AssignTenantMembershipBody.parse(req.body);
 
@@ -553,7 +577,7 @@ export function registerTenantAdminRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.memberships.manage", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.memberships.manage", who.role, who.purpose, who.mfaVerified);
       const idempotencyKey = requireIdempotencyKey(req);
       const membershipId = String(req.params.membershipId);
       assertUuidOr404(membershipId, "Membership");
@@ -641,15 +665,18 @@ export function registerTenantAdminRoutes(app: Express): void {
   // 7. List OIDC Invitations for tenant
   app.get("/api/v2/tenant-admin/invitations", async (req: Request, res: Response) => {
     try {
+      validateAllowedQueryParams(req, ["limit", "cursor", "status"]);
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.users.read", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.users.read", who.role, who.purpose, who.mfaVerified);
+      const limit = parseLimit(req, 100, 500);
+      const statusFilter = typeof req.query.status === "string" ? req.query.status.trim().toUpperCase() : "";
 
-      const items = await withTenant(who.tenantId, async (tx) => {
+      const allItems = await withTenant(who.tenantId, async (tx) => {
         const r = await tx.q(
           `SELECT id, tenant_id, organization_id, masked_email, external_subject, domain_role, valid_from, valid_to, status, invited_by, reason, created_at, expires_at, accepted_at, revoked_at, version
            FROM tenant_invitation
-           ORDER BY created_at DESC`
+           ORDER BY created_at DESC, id DESC`
         );
         return r.rows.map((inv: any) => ({
           id: inv.id,
@@ -670,7 +697,14 @@ export function registerTenantAdminRoutes(app: Express): void {
         }));
       });
 
-      res.status(200).json({ tenantId: who.tenantId, items });
+      const filtered = statusFilter ? allItems.filter((i: any) => String(i.status || "").toUpperCase() === statusFilter) : allItems;
+      const page = applyCursorPagination(filtered, {
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
+        limit,
+        getKey: (i: any) => String(i.id)
+      });
+      setPaginationHeaders(res, page);
+      res.status(200).json({ tenantId: who.tenantId, items: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore });
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -681,7 +715,7 @@ export function registerTenantAdminRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.invitations.manage", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.invitations.manage", who.role, who.purpose, who.mfaVerified);
       const idempotencyKey = requireIdempotencyKey(req);
       const input = CreateInvitationBody.parse(req.body);
       let freshInvite = false;
@@ -835,7 +869,7 @@ export function registerTenantAdminRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.invitations.manage", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.invitations.manage", who.role, who.purpose, who.mfaVerified);
       const idempotencyKey = requireIdempotencyKey(req);
       const invitationId = String(req.params.invitationId);
       assertUuidOr404(invitationId, "Invitation");
@@ -899,7 +933,7 @@ export function registerTenantAdminRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.invitations.manage", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.invitations.manage", who.role, who.purpose, who.mfaVerified);
       const idempotencyKey = requireIdempotencyKey(req);
       const invitationId = String(req.params.invitationId);
       assertUuidOr404(invitationId, "Invitation");
@@ -1035,7 +1069,7 @@ export function registerTenantAdminRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.organization.manage", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.organization.manage", who.role, who.purpose, who.mfaVerified);
       const idempotencyKey = requireIdempotencyKey(req);
       const orgId = String(req.params.orgId);
       assertUuidOr404(orgId, "Organization");
@@ -1106,38 +1140,50 @@ export function registerTenantAdminRoutes(app: Express): void {
   // 11. Searchable Own Tenant Audit View (strictly isolated to caller's tenant)
   app.get("/api/v2/tenant-admin/audit", async (req: Request, res: Response) => {
     try {
+      validateAllowedQueryParams(req, ["limit", "cursor", "q", "command", "resourceType", "actor", "result", "from", "to"]);
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.audit.read", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.audit.read", who.role, who.purpose, who.mfaVerified);
 
       const q = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
       const commandFilter = typeof req.query.command === "string" ? req.query.command.trim().toLowerCase() : "";
       const resourceTypeFilter = typeof req.query.resourceType === "string" ? req.query.resourceType.trim().toLowerCase() : "";
+      const actorFilter = typeof req.query.actor === "string" ? req.query.actor.trim().toLowerCase() : "";
       const resultFilter = typeof req.query.result === "string" ? req.query.result.trim().toUpperCase() : "";
-      const fromTs = typeof req.query.from === "string" && req.query.from ? Date.parse(req.query.from) : null;
-      const toTs = typeof req.query.to === "string" && req.query.to ? Date.parse(req.query.to) : null;
+      const fromTs = parseOptionalIsoTimestamp(req.query.from, "from");
+      const toTs = parseOptionalIsoTimestamp(req.query.to, "to");
+      if (fromTs !== null && toTs !== null && fromTs > toTs) {
+        throw new AppError("VALIDATION", "Query parameter 'from' must not be after 'to'.");
+      }
       const limit = parseLimit(req, 100, 500);
 
-      const items = await withTenant(who.tenantId, async (tx) => {
-        const r = await tx.q(`SELECT * FROM audit_event ORDER BY occurred_at DESC LIMIT 500`);
-        return r.rows
-          .filter((evt: any) => {
-            if (commandFilter && !String(evt.command || "").toLowerCase().includes(commandFilter)) return false;
-            if (resourceTypeFilter && !String(evt.resource_type || "").toLowerCase().includes(resourceTypeFilter)) return false;
-            if (resultFilter && String(evt.result || "").toUpperCase() !== resultFilter) return false;
+      const filtered = await withTenant(who.tenantId, async (tx) => {
+        const r = await tx.q(`SELECT * FROM audit_event ORDER BY occurred_at DESC, id DESC LIMIT 1000`);
+        return r.rows.filter((evt: any) => {
+          if (commandFilter && !String(evt.command || "").toLowerCase().includes(commandFilter)) return false;
+          if (resourceTypeFilter && !String(evt.resource_type || "").toLowerCase().includes(resourceTypeFilter)) return false;
+          if (actorFilter && !String(evt.actor_id || "").toLowerCase().includes(actorFilter)) return false;
+          if (resultFilter && String(evt.result || "").toUpperCase() !== resultFilter) return false;
+          if (fromTs !== null || toTs !== null) {
             const ts = Date.parse(evt.occurred_at);
-            if (fromTs && Number.isFinite(fromTs) && ts < fromTs) return false;
-            if (toTs && Number.isFinite(toTs) && ts > toTs) return false;
-            if (q) {
-              const hay = `${evt.id} ${evt.command} ${evt.resource_type} ${evt.resource_id} ${evt.purpose} ${evt.actor_id} ${JSON.stringify(evt.evidence_refs || [])}`.toLowerCase();
-              if (!hay.includes(q)) return false;
-            }
-            return true;
-          })
-          .slice(0, limit);
+            if (fromTs !== null && (!Number.isFinite(ts) || ts < fromTs)) return false;
+            if (toTs !== null && (!Number.isFinite(ts) || ts > toTs)) return false;
+          }
+          if (q) {
+            const hay = `${evt.id} ${evt.command} ${evt.resource_type} ${evt.resource_id} ${evt.purpose} ${evt.actor_id} ${JSON.stringify(evt.evidence_refs || [])}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
       });
 
-      res.status(200).json({ tenantId: who.tenantId, items });
+      const page = applyCursorPagination(filtered, {
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
+        limit,
+        getKey: (evt: any) => String(evt.id)
+      });
+      setPaginationHeaders(res, page);
+      res.status(200).json({ tenantId: who.tenantId, items: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore });
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -1148,7 +1194,7 @@ export function registerTenantAdminRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.users.read", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.users.read", who.role, who.purpose, who.mfaVerified);
 
       const items = await withTenant(who.tenantId, async (tx) => {
         const r = await tx.q(`SELECT * FROM rights_request ORDER BY requested_at DESC LIMIT 100`);
@@ -1165,7 +1211,7 @@ export function registerTenantAdminRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorizeTenantAdmin(actor, "tenant.usage.read", who.role, who.purpose);
+      authorizeTenantAdmin(actor, "tenant.usage.read", who.role, who.purpose, who.mfaVerified);
 
       const data = await withTenant(who.tenantId, async (tx) => {
         const [aiQuota, connRes, customEntRes, quotaCfgRes] = await Promise.all([
@@ -1218,6 +1264,60 @@ export function registerTenantAdminRoutes(app: Express): void {
       });
 
       res.status(200).json(data);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // 14. Update Tenant Display Time Zone (IANA zone, en-GB display)
+  const UpdateTimezoneBody = z
+    .object({
+      displayTimezone: z.string().min(1).max(100)
+    })
+    .strict();
+
+  app.put("/api/v2/tenant-admin/settings/timezone", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorizeTenantAdmin(actor, "tenant.settings.timezone.write", who.role, who.purpose, who.mfaVerified);
+      const idempotencyKey = requireIdempotencyKey(req);
+      const input = UpdateTimezoneBody.parse(req.body);
+      const tz = input.displayTimezone.trim();
+      try {
+        new Intl.DateTimeFormat("en-GB", { timeZone: tz }).format(new Date(0));
+      } catch {
+        throw new AppError("VALIDATION", "Field 'displayTimezone' must be a valid IANA time zone identifier (e.g. 'Europe/London').");
+      }
+
+      const result = await runCommand({
+        tenantId: who.tenantId,
+        operation: "tenant.settings.timezone.write",
+        idempotencyKey,
+        requestHash: computeRequestHash({ displayTimezone: tz }),
+        actor,
+        body: async (tx) => {
+          await tx.q(`UPDATE tenant SET display_timezone = $1 WHERE id = $2`, [tz, who.tenantId]);
+          return {
+            result: {
+              tenantId: who.tenantId,
+              displayTimezone: tz
+            },
+            audit: {
+              purpose: who.purpose,
+              command: "tenant.settings.timezone.write",
+              resourceType: "tenant",
+              resourceId: who.tenantId,
+              resourceVersion: 1,
+              result: "SUCCESS" as const,
+              evidenceRefs: [`tenant:${who.tenantId}:timezone:${tz}`]
+            },
+            events: []
+          };
+        }
+      });
+
+      res.status(result.status).json(result.body);
     } catch (err) {
       toErrorResponse(err, res);
     }

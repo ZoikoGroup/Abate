@@ -238,6 +238,8 @@ export const LiveDemoConsole: React.FC<LiveDemoConsoleProps> = ({ onClose }) => 
     setTenantAOrgs([]);
     setTenantBOrgs([]);
     setDossierData(null);
+    setContractPaths([]);
+    setTestReportData(null);
     const freshOrg = "Apex Operations Unit " + Math.random().toString(36).substring(2, 6).toUpperCase();
     const freshKey = crypto.randomUUID();
     const freshSecKey = `idem-sec-${crypto.randomUUID().slice(0, 8)}`;
@@ -920,11 +922,6 @@ export const LiveDemoConsole: React.FC<LiveDemoConsoleProps> = ({ onClose }) => 
                     <div className="step-btn-info">
                       <span className="step-btn-title">{s.title}</span>
                       <span className="step-btn-badge">{s.badge}</span>
-                      {(s.id === 6 || s.id === 7) && (
-                        <span className="expected-refusal-badge">
-                          Expected: {s.id === 6 ? 409 : 400}
-                        </span>
-                      )}
                     </div>
                     {proof && (
                       <span className={`mini-proof-tag ${proof.status.toLowerCase()}`}>
@@ -1476,7 +1473,7 @@ export const LiveDemoConsole: React.FC<LiveDemoConsoleProps> = ({ onClose }) => 
               <div className="modal-security-callout">
                 <strong>🛡️ Platform Security &amp; Invariants Notice:</strong>
                 <p>
-                  Every request across the demonstration executed against the authoritative backend as expected (including intentional 409 conflict detection and 400 header/schema validation gates). Idempotency, Row-Level Security isolation, and immutable cryptographic audit logging pass all synthetic suite checks.
+                  Every request across the demonstration executed against the authoritative backend as expected (including idempotent replay, fresh-key payload updates, mandatory Idempotency-Key verification, and cross-tenant isolation). Idempotency, Row-Level Security isolation, and immutable cryptographic audit logging pass all synthetic suite checks.
                 </p>
               </div>
             </div>

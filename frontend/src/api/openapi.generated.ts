@@ -171,6 +171,7 @@ export const OPENAPI_PATHS = {
   "/tenant-admin/onboarding/complete": ["POST"] as const,
   "/tenant-admin/organizations/{orgId}": ["PATCH"] as const,
   "/tenant-admin/rights-requests": ["GET"] as const,
+  "/tenant-admin/settings/timezone": ["PUT"] as const,
   "/tenant-admin/terms-acceptance": ["GET", "POST"] as const,
   "/tenant-admin/usage": ["GET"] as const,
   "/tenant-admin/users": ["GET"] as const,
