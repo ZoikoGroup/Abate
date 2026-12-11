@@ -140,13 +140,15 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true }: B
     void Promise.all([
       fetchAiRuns(token),
       fetchKillSwitches(token),
-      fetchAiQuota(token).catch(() => null)
+      fetchAiQuota(token).catch(() => null),
+      fetchActionAttempts(token).catch(() => [])
     ])
-      .then(([rList, ksList, qStatus]) => {
+      .then(([rList, ksList, qStatus, aList]) => {
         if (cancelled) return;
         setRuns(rList);
         setKillSwitches(ksList);
         setQuota(qStatus);
+        setActionHistory(aList);
       })
       .catch((err: unknown) => {
         if (cancelled) return;

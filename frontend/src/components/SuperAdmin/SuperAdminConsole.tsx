@@ -1763,7 +1763,7 @@ export function SuperAdminConsole({
 
               {opsJobs && opsJobs.items.filter((j) => j.state === "DEAD_LETTER").length > 0 && (
                 <table className="data-table" style={{ marginBottom: "1.25rem" }}>
-                  <thead><tr><th>Dead-Letter ID</th><th>Type</th><th>Attempts</th><th>Last Error</th><th>Action</th></tr></thead>
+                  <thead><tr><th>Dead-Letter ID</th><th>Type</th><th>Attempts</th><th>Safe Error Ref</th><th>Action</th></tr></thead>
                   <tbody>
                     {opsJobs.items
                       .filter((j) => j.state === "DEAD_LETTER")
@@ -1772,7 +1772,7 @@ export function SuperAdminConsole({
                           <td className="monospace-badge">{d.id.slice(0, 12)}...</td>
                           <td>{d.type}</td>
                           <td>{d.attempts}</td>
-                          <td>{d.lastError || "—"}</td>
+                          <td className="monospace">{d.errorCode ? `${d.errorCode} (${d.requestId || "—"})` : d.requestId || "—"}</td>
                           <td>
                             <button
                               type="button"

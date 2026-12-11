@@ -61,9 +61,10 @@ const OutboxTab = lazy(() => import("./components/Tabs/OutboxTab").then((m) => (
 const AuditTab = lazy(() => import("./components/Tabs/AuditTab").then((m) => ({ default: m.AuditTab })));
 const AuditVerifierTab = lazy(() => import("./components/Tabs/AuditVerifierTab").then((m) => ({ default: m.AuditVerifierTab })));
 const TenantAdminTab = lazy(() => import("./components/Tabs/TenantAdminTab").then((m) => ({ default: m.TenantAdminTab })));
+const HelpDocsTab = lazy(() => import("./components/Tabs/HelpDocsTab").then((m) => ({ default: m.HelpDocsTab })));
 const LiveDemoConsole = lazy(() => import("./components/Demo/LiveDemoConsole").then((m) => ({ default: m.LiveDemoConsole })));
 
-type TabKey = "dashboard" | "constitutional" | "isolation" | "organizations" | "tenant_admin" | "ingestion" | "analytics" | "hazards" | "retention" | "ai" | "outcomes" | "sector" | "operations" | "outbox" | "audit" | "verifier";
+type TabKey = "dashboard" | "constitutional" | "isolation" | "organizations" | "tenant_admin" | "ingestion" | "analytics" | "hazards" | "retention" | "ai" | "outcomes" | "sector" | "operations" | "outbox" | "audit" | "verifier" | "help";
 
 const VALID_TAB_KEYS: readonly TabKey[] = [
   "dashboard",
@@ -81,7 +82,8 @@ const VALID_TAB_KEYS: readonly TabKey[] = [
   "operations",
   "outbox",
   "audit",
-  "verifier"
+  "verifier",
+  "help"
 ];
 
 function parseTabFromHash(): TabKey | null {
@@ -781,7 +783,7 @@ export default function App() {
             allowedNav={allowedNav}
             devTokenEnabled={devTokenEnabled}
             sectorProfile={sectorProfile}
-            tenantName={currentTenant?.name}
+            tenantName={tenantInfo?.name || currentTenant?.name}
             onOpenDemo={() => handleToggleDemo(true)}
           />
 
@@ -921,6 +923,8 @@ export default function App() {
               {activeTab === "audit" && (
                 <AuditTab
                   currentTenant={currentTenant}
+                  token={token}
+                  displayTimezone={tenantInfo?.display_timezone}
                   auditEvents={auditEvents}
                   onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
                 />
@@ -932,6 +936,8 @@ export default function App() {
                   token={token}
                 />
               )}
+
+              {activeTab === "help" && <HelpDocsTab />}
             </Suspense>
           </main>
         </div>

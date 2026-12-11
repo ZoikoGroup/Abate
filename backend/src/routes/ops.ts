@@ -24,6 +24,7 @@ import {
 } from "../domains/support";
 import { withTenant, withWorker, withOps, isPostgresRequired } from "../platform/db/with-tenant";
 import { getWorkerMetrics } from "../worker/daemon";
+import { listScheduledJobs } from "../worker/scheduler";
 import { getHeader, checkPgHealthSafe } from "./helpers";
 
 export function registerOpsRoutes(app: Express): void {
@@ -447,6 +448,7 @@ export function registerOpsRoutes(app: Express): void {
         };
       });
 
+      const scheduledJobs = await listScheduledJobs();
       const items = [
         ...stats.recentOutbox.map((e: any) => ({
           id: e.id,
@@ -462,7 +464,8 @@ export function registerOpsRoutes(app: Express): void {
           type: `DEAD_LETTER:${d.aggregate}`,
           state: "DEAD_LETTER",
           attempts: d.attempts,
-          lastError: d.last_error,
+          errorCode: "DEAD_LETTER_DELIVERY_FAILED",
+          requestId: `dlq-${String(d.id).slice(0, 12)}`,
           createdAt: d.failed_at
         }))
       ];
@@ -479,6 +482,7 @@ export function registerOpsRoutes(app: Express): void {
         lastOutboxPruneAt: metrics.lastOutboxPruneAt ?? null,
         outboxPrunedTotal: metrics.outboxPrunedTotal ?? 0,
         activeWorkers: metrics.state === "RUNNING" ? 1 : 0,
+        scheduledJobs,
         items
       });
     } catch (err) {
@@ -526,13 +530,15 @@ export function registerOpsRoutes(app: Express): void {
         );
         if (outboxRes.rows.length > 0) {
           const row = outboxRes.rows[0];
+          const hasFailure = Boolean(row.last_error) || row.state === "FAILED" || row.state === "DEAD_LETTER";
           return {
             id: row.id,
             tenantId: who.tenantId,
             type: `OUTBOX_${row.aggregate}`,
             state: row.state || (row.published_at ? "COMPLETED" : "PENDING"),
             attempts: row.attempts,
-            lastError: row.last_error,
+            errorCode: hasFailure ? "OUTBOX_DELIVERY_FAILED" : null,
+            requestId: hasFailure ? `job-${String(row.id).slice(0, 12)}` : null,
             refs: row.refs || [],
             createdAt: row.created_at,
             publishedAt: row.published_at
@@ -552,7 +558,8 @@ export function registerOpsRoutes(app: Express): void {
             type: `DEAD_LETTER_${row.aggregate}`,
             state: "DEAD_LETTER",
             attempts: row.attempts,
-            lastError: row.last_error,
+            errorCode: "DEAD_LETTER_DELIVERY_FAILED",
+            requestId: `dlq-${String(row.id).slice(0, 12)}`,
             refs: row.refs || [],
             createdAt: row.failed_at
           };

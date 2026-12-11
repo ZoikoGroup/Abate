@@ -27,7 +27,7 @@ import { withTenant, isPostgresRequired } from "./platform/db/with-tenant";
 import { getWorkerMetrics } from "./worker/daemon";
 import { drainOnce } from "./worker/outbox-publisher";
 import { seedTwoTenants } from "./fixtures/seed";
-import { getHeader, parseLimit, checkPgHealthSafe } from "./routes/helpers";
+import { getHeader, parseLimit, parseOptionalIsoTimestamp, checkPgHealthSafe } from "./routes/helpers";
 import { registerAuthRoutes } from "./routes/auth";
 import { registerRegistrationRoutes } from "./routes/registration";
 import { registerIngestRoutes } from "./routes/ingest";
@@ -233,6 +233,9 @@ app.get("/api/info", (_req: Request, res: Response) => {
 // The spec is static: serialize once instead of on every request
 const openApiBody = JSON.stringify(openApiSpec);
 app.get("/api/v2/contracts/openapi.json", (_req: Request, res: Response) => {
+  res.status(200).type("application/json").send(openApiBody);
+});
+app.get("/api/openapi.json", (_req: Request, res: Response) => {
   res.status(200).type("application/json").send(openApiBody);
 });
 
@@ -572,21 +575,36 @@ app.get("/api/v2/organizations/:id", async (req: Request, res: Response) => {
 // Audit events query for caller's tenant
 app.get("/api/v2/audit-events", async (req: Request, res: Response) => {
   try {
-    validateAllowedQueryParams(req, ["limit", "cursor", "command", "resourceType"]);
+    validateAllowedQueryParams(req, ["limit", "cursor", "command", "resourceType", "actor", "from", "to", "result"]);
     const who = await authenticate(getHeader(req, "authorization"));
     const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
     authorize(actor, "tenant.audit.read", { tenantId: who.tenantId }, who.purpose);
 
     // RLS scopes the audit trail to the authenticated tenant
     const auditLimit = parseLimit(req, 200, 1000);
-    const filterCommand = typeof req.query.command === "string" ? req.query.command : undefined;
-    const filterResourceType = typeof req.query.resourceType === "string" ? req.query.resourceType : undefined;
+    const filterCommand = typeof req.query.command === "string" && req.query.command.trim() ? req.query.command.trim().toLowerCase() : undefined;
+    const filterResourceType = typeof req.query.resourceType === "string" && req.query.resourceType.trim() ? req.query.resourceType.trim().toLowerCase() : undefined;
+    const filterActor = typeof req.query.actor === "string" && req.query.actor.trim() ? req.query.actor.trim().toLowerCase() : undefined;
+    const filterResult = typeof req.query.result === "string" && req.query.result.trim() ? req.query.result.trim().toUpperCase() : undefined;
+    const fromTs = parseOptionalIsoTimestamp(req.query.from, "from");
+    const toTs = parseOptionalIsoTimestamp(req.query.to, "to");
+    if (fromTs !== null && toTs !== null && fromTs > toTs) {
+      throw new AppError("VALIDATION", "Query parameter 'from' must not be after 'to'.");
+    }
+
     const rawEvents = await withTenant(who.tenantId, async (tx) =>
-      (await tx.q(`SELECT * FROM audit_event ORDER BY occurred_at DESC LIMIT 1000`)).rows
+      (await tx.q(`SELECT * FROM audit_event ORDER BY occurred_at DESC, id DESC LIMIT 1000`)).rows
     );
     const filtered = rawEvents.filter((e: any) => {
-      if (filterCommand && e.command !== filterCommand) return false;
-      if (filterResourceType && e.resource_type !== filterResourceType) return false;
+      if (filterCommand && String(e.command || "").toLowerCase() !== filterCommand) return false;
+      if (filterResourceType && String(e.resource_type || "").toLowerCase() !== filterResourceType) return false;
+      if (filterActor && !String(e.actor_id || "").toLowerCase().includes(filterActor)) return false;
+      if (filterResult && String(e.result || "").toUpperCase() !== filterResult) return false;
+      if (fromTs !== null || toTs !== null) {
+        const ts = Date.parse(e.occurred_at);
+        if (fromTs !== null && (!Number.isFinite(ts) || ts < fromTs)) return false;
+        if (toTs !== null && (!Number.isFinite(ts) || ts > toTs)) return false;
+      }
       return true;
     });
     const page = applyCursorPagination(filtered, {

@@ -149,8 +149,19 @@ export const openApiSpec = {
       get: {
         tags: ["Organizations"],
         summary: "List organizations strictly scoped to caller's tenant",
+        parameters: [
+          { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 500 } },
+          { name: "cursor", in: "query", required: false, schema: { type: "string", maxLength: 512 } }
+        ],
         responses: {
-          "200": { description: "Tenant organization hierarchy" }
+          "200": {
+            description: "Tenant organization hierarchy (sets X-Has-More and X-Next-Cursor headers)",
+            headers: {
+              "X-Has-More": { description: "Whether another cursor page is available", schema: { type: "string", enum: ["true", "false"] } },
+              "X-Next-Cursor": { description: "Opaque cursor for the next page", schema: { type: "string" } }
+            }
+          },
+          "400": { description: "Invalid limit/cursor or unsupported query parameter" }
         }
       }
     },
@@ -170,9 +181,26 @@ export const openApiSpec = {
     "/audit-events": {
       get: {
         tags: ["Audit & Outbox"],
-        summary: "Query append-only audit trail for caller's tenant",
+        summary: "Query append-only audit trail for caller's tenant with allow-listed filters and cursor pagination",
+        parameters: [
+          { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 1000 } },
+          { name: "cursor", in: "query", required: false, schema: { type: "string", maxLength: 512 } },
+          { name: "command", in: "query", required: false, schema: { type: "string" } },
+          { name: "resourceType", in: "query", required: false, schema: { type: "string" } },
+          { name: "actor", in: "query", required: false, schema: { type: "string" } },
+          { name: "result", in: "query", required: false, schema: { type: "string", enum: ["SUCCESS", "DENIED", "FAILED"] } },
+          { name: "from", in: "query", required: false, schema: { type: "string", format: "date-time" } },
+          { name: "to", in: "query", required: false, schema: { type: "string", format: "date-time" } }
+        ],
         responses: {
-          "200": { description: "Tenant audit logs" }
+          "200": {
+            description: "Tenant audit logs (sets X-Has-More and X-Next-Cursor headers)",
+            headers: {
+              "X-Has-More": { description: "Whether another cursor page is available", schema: { type: "string", enum: ["true", "false"] } },
+              "X-Next-Cursor": { description: "Opaque cursor for the next page", schema: { type: "string" } }
+            }
+          },
+          "400": { description: "Invalid filter/limit/cursor or unsupported query parameter" }
         }
       }
     },
@@ -721,9 +749,9 @@ export const openApiSpec = {
     "/ops/jobs": {
       get: {
         tags: ["Operations & Jobs"],
-        summary: "List active background workers and async queue depth (Guide §D.8)",
+        summary: "List active background workers, lease-locked scheduled jobs, and async queue depth (safe errorCode + requestId only)",
         responses: {
-          "200": { description: "Async job queue status" },
+          "200": { description: "Async job queue status and scheduledJobs metadata (lastRunAt, nextRunAt, state, safe errorCode/requestId)" },
           "401": { description: "Unauthenticated" },
           "403": { description: "Forbidden" }
         }
@@ -2143,6 +2171,21 @@ export const openApiSpec = {
         summary: "Unified tenant usage summary: AI quota remaining, entitlements, and tenant-scoped connector health",
         responses: {
           "200": { description: "TenantAdminUsageSummary" }
+        }
+      }
+    },
+    "/tenant-admin/settings/timezone": {
+      put: {
+        tags: ["Tenant Admin"],
+        summary: "Update tenant display time zone (valid IANA zone, en-GB display)",
+        parameters: [
+          { name: "Idempotency-Key", in: "header", required: true, schema: { type: "string" } }
+        ],
+        responses: {
+          "200": { description: "Updated tenant display time zone" },
+          "400": { description: "Invalid IANA time zone or missing Idempotency-Key" },
+          "401": { description: "Unauthenticated or MFA required in hardened environments" },
+          "403": { description: "Forbidden" }
         }
       }
     },

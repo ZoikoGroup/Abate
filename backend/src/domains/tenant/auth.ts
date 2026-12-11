@@ -22,6 +22,13 @@ export interface AuthenticatedIdentity {
   mfaVerified?: boolean;
 }
 
+export function assertAdminMfa(who: Pick<AuthenticatedIdentity, "mfaVerified">): void {
+  const cfg = loadConfig();
+  if (!isDevTokenEnabled(cfg) && !who.mfaVerified) {
+    throw new AppError("UNAUTHENTICATED", "Multi-factor authentication (MFA) is required for administrative access.");
+  }
+}
+
 /**
  * createDevToken: Generates signed JWT for local/test development when dev token issuance is enabled.
  */
@@ -245,6 +252,7 @@ export const PERMISSION_REGISTRY: Record<string, PermissionRule> = {
   "tenant.onboarding.manage": { allowedRoles: TENANT_ADMIN_ONLY_ROLES },
   "tenant.terms.accept": { allowedRoles: TENANT_ADMIN_ONLY_ROLES },
   "tenant.offboarding.request": { allowedRoles: TENANT_ADMIN_ONLY_ROLES },
+  "tenant.settings.timezone.write": { allowedRoles: ADMIN_ROLES },
   "connection.read": { allowedRoles: READ_ROLES },
   "connection.admin": { allowedRoles: INGEST_ROLES },
   "receipt.read": { allowedRoles: READ_ROLES },

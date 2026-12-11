@@ -34,6 +34,7 @@ import {
   placeLegalHold,
   releaseLegalHold,
   submitRightsRequest,
+  updateTenantTimezone,
   PRESET_TENANTS,
   type Organization,
   type AuditEvent,
@@ -49,6 +50,7 @@ import { StateView, type ViewState } from "../StateView";
 import { SectorPackSelector } from "../SectorPackSelector";
 import { ConfirmWithReasonDialog } from "../Admin/AdminDialogs";
 import { OnboardingWizardPanel } from "./OnboardingWizardPanel";
+import { COMMON_TIMEZONES, DEFAULT_TENANT_TIMEZONE, formatTenantDateTime } from "../../utils/datetime";
 
 interface TenantAdminTabProps {
   currentTenant: typeof PRESET_TENANTS[0];
@@ -127,6 +129,31 @@ export function TenantAdminTab({
   onRefresh
 }: TenantAdminTabProps) {
   const [section, setSection] = useState<TenantAdminSection>("users");
+  const [selectedTimezone, setSelectedTimezone] = useState<string>(DEFAULT_TENANT_TIMEZONE);
+  const [previewTimestamp] = useState<string>(() => new Date().toISOString());
+  const [savingTimezone, setSavingTimezone] = useState(false);
+
+  const handleSaveTimezone = async () => {
+    if (!token) return;
+    setSavingTimezone(true);
+    try {
+      const res = await updateTenantTimezone(token, selectedTimezone);
+      setFeedback({
+        kind: "success",
+        title: "Time Zone Updated",
+        message: `Tenant display time zone updated to ${res.displayTimezone}.`
+      });
+      await Promise.resolve(onRefresh());
+    } catch (err: unknown) {
+      setFeedback({
+        kind: "error",
+        title: "Time Zone Update Failed",
+        message: err instanceof ApiError ? `${err.message} (Request ID: ${err.requestId})` : "Failed to update time zone."
+      });
+    } finally {
+      setSavingTimezone(false);
+    }
+  };
   const [viewState, setViewState] = useState<ViewState>({ kind: "loading", message: "Loading Tenant Admin workspace..." });
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>(null);
@@ -510,7 +537,41 @@ export function TenantAdminTab({
           )}
 
           {section === "account" && (
-            <OnboardingWizardPanel token={token} mode="account" />
+            <div style={{ display: "grid", gap: "1rem" }}>
+              <section className="card" aria-labelledby="tenant-tz-heading">
+                <h3 id="tenant-tz-heading" style={{ marginTop: 0 }}>Tenant Display Time Zone (en-GB)</h3>
+                <p className="card-desc">
+                  Timestamps across the workspace are displayed in <code>en-GB</code> format with the active zone name.
+                </p>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center" }}>
+                  <label htmlFor="tenant-timezone-select" className="text-sm">
+                    Display Time Zone
+                  </label>
+                  <select
+                    id="tenant-timezone-select"
+                    className="form-input"
+                    value={selectedTimezone}
+                    onChange={(e) => setSelectedTimezone(e.target.value)}
+                  >
+                    {COMMON_TIMEZONES.map((tz) => (
+                      <option key={tz.value} value={tz.value}>{tz.label}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={savingTimezone}
+                    onClick={() => void handleSaveTimezone()}
+                  >
+                    {savingTimezone ? "Saving..." : "Save Time Zone"}
+                  </button>
+                  <span className="text-sm text-muted">
+                    Preview: <strong>{formatTenantDateTime(previewTimestamp, selectedTimezone)}</strong>
+                  </span>
+                </div>
+              </section>
+              <OnboardingWizardPanel token={token} mode="account" />
+            </div>
           )}
 
           {section === "offboarding" && (

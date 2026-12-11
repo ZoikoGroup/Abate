@@ -18,6 +18,7 @@ import {
   prunePublishedOutbox
 } from "./outbox-publisher";
 import { runScheduledRetentionPass } from "./retention-executor";
+import { runDueScheduledJobs, type ScheduledJobKey } from "./scheduler";
 
 export interface WorkerMetrics {
   workerId: string;
@@ -243,18 +244,26 @@ export async function runWorkerDaemon(opts: WorkerOptions = {}): Promise<void> {
       try {
         const result = await drainBatch(opts);
 
-        if (opts.enableRetentionExecutor && Date.now() - lastRetentionTick >= retentionIntervalMs) {
-          lastRetentionTick = Date.now();
-          const retSummary = await runScheduledRetentionPass();
-          globalMetrics.lastRetentionRunAt = retSummary.executedAt;
-          globalMetrics.retentionPurgedTotal = (globalMetrics.retentionPurgedTotal || 0) + retSummary.totalPurged;
-        }
+        const scheduledKeys: ScheduledJobKey[] = ["connector_freshness_check"];
+        if (opts.enableRetentionExecutor) scheduledKeys.push("retention_sweep");
+        if (opts.enableOutboxPrune) scheduledKeys.push("outbox_prune");
 
-        if (opts.enableOutboxPrune && Date.now() - lastOutboxPruneTick >= outboxPruneIntervalMs) {
-          lastOutboxPruneTick = Date.now();
-          await runScheduledOutboxPrunePass({
-            olderThanHours: opts.outboxPruneOlderThanHours
-          });
+        const schedTick = await runDueScheduledJobs({
+          workerId: globalMetrics.workerId,
+          jobKeys: scheduledKeys,
+          outboxPruneOlderThanHours: opts.outboxPruneOlderThanHours
+        });
+        for (const run of schedTick.executed) {
+          if (run.jobKey === "retention_sweep" && run.status === "SUCCESS") {
+            globalMetrics.lastRetentionRunAt = new Date().toISOString();
+            globalMetrics.retentionPurgedTotal =
+              (globalMetrics.retentionPurgedTotal || 0) + Number(run.summary.totalPurged || 0);
+          }
+          if (run.jobKey === "outbox_prune" && run.status === "SUCCESS") {
+            globalMetrics.lastOutboxPruneAt = new Date().toISOString();
+            globalMetrics.outboxPrunedTotal =
+              (globalMetrics.outboxPrunedTotal || 0) + Number(run.summary.pruned || 0);
+          }
         }
 
         if (result.processed > 0) {

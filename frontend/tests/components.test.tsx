@@ -9,6 +9,10 @@ import { StateView, type ViewState } from "../src/components/StateView";
 import { DashboardTab } from "../src/components/Tabs/DashboardTab";
 import { OperationsTab } from "../src/components/Tabs/OperationsTab";
 import { HazardWorkspaceCard } from "../src/components/Tabs/hazards/HazardWorkspaceCard";
+import { DataTable } from "../src/components/DataTable";
+import { AuditTab } from "../src/components/Tabs/AuditTab";
+import { HelpDocsTab } from "../src/components/Tabs/HelpDocsTab";
+import { formatTenantDateTime } from "../src/utils/datetime";
 import { getSectorVocabulary, NEUTRAL_VOCABULARY } from "../src/utils/vocabulary";
 import { BASELINE_RELEASE_ID, PRESET_TENANTS, type TenantSectorProfile } from "../src/api/client";
 
@@ -130,7 +134,7 @@ function run() {
       loading: false,
       errorMsg: null,
       devTokenEnabled: false,
-      onNavigate: () => {}
+      onNavigate: () => { }
     })
   );
   assert.ok(dashHtml.includes("Platform Dashboard"));
@@ -155,6 +159,7 @@ function run() {
       hazards: [
         {
           id: "00000000-0000-4000-a004-000000000001",
+          tenant_id: PRESET_TENANTS[0].id,
           title: "Seeded Boundary Intrusion Hazard",
           disposition: "OPEN",
           version: 1,
@@ -169,17 +174,77 @@ function run() {
       loading: false,
       newHazardTitle: "Test Hazard",
       newOriginatingReleaseId: BASELINE_RELEASE_ID,
-      onSelectHazard: () => {},
-      onChangeTitle: () => {},
-      onChangeReleaseId: () => {},
-      onCreateHazard: () => {},
-      onDraftAccepted: () => {}
+      onSelectHazard: () => { },
+      onChangeTitle: () => { },
+      onChangeReleaseId: () => { },
+      onCreateHazard: () => { },
+      onDraftAccepted: () => { }
     })
   );
   assert.ok(hazardCardHtml.includes("<h3>Hazard Workspace</h3>"), "HazardWorkspaceCard must render Hazard Workspace heading");
   assert.ok(hazardCardHtml.includes('aria-label="New hazard title"'), "HazardWorkspaceCard must expose New hazard title label");
 
-  console.log("✔ Frontend component unit tests passed (9 StateView states + 3 vocabularies + DashboardTab + OperationsTab OIDC + HazardWorkspaceCard).");
+  // 6. DataTable renders accessible caption, aria-sort, and Load more button
+  const tableHtml = renderToStaticMarkup(
+    React.createElement(DataTable<{ id: string; name: string }>, {
+      caption: "Sample Items",
+      columns: [
+        { key: "id", header: "ID", sortValue: (r) => r.id, render: (r) => r.id },
+        { key: "name", header: "Name", sortValue: (r) => r.name, render: (r) => r.name }
+      ],
+      rows: [{ id: "1", name: "Alpha" }],
+      getRowKey: (r) => r.id,
+      state: { kind: "ok" },
+      defaultSortKey: "id",
+      hasMore: true,
+      onLoadMore: () => { }
+    })
+  );
+  assert.ok(tableHtml.includes("Sample Items"), "DataTable must render accessible caption");
+  assert.ok(tableHtml.includes('aria-sort="descending"'), "DataTable must expose aria-sort on sorted column");
+  assert.ok(tableHtml.includes("Load more"), "DataTable must render Load more button when hasMore=true");
+
+  // 7. AuditTab renders filter toolbar and DataTable
+  const auditHtml = renderToStaticMarkup(
+    React.createElement(AuditTab, {
+      currentTenant: PRESET_TENANTS[0],
+      auditEvents: [
+        {
+          id: 42,
+          tenant_id: PRESET_TENANTS[0].id,
+          occurred_at: "2026-12-10T10:00:00Z",
+          actor_id: "00000000-0000-4000-a001-000000000001",
+          command: "organization.create",
+          purpose: "TENANT_ADMIN",
+          resource_type: "organization",
+          resource_id: "00000000-0000-4000-a002-000000000001",
+          resource_version: 1,
+          result: "SUCCESS",
+          evidence_refs: []
+        }
+      ],
+      onRefresh: () => { }
+    })
+  );
+  assert.ok(auditHtml.includes('aria-label="Filter by actor"'), "AuditTab must expose actor filter");
+  assert.ok(auditHtml.includes('aria-label="Filter by result"'), "AuditTab must expose result filter");
+  assert.ok(auditHtml.includes("organization.create"), "AuditTab must render audit event row");
+
+  // 8. Item 7: en-GB DST time zone formatting (GMT vs BST) with named zone
+  const winterLondon = formatTenantDateTime("2026-01-15T10:00:00Z", "Europe/London");
+  const summerLondon = formatTenantDateTime("2026-03-29T01:30:00Z", "Europe/London");
+  const utcFormatted = formatTenantDateTime("2026-03-29T01:30:00Z", "UTC");
+  assert.ok(winterLondon.includes("15/01/2026") && winterLondon.includes("10:00") && winterLondon.includes("GMT"), `Expected UK winter GMT, got: ${winterLondon}`);
+  assert.ok(summerLondon.includes("29/03/2026") && summerLondon.includes("02:30") && summerLondon.includes("BST"), `Expected UK spring-forward BST, got: ${summerLondon}`);
+  assert.ok(utcFormatted.includes("29/03/2026") && utcFormatted.includes("01:30") && utcFormatted.includes("UTC"), `Expected UTC, got: ${utcFormatted}`);
+
+  // 9. Item 8: HelpDocsTab renders Glossary, What We Never Collect, and self-hosted API Reference
+  const helpHtml = renderToStaticMarkup(React.createElement(HelpDocsTab));
+  for (const term of ["Release", "Cohort", "Suppressed", "Plane A (Risk Assurance)", "Plane B (Work-Design Outcomes)", "What We Never Collect", "/api/openapi.json"]) {
+    assert.ok(helpHtml.includes(term), `HelpDocsTab must include '${term}'`);
+  }
+
+  console.log("✔ Frontend component unit tests passed (9 StateView states + 3 vocabularies + DashboardTab + OperationsTab OIDC + HazardWorkspaceCard + DataTable + AuditTab + DST TimeZone + HelpDocsTab).");
 }
 
 run();
