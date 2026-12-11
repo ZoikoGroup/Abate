@@ -476,6 +476,94 @@ async function main() {
   );
 
   // --------------------------------------------------------------------------
+  // TEST 8b: Cohort Scoping (measurement reads only the cohort's own facts)
+  // --------------------------------------------------------------------------
+  await runTest(
+    "Cohort Scoping: release measures only the cohort's facts, and the floor applies to the people actually measured",
+    async () => {
+      const who = {
+        tenantId: tenantAId,
+        subject: "auth0|user-tenant-a-risk-owner",
+        purpose: GOLDEN_01.tenantA.defaultPurpose,
+        role: "RISK_OWNER"
+      };
+      const actor = await resolveActor(tenantAId, who.subject);
+      const conn = await registerConnection({
+        who,
+        actor,
+        input: {
+          source: "ZoikoTime",
+          contractId: "00000000-0000-4000-a005-000000000001",
+          expectedCadenceSeconds: 3600
+        },
+        idempotencyKey: `recon-scope-conn-${crypto.randomUUID()}`
+      });
+
+      const run = crypto.randomUUID().slice(0, 8);
+      const nightRefs = Array.from({ length: 10 }, (_, i) => `emp-scope-night-${run}-${i + 1}`);
+      const dayRefs = [`emp-scope-day-${run}-1`, `emp-scope-day-${run}-2`];
+      const interval = (ref: string, start: string, end: string) => ({
+        recordId: `scope-${ref}`,
+        revision: 1,
+        subjectRef: ref,
+        startUtc: start,
+        endUtc: end,
+        workTz: "UTC",
+        kind: "WORK"
+      });
+
+      const batchKey = `recon-scope-batch-${crypto.randomUUID()}`;
+      const ingest = await ingestBatch({
+        who,
+        actor,
+        batch: {
+          connectionId: conn.body.id,
+          batchId: batchKey,
+          items: [
+            // Night cohort: every minute outside 09:00-17:00 UTC
+            ...nightRefs.map((ref) => interval(ref, "2026-03-10T20:00:00Z", "2026-03-10T21:00:00Z")),
+            // Two day workers outside the night cohort: every minute inside the schedule
+            ...dayRefs.map((ref) => interval(ref, "2026-03-11T10:00:00Z", "2026-03-11T11:00:00Z"))
+          ]
+        },
+        idempotencyKey: batchKey
+      });
+      assert.strictEqual(ingest.body.accepted, 12);
+
+      const query = (cohortRef: string): SemanticQuery => ({
+        metricId: "BOUNDARY_INTRUSION_SHARE",
+        metricVersion: 1,
+        cohortRef,
+        periodStart: pStart,
+        periodEnd: pEnd,
+        releaseClass: "CLASS_B"
+      });
+
+      // (a) The night cohort's value must not be diluted by the day workers' in-schedule hours
+      const nightRes = await compileRelease(tenantAId, query(`org:scope-night-${run}`), nightRefs);
+      assert.strictEqual(nightRes.status, "RELEASED");
+      await withTenant(tenantAId, async (tx) => {
+        const row = (await tx.q("SELECT value FROM released_artifact WHERE release_id = $1", [nightRes.releaseId])).rows[0];
+        assert.strictEqual(Number(row.value), 100, "Night cohort must measure only its own facts (100% outside schedule)");
+      });
+
+      // (b) 10 members pass the membership floor, but only the 2 day workers have facts: releasing would expose them
+      const padded = [...dayRefs, ...Array.from({ length: 8 }, (_, i) => `emp-scope-nodata-${run}-${i + 1}`)];
+      const pairRes = await compileRelease(tenantAId, query(`org:scope-pair-${run}`), padded);
+      assert.strictEqual(pairRes.status, "UNAVAILABLE", "A cohort whose measured contributors are under 10 must be suppressed");
+      assert.strictEqual(pairRes.code, "NOT_AVAILABLE");
+      await withReleaseCompiler(tenantAId, async (tx) => {
+        const dec = await tx.q(
+          "SELECT outcome, reason_code FROM privacy_decision WHERE tenant_id = $1 ORDER BY decided_at DESC LIMIT 1",
+          [tenantAId]
+        );
+        assert.strictEqual(dec.rows[0].outcome, "SUPPRESSED");
+        assert.strictEqual(dec.rows[0].reason_code, "FLOOR");
+      });
+    }
+  );
+
+  // --------------------------------------------------------------------------
   // TEST 9: Phase 3 Edge-Case Lab (Approved Night Shift Across Midnight & DST)
   // --------------------------------------------------------------------------
   await runTest(
