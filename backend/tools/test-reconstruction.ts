@@ -509,7 +509,7 @@ async function main() {
         startUtc: start,
         endUtc: end,
         workTz: "UTC",
-        kind: "WORK"
+        kind: "WORK" as const
       });
 
       const batchKey = `recon-scope-batch-${crypto.randomUUID()}`;
