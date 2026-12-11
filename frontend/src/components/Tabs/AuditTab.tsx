@@ -62,7 +62,7 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
         setNextCursor(page.nextCursor);
         setHasMore(page.hasMore);
         if (!opts.append) {
-          setStatusMsg(`Loaded ${page.items.length} audit events for ${currentTenant.name}.`);
+          setStatusMsg(`Refreshed ${currentTenant.name} audit log (${page.items.length} events loaded).`);
         }
       } catch (err: unknown) {
         if (err instanceof ApiError) {
