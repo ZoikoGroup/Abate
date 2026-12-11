@@ -7,6 +7,7 @@ import { boundaryIntrusionShare } from "../measure/boundary-intrusion";
 import { Interval } from "../measure/intervals";
 import { AppError } from "../../platform/errors";
 import { isKillSwitchActive } from "../ai/kill-switch";
+import { derivePseudonym, deriveTenantPseudonymKey } from "../work/pseudonym";
 
 const cfg = loadConfig();
 
@@ -65,7 +66,7 @@ function isSubset(subset: Set<string>, superset: Set<string>): boolean {
  * Enforces:
  * 1. Tenant-wide serialization lock via advisory lock
  * 2. Idempotent equivalent query reuse
- * 3. Contributor floor (n >= 10)
+ * 3. Contributor floor (n >= 10), on the cohort and again on the people whose facts are measured
  * 4. Window minimums (28 days for Class B)
  * 5. Cross-request overlap differencing (symmetric difference >= 5)
  * 6. Parent/child residual differencing (residual >= 5)
@@ -130,6 +131,11 @@ export async function compileRelease(
 
     const memberSet = new Set(memberIds);
     const profile = DEFAULT_PRIVACY_PROFILE;
+
+    // Cohort members are source subject refs. Work facts only carry the tenant-keyed pseudonym, so derive the same
+    // pseudonym per member: the measurement then reads only this cohort's facts, never the whole tenant's.
+    const tenantPseudonymKey = deriveTenantPseudonymKey(cfg.pseudonymSecret, tenantId);
+    const cohortPseudonyms = new Set(Array.from(memberSet, (m) => derivePseudonym(tenantPseudonymKey, String(m))));
 
     // Helper to log suppression decision and return safe unavailable response
     const suppress = async (reasonCode: string): Promise<ReleaseResult> => {
@@ -197,7 +203,7 @@ export async function compileRelease(
 
     // 7. Deterministic Measurement Computation & Protected Snapshot via abate_protected_compute
     const snapshotId = crypto.randomUUID();
-    const computedMetric = await withProtectedCompute(tenantId, async (computeTx) => {
+    const computed = await withProtectedCompute(tenantId, async (computeTx) => {
       const factsRes = await computeTx.q(
         `SELECT connection_id, source_record_id, subject_pseudonym, work_tz, revision, start_at, end_at FROM work_fact_revision
          WHERE tenant_id = $1 AND kind = 'WORK' AND start_at >= $2 AND end_at <= $3`,
@@ -251,7 +257,16 @@ export async function compileRelease(
         return schedule;
       };
 
-      const latestFacts = Array.from(latestByRecord.values());
+      // Keep only this cohort's facts. Filtered after the revision dedupe, so a correction is judged on its latest revision.
+      const latestFacts = Array.from(latestByRecord.values()).filter((r: any) =>
+        cohortPseudonyms.has(String(r.subject_pseudonym))
+      );
+
+      // Contributor floor on the people actually measured: a cohort of 10 where only 2 have facts would release those 2.
+      const contributors = new Set(latestFacts.map((r: any) => String(r.subject_pseudonym))).size;
+      if (contributors > 0 && contributors < profile.contributorFloor) {
+        return { floorBreached: true as const };
+      }
       const workIntervals: Interval[] = latestFacts.map((r: any) => ({
         start: new Date(r.start_at).getTime(),
         end: new Date(r.end_at).getTime()
@@ -295,7 +310,7 @@ export async function compileRelease(
             "v1.0",
             metric.value,
             metric.quality,
-            memberSet.size,
+            contributors,
             JSON.stringify({
               source: "work_fact_revision",
               formula: "outside_schedule_minutes / total_work_minutes",
@@ -307,9 +322,13 @@ export async function compileRelease(
         );
       }
 
-      return metric;
+      return { floorBreached: false as const, metric };
     });
 
+    if (computed.floorBreached) {
+      return suppress("FLOOR");
+    }
+    const computedMetric = computed.metric;
     if (computedMetric.quality !== "VALID" || computedMetric.value === null) {
       return suppress("QUALITY");
     }
