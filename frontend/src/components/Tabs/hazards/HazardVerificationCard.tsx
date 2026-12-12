@@ -9,6 +9,8 @@ export interface HazardVerificationCardProps {
   concludeOutcome: VerificationOutcome;
   concludeResidualRisk: string;
   nextEvidenceAction?: string;
+  postReleaseId?: string;
+  onChangePostReleaseId?: (value: string) => void;
   onChangeOutcome: (value: VerificationOutcome) => void;
   onChangeResidualRisk: (value: string) => void;
   onChangeNextEvidenceAction?: (value: string) => void;
@@ -61,6 +63,8 @@ export function HazardVerificationCard({
   concludeOutcome,
   concludeResidualRisk,
   nextEvidenceAction = "",
+  postReleaseId = "",
+  onChangePostReleaseId,
   onChangeOutcome,
   onChangeResidualRisk,
   onChangeNextEvidenceAction,
@@ -145,6 +149,22 @@ export function HazardVerificationCard({
                   <option value="INCONCLUSIVE">INCONCLUSIVE (Series break or insufficient window)</option>
                 </select>
               </div>
+              {onChangePostReleaseId && (
+                <div className="form-group" style={{ marginBottom: "0.5rem" }}>
+                  <label htmlFor="hazard-conclude-post-release" className="form-label">
+                    Post-Period Release ID (required unless INCONCLUSIVE)
+                  </label>
+                  <input
+                    id="hazard-conclude-post-release"
+                    type="text"
+                    value={postReleaseId}
+                    onChange={e => onChangePostReleaseId(e.target.value)}
+                    placeholder="Released cohort result measured after implementation"
+                    className="text-control"
+                    style={{ width: "100%" }}
+                  />
+                </div>
+              )}
               <div className="form-group" style={{ marginBottom: "0.5rem" }}>
                 <label htmlFor="hazard-conclude-residual" className="form-label">Residual Risk Statement</label>
                 <input

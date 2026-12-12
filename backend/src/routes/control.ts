@@ -3,7 +3,7 @@ import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import { toErrorResponse, AppError } from "../platform/errors";
 import { loadConfig, isHardenedEnv } from "../platform/config";
-import { runCommand, computeRequestHash } from "../platform/command";
+import { runCommand, computeRequestHash, writeAudit, type Actor } from "../platform/command";
 import { authenticate, resolveActor, authorize, requireSeparationOfDuties } from "../domains/tenant/auth";
 import { withTenant, type QueryFn } from "../platform/db/with-tenant";
 import { applyCursorPagination, setPaginationHeaders, validateAllowedQueryParams } from "../platform/pagination";
@@ -35,16 +35,57 @@ export function registerControlRoutes(app: Express): void {
     return row;
   }
 
+  // A control can cycle (CLOSED -> REOPENED -> ... -> CLOSED), so it may hold several receipts and evaluations.
+  // Always read the newest one; ties go to the later row.
+  function latestRow(rows: any[], timeColumn: string): any | null {
+    let best: any = null;
+    let bestTime = -Infinity;
+    for (const r of rows) {
+      const t = r[timeColumn] ? new Date(r[timeColumn]).getTime() : -Infinity;
+      if (best === null || t >= bestTime) {
+        best = r;
+        bestTime = t;
+      }
+    }
+    return best;
+  }
+
+  // Verification evidence must be a real RELEASED Plane A cohort result of this tenant, never an arbitrary id
+  async function requireReleasedEvidence(tx: any, releaseId: string, label: string): Promise<void> {
+    let status: string | null = null;
+    try {
+      status = (await getReleaseTx(tx, releaseId, "A")).status;
+    } catch (err) {
+      if (!(err instanceof AppError && err.code === "NOT_FOUND")) throw err;
+    }
+    if (status !== "RELEASED") {
+      throw new AppError("VALIDATION", `${label} must be a RELEASED cohort result for this tenant.`);
+    }
+  }
+
+  async function auditControlCommand(
+    tx: any,
+    actor: Actor,
+    purpose: string,
+    command: string,
+    resourceType: string,
+    resourceId: string,
+    resourceVersion: number,
+    evidenceRefs: string[]
+  ): Promise<void> {
+    await writeAudit(tx, actor, { purpose, command, resourceType, resourceId, resourceVersion, result: "SUCCESS", evidenceRefs });
+  }
+
   // Helper to assemble full ControlDetailView
   async function buildControlDetailView(tx: any, control: any, role: string, isOwner: boolean): Promise<ControlDetailView> {
     const aRes = await tx.q("SELECT * FROM approval WHERE intervention_id = $1 ORDER BY approved_at DESC LIMIT 1", [control.id]);
     const latestApproval = aRes.rows[0] || null;
 
     const rRes = await tx.q("SELECT * FROM implementation_receipt WHERE intervention_id = $1", [control.id]);
-    const receipt = rRes.rows[0] || null;
+    const receipt = latestRow(rRes.rows, "recorded_at");
 
     const eRes = await tx.q("SELECT * FROM evaluation WHERE intervention_id = $1", [control.id]);
-    const evaluation = eRes.rows[0] || null;
+    const evaluation = latestRow(eRes.rows, "created_at");
 
     const allowedActions = computeAllowedActions(control.state, role, {
       isOwner,
@@ -163,6 +204,10 @@ export function registerControlRoutes(app: Express): void {
           "INSERT INTO hazard (id, tenant_id, title, owner_principal_id, originating_release_id, disposition, version) VALUES ($1, $2, $3, $4, $5, 'OPEN', 1)",
           [hazardId, who.tenantId, input.title, actor.principalId, resolvedReleaseId]
         );
+        await auditControlCommand(tx, actor, who.purpose, "hazard.create", "hazard", hazardId, 1, [
+          `hazard/${hazardId}`,
+          `release/${resolvedReleaseId}`
+        ]);
 
         return {
           id: hazardId,
@@ -485,6 +530,9 @@ export function registerControlRoutes(app: Express): void {
           throw new AppError("NOT_FOUND", "Cause not found.");
         }
         const cause = cRes.rows[0];
+        if (cause.hazard_id !== input.hazardId) {
+          throw new AppError("VALIDATION", "Cause does not belong to this hazard.");
+        }
         if (cause.status !== "REVIEWED_ACCEPTED") {
           throw new AppError("CONFLICT", "Control requires an accepted organizational cause (hasHazardAndAcceptedCause invariant).");
         }
@@ -504,6 +552,11 @@ export function registerControlRoutes(app: Express): void {
           "INSERT INTO intervention (id, tenant_id, hazard_id, cause_id, state, version, scope, objective, owner_principal_id, due_date, verification_plan, material_hash) VALUES ($1, $2, $3, $4, 'PROPOSED', 1, $5, $6, $7, $8, $9, $10)",
           [controlId, who.tenantId, input.hazardId, input.causeId, input.scope, input.objective, actor.principalId, input.dueDate, input.verificationPlan, mHash]
         );
+        await auditControlCommand(tx, actor, who.purpose, "control.create", "intervention", controlId, 1, [
+          `hazard/${input.hazardId}`,
+          `cause/${input.causeId}`,
+          `intervention/${controlId}`
+        ]);
 
         const control = await loadControl(tx, controlId);
         return await buildControlDetailView(tx, control, role, true);
@@ -561,6 +614,11 @@ export function registerControlRoutes(app: Express): void {
         if (!cleanIfMatch || Number(cleanIfMatch) !== current.version) {
           throw new AppError("CONFLICT", `Stale version conflict: Client If-Match (${ifMatch}) does not match current version (${current.version}).`);
         }
+        // An edit must not pull a control under verification or already closed back into the approval loop;
+        // a closed control goes through reopen first, so the lifecycle and its evidence stay intact.
+        if (current.state === "VERIFYING" || current.state === "CLOSED") {
+          throw new AppError("CONFLICT", `Cannot edit a control in state ${current.state}. Reopen it first.`);
+        }
 
         const scope = input.scope ?? current.scope;
         const objective = input.objective ?? current.objective;
@@ -593,6 +651,9 @@ export function registerControlRoutes(app: Express): void {
         }
 
         const updated = await loadControl(tx, current.id);
+        await auditControlCommand(tx, actor, who.purpose, hasMaterialChanged ? "control.edit.material" : "control.edit", "intervention", current.id, Number(updated.version), [
+          `intervention/${current.id}`
+        ]);
         return await buildControlDetailView(tx, updated, role, updated.owner_principal_id === actor.principalId);
       });
 
@@ -732,6 +793,10 @@ export function registerControlRoutes(app: Express): void {
         await assertApproverAuthorityValid(tx, latest, who.tenantId);
 
         await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["IMPLEMENTING", control.id]);
+        await auditControlCommand(tx, actor, who.purpose, "control.start", "intervention", control.id, Number(control.version), [
+          `intervention/${control.id}`,
+          `approval/${latest.id}`
+        ]);
         const updated = await loadControl(tx, control.id);
         return await buildControlDetailView(tx, updated, role, updated.owner_principal_id === actor.principalId);
       });
@@ -769,6 +834,9 @@ export function registerControlRoutes(app: Express): void {
           throw new AppError("CONFLICT", `Cannot reopen control in state ${control.state}. Must be CLOSED.`);
         }
         await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["REOPENED", control.id]);
+        await auditControlCommand(tx, actor, who.purpose, "control.reopen", "intervention", control.id, Number(control.version), [
+          `intervention/${control.id}`
+        ]);
         const updated = await loadControl(tx, control.id);
         return await buildControlDetailView(tx, updated, role, updated.owner_principal_id === actor.principalId);
       });
@@ -816,6 +884,10 @@ export function registerControlRoutes(app: Express): void {
         );
 
         await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["IMPLEMENTED", control.id]);
+        await auditControlCommand(tx, actor, who.purpose, "control.implementation.record", "intervention", control.id, Number(control.version), [
+          `intervention/${control.id}`,
+          `implementation_receipt/${receiptId}`
+        ]);
 
         const updated = await loadControl(tx, control.id);
         return await buildControlDetailView(tx, updated, role, updated.owner_principal_id === actor.principalId);
@@ -844,8 +916,16 @@ export function registerControlRoutes(app: Express): void {
         }
         const control = iRes.rows[0];
 
-        if (control.state !== "IMPLEMENTED" && control.state !== "APPROVED") {
-          throw new AppError("CONFLICT", `Control must be IMPLEMENTED before pinning verification plan.`);
+        // IMPLEMENTED -> VERIFYING only: pinning from APPROVED would verify a control that was never implemented
+        if (control.state !== "IMPLEMENTED") {
+          throw new AppError("CONFLICT", `Control must be IMPLEMENTED before pinning verification plan (current state ${control.state}).`);
+        }
+        await requireReleasedEvidence(tx, input.baselineReleaseId, "Baseline release");
+        if (input.postReleaseId) {
+          if (input.postReleaseId === input.baselineReleaseId) {
+            throw new AppError("VALIDATION", "Post-period release must differ from the baseline release.");
+          }
+          await requireReleasedEvidence(tx, input.postReleaseId, "Post-period release");
         }
 
         const evalId = crypto.randomUUID();
@@ -864,6 +944,11 @@ export function registerControlRoutes(app: Express): void {
         );
 
         await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["VERIFYING", control.id]);
+        await auditControlCommand(tx, actor, who.purpose, "control.verification.pin", "intervention", control.id, Number(control.version), [
+          `intervention/${control.id}`,
+          `evaluation/${evalId}`,
+          `release/${input.baselineReleaseId}`
+        ]);
 
         const updated = await loadControl(tx, control.id);
         return await buildControlDetailView(tx, updated, role, updated.owner_principal_id === actor.principalId);
@@ -897,11 +982,19 @@ export function registerControlRoutes(app: Express): void {
         }
 
         const eRes = await tx.q("SELECT * FROM evaluation WHERE intervention_id = $1", [control.id]);
-        if (!eRes.rowCount || eRes.rowCount === 0) {
+        // After a reopen the control holds the earlier, already concluded evaluation too: conclude the open one
+        const evaluation = latestRow(eRes.rows.filter((e: any) => !e.concluded_at), "created_at");
+        if (!evaluation) {
           throw new AppError("CONFLICT", "No verification plan found. Must pin plan before concluding.");
         }
-        const evaluation = eRes.rows[0];
         const effectivePostReleaseId = input.postReleaseId || evaluation.post_release_id || null;
+        if (effectivePostReleaseId) {
+          // The baseline is not post-period evidence; reusing it would "verify" a control against its own starting point
+          if (effectivePostReleaseId === evaluation.baseline_release_id) {
+            throw new AppError("VALIDATION", "Post-period release must differ from the baseline release.");
+          }
+          await requireReleasedEvidence(tx, effectivePostReleaseId, "Post-period release");
+        }
         const planObj = typeof evaluation.plan === "string"
           ? (() => { try { return JSON.parse(evaluation.plan); } catch { return {}; } })()
           : (evaluation.plan || {});
@@ -949,6 +1042,11 @@ export function registerControlRoutes(app: Express): void {
         );
 
         await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["CLOSED", control.id]);
+        await auditControlCommand(tx, actor, who.purpose, "control.verification.conclude", "intervention", control.id, Number(control.version), [
+          `intervention/${control.id}`,
+          `evaluation/${evaluation.id}`,
+          ...(effectivePostReleaseId ? [`release/${effectivePostReleaseId}`] : [])
+        ]);
 
         const updated = await loadControl(tx, control.id);
         return await buildControlDetailView(tx, updated, role, updated.owner_principal_id === actor.principalId);
@@ -975,7 +1073,7 @@ export function registerControlRoutes(app: Express): void {
 
       const ifMatch = getHeader(req, "if-match");
       const out = await withTenant(who.tenantId, async (tx) => {
-        const hRes = await tx.q("SELECT * FROM hazard WHERE id = $1 AND tenant_id = $2", [hazardId, who.tenantId]);
+        const hRes = await tx.q("SELECT * FROM hazard WHERE id = $1 AND tenant_id = $2 FOR UPDATE", [hazardId, who.tenantId]);
         if (!hRes.rowCount || hRes.rowCount === 0) {
           throw new AppError("NOT_FOUND", "Hazard not found.");
         }
@@ -993,6 +1091,9 @@ export function registerControlRoutes(app: Express): void {
         );
 
         const updated = (await tx.q("SELECT * FROM hazard WHERE id = $1 AND tenant_id = $2", [hazardId, who.tenantId])).rows[0];
+        await auditControlCommand(tx, actor, who.purpose, "hazard.disposition", "hazard", hazardId, Number(updated?.version ?? 1), [
+          `hazard/${hazardId}`
+        ]);
         return {
           ...updated,
           dispositionRationale: input.rationale,

@@ -409,9 +409,19 @@ async function main() {
       body: { kind: "MANUAL", completedOn: "2026-04-01", evidenceRefs: ["receipt:ops-cap-1"] }
     });
     assert.strictEqual(implRes.status, 201);
+    // Post-period evidence must be a separate RELEASED result (the baseline is not evidence of change)
+    const postRel = await expressCall("POST", "/api/v2/releases/query", {
+      token: riskOwnerToken,
+      body: {
+        query: { periodStart: "2026-04-01", periodEnd: "2026-04-29", releaseClass: "CLASS_B", cohortRef: `org:be007-post-${crypto.randomUUID()}` },
+        customCohortMembers: Array.from({ length: 10 }, (_, i) => `be007-post-${crypto.randomUUID()}-${i}`)
+      }
+    });
+    assert.strictEqual(postRel.status, 200, `post-period release failed: ${JSON.stringify(postRel.body)}`);
+    const postRelId = postRel.body.releaseId;
     const pinRes = await expressCall("POST", `/api/v2/controls/${ctrlId}/verification/pin`, {
       token: riskOwnerToken,
-      body: { baselineReleaseId: relId, postReleaseId: relId, direction: "DECREASE", criteria: 10, seriesBreak: false }
+      body: { baselineReleaseId: relId, postReleaseId: postRelId, direction: "DECREASE", criteria: 10, seriesBreak: false }
     });
     assert.strictEqual(pinRes.status, 201);
     const concRes = await expressCall("POST", `/api/v2/controls/${ctrlId}/verification/conclude`, {

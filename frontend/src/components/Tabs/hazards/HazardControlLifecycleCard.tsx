@@ -189,7 +189,8 @@ export function HazardControlLifecycleCard({
             )}
           </div>
 
-          {/* Material Edit Box (To demonstrate v4 cannot approve v5) */}
+          {/* Material Edit Box (To demonstrate v4 cannot approve v5); the server refuses edits under verification or once closed */}
+          {selectedControl.state !== "VERIFYING" && selectedControl.state !== "CLOSED" && (
           <div style={{ borderTop: "1px solid var(--card-border)", paddingTop: "1rem" }}>
             <div style={{ fontSize: "0.85rem", fontWeight: 700, marginBottom: "0.5rem" }}>
               Material Modification (Tests Automatic Approval Invalidation)
@@ -221,6 +222,7 @@ export function HazardControlLifecycleCard({
               Apply Material Edit (Bumps version &amp; resets approval)
             </button>
           </div>
+          )}
         </div>
       ) : (
         <div style={{ color: "var(--muted-text)", fontStyle: "italic", fontSize: "0.85rem" }}>

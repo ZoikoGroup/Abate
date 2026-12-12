@@ -135,7 +135,8 @@ export function computeAllowedActions(
       break;
 
     case "VERIFYING":
-      if (canVerify) actions.push("conclude", "reopen");
+      // reopen is only valid from CLOSED (the /reopen route refuses VERIFYING)
+      if (canVerify) actions.push("conclude");
       break;
 
     case "CLOSED":
