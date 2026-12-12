@@ -1280,6 +1280,47 @@ async function run() {
     await releaseLegalHold({ who: whoA, actor: actorA, holdId: hold.body.id, idempotencyKey: crypto.randomUUID(), input: { releaseReason: "Review test cleanup" } });
   });
 
+  // 43b. Erasure by the ID people actually have (the source key), never a silent "completed" no-op
+  await test("Review fix: GDPR erasure accepts the source employee ID, reports a no-match explicitly, and honours the purpose boundary", async () => {
+    const ref = `emp-erasure-by-ref-${crypto.randomUUID().slice(0, 8)}`;
+    const item = (recordId: string) => ({ ...workItem(recordId, 3), subjectRef: ref });
+    const r1 = `erase-ref-1-${crypto.randomUUID().slice(0, 6)}`;
+    const r2 = `erase-ref-2-${crypto.randomUUID().slice(0, 6)}`;
+    await ingestBatch({ who: whoA, actor: actorA, batch: { connectionId: connAId, batchId: `batch-erase-ref-${crypto.randomUUID()}`, items: [item(r1), item(r2)] } });
+    const pseudonym = (await factBySource(r1))!.subject_pseudonym;
+    assert.strictEqual((await subjectFacts(pseudonym)).length, 2);
+
+    // Before the fix only the HMAC pseudonym was accepted: the employee ID matched nothing and still said COMPLETED
+    const res = await requestErasure({ who: whoA, actor: actorA, input: { subjectRef: ref }, idempotencyKey: crypto.randomUUID() });
+    assert.deepStrictEqual([res.body.matched, res.body.deleted, res.body.verified], [2, 2, 2]);
+    assert.strictEqual((await subjectFacts(pseudonym)).length, 0, "Erasure by employee ID must delete the person's facts");
+
+    const miss = await requestErasure({ who: whoA, actor: actorA, input: { subjectRef: `emp-nobody-${crypto.randomUUID()}` }, idempotencyKey: crypto.randomUUID() });
+    assert.strictEqual(miss.body.matched, 0, "An ID with no data must be reported as matched 0, not as an erasure");
+
+    await assert.rejects(
+      () => requestErasure({ who: whoA, actor: actorA, input: { subjectRef: ref, subjectPseudonym: pseudonym } as any, idempotencyKey: crypto.randomUUID() }),
+      "Exactly one identifier is accepted"
+    );
+    await assert.rejects(
+      () => requestErasure({ who: whoA, actor: actorA, input: {} as any, idempotencyKey: crypto.randomUUID() }),
+      "An identifier is required"
+    );
+
+    // Prohibited purposes were not checked on Phase 5 commands
+    await assert.rejects(
+      () => requestErasure({ who: { ...whoA, purpose: "EMPLOYEE_SURVEILLANCE" }, actor: actorA, input: { subjectRef: ref }, idempotencyKey: crypto.randomUUID() }),
+      isCode("FORBIDDEN")
+    );
+    await assert.rejects(
+      () => placeLegalHold({
+        who: { ...whoA, purpose: "DISCIPLINARY_ACTION" }, actor: actorA, idempotencyKey: crypto.randomUUID(),
+        input: { dataCategory: "WORK_FACT", matterRef: "MATTER-PURPOSE", reason: "Prohibited purpose probe" }
+      }),
+      isCode("FORBIDDEN")
+    );
+  });
+
   // 44. Policy bindings resolve (prefix collision with the tenant table)
   await test("Review fix: tenant policy bindings resolve to the bound packs for each tenant", async () => {
     const appliedA = await withTenant(tenantAId, tx => resolvePolicy(tx, { tenantId: tenantAId, feature: "INTERVENTION_APPROVAL", at: new Date() }));

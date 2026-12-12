@@ -6,14 +6,17 @@ import { loadConfig } from "../../platform/config";
 import { AuthenticatedIdentity } from "../tenant/auth";
 import { RightsRequestInput, RightsRequestInputSchema } from "../../contracts/governance";
 import { holdCovers, HoldRow } from "./policy";
-import { purgeWithTombstones, requireRetentionAdmin } from "./retention";
-import { deriveTenantPseudonymKey } from "../work/pseudonym";
+import { purgeWithTombstones, finalizePurge, requireRetentionAdmin, type PurgePostCommit } from "./retention";
+import { derivePseudonym, deriveTenantPseudonymKey } from "../work/pseudonym";
 
 const cfg = loadConfig();
 
 export interface ErasureReceipt {
   requestId: string;
   status: "COMPLETED";
+  // Facts found for the subject (deleted + held). 0 means nothing is held under this identifier:
+  // usually a mistyped ID, so callers must surface it instead of reporting a successful erasure.
+  matched: number;
   deleted: number;
   verified: number;
   heldExceptions: number;
@@ -32,13 +35,17 @@ export async function requestErasure(args: {
   input: RightsRequestInput;
   idempotencyKey: string | null | undefined;
 }) {
-  requireRetentionAdmin(args.actor, "rights_request.erase");
+  requireRetentionAdmin(args.actor, "rights_request.erase", args.who.purpose);
   const input = RightsRequestInputSchema.parse(args.input);
   if (!args.idempotencyKey) {
     throw new AppError("VALIDATION", "Header 'Idempotency-Key' is required for all state-changing commands.");
   }
+  const tenantSecret = deriveTenantPseudonymKey(cfg.pseudonymSecret, args.who.tenantId);
+  // Same derivation as ingest, so an employee ID resolves to the pseudonym their facts are stored under
+  const subjectPseudonym = input.subjectRef ? derivePseudonym(tenantSecret, input.subjectRef) : input.subjectPseudonym!;
 
-  return runCommand<ErasureReceipt>({
+  let postCommit: PurgePostCommit | null = null;
+  const out = await runCommand<ErasureReceipt>({
     tenantId: args.who.tenantId,
     operation: "rights_request.erase",
     idempotencyKey: args.idempotencyKey,
@@ -47,29 +54,31 @@ export async function requestErasure(args: {
     body: async (tx) => {
       const requestId = crypto.randomUUID();
       // Filter in SQL (was: load the tenant's entire fact ledger, then filter in JS); the JS check stays as a guard
-      const facts = (await tx.q("SELECT * FROM work_fact_revision WHERE subject_pseudonym = $1", [input.subjectPseudonym])).rows
-        .filter((f: any) => f.subject_pseudonym === input.subjectPseudonym);
+      const facts = (await tx.q("SELECT * FROM work_fact_revision WHERE subject_pseudonym = $1", [subjectPseudonym])).rows
+        .filter((f: any) => f.subject_pseudonym === subjectPseudonym);
       const holds: HoldRow[] = (await tx.q("SELECT * FROM legal_hold WHERE released_at IS NULL")).rows;
 
       const held = facts.filter((f: any) => holds.some(h => holdCovers(h, "WORK_FACT", f.connection_id)));
       const toDelete = facts.filter((f: any) => !held.includes(f));
 
-      const verified = await purgeWithTombstones(tx, toDelete, {
+      const purged = await purgeWithTombstones(tx, toDelete, {
         runId: requestId,
         category: "WORK_FACT",
-        tenantSecret: deriveTenantPseudonymKey(cfg.pseudonymSecret, tx.tenantId)
+        tenantSecret
       });
+      const verified = purged.verified;
+      postCommit = purged.postCommit;
 
       const completedAt = new Date().toISOString();
       await tx.q(
         `INSERT INTO rights_request (
           id, tenant_id, subject_pseudonym, status, deleted_count, held_exceptions, requested_at, completed_at
         ) VALUES ($1, $2, $3, 'COMPLETED', $4, $5, $6, $7)`,
-        [requestId, tx.tenantId, input.subjectPseudonym, verified, held.length, completedAt, completedAt]
+        [requestId, tx.tenantId, subjectPseudonym, verified, held.length, completedAt, completedAt]
       );
 
       return {
-        result: { requestId, status: "COMPLETED", deleted: toDelete.length, verified, heldExceptions: held.length, completedAt },
+        result: { requestId, status: "COMPLETED", matched: facts.length, deleted: toDelete.length, verified, heldExceptions: held.length, completedAt },
         audit: {
           purpose: args.who.purpose,
           command: "rights_request.erase",
@@ -90,4 +99,6 @@ export async function requestErasure(args: {
       };
     }
   });
+  await finalizePurge(postCommit);
+  return out;
 }

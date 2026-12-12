@@ -78,9 +78,16 @@ export const EvidencePackageViewSchema = z.object({
 }).strict();
 export type EvidencePackageView = z.infer<typeof EvidencePackageViewSchema>;
 
+// subjectRef is the key the person is known by in the source system (e.g. their employee ID): that is
+// what a data subject and the admin handling the request actually have. The server derives the
+// tenant-scoped pseudonym from it. subjectPseudonym stays for callers that already hold the pseudonym.
 export const RightsRequestInputSchema = z.object({
-  subjectPseudonym: z.string().min(1)
-}).strict();
+  subjectRef: z.string().min(1).max(256).optional(),
+  subjectPseudonym: z.string().min(1).optional()
+}).strict().refine(
+  (v) => Boolean(v.subjectRef) !== Boolean(v.subjectPseudonym),
+  { message: "Provide exactly one of subjectRef (the person's source key, e.g. employee ID) or subjectPseudonym." }
+);
 export type RightsRequestInput = z.infer<typeof RightsRequestInputSchema>;
 
 export const RightsRequestViewSchema = z.object({

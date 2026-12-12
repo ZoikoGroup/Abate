@@ -197,12 +197,36 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
     return `Eligible ${r.eligible} = purged ${r.purged} + held ${r.held}. Verified tombstones: ${r.verified}.`;
   });
 
-  const handleSubmitRightsRequest = () => act("GDPR Art 17 rights request completed", async () => {
-    const receipt = await submitRightsRequest(rightsPseudonym.trim(), newKey(), token!);
-    setLastRightsReceipt(receipt);
-    setRightsPseudonym("");
-    return `Request ${receipt.requestId.slice(0, 8)}...: deleted ${receipt.deleted}, verified ${receipt.verified}, held exceptions ${receipt.heldExceptions}.`;
-  });
+  const handleSubmitRightsRequest = async () => {
+    if (!token) return;
+    const subjectRef = rightsPseudonym.trim();
+    setBusy(true);
+    try {
+      const receipt = await submitRightsRequest(subjectRef, newKey(), token);
+      setLastRightsReceipt(receipt);
+      setRightsPseudonym("");
+      if (receipt.matched === 0) {
+        // Never report an erasure as done when nothing was found: a mistyped ID would leave the person's data in place
+        setFeedback({
+          kind: "error",
+          title: "No work data found for this ID",
+          message: `Nothing is held under "${subjectRef}", so nothing was deleted. Check the employee ID used by the source system (request ${receipt.requestId.slice(0, 8)}... is recorded).`
+        });
+      } else {
+        setFeedback({
+          kind: "success",
+          title: "GDPR Art 17 rights request completed",
+          message: `Request ${receipt.requestId.slice(0, 8)}...: deleted ${receipt.deleted}, verified ${receipt.verified}, held exceptions ${receipt.heldExceptions}.`
+        });
+      }
+      await load();
+    } catch (err: unknown) {
+      const code = err instanceof ApiError ? err.code : "ERROR";
+      setFeedback({ kind: "error", title: `Refused [${code}]`, message: formatRetentionError(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleSeedExpired = () => act("Sample facts ingested", async () => {
     const list = connections.length > 0 ? connections : await fetchConnections(token!);
@@ -610,7 +634,7 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
           <div>
             <h3>Subject Rights Request (GDPR Art 17 Erasure)</h3>
             <p className="card-desc">
-              Hard-deletes unheld facts for a tenant-scoped subject pseudonym via tombstone verification. Facts under an active legal hold are retained and reported explicitly as held exceptions.
+              Hard-deletes unheld facts for one person via tombstone verification. Enter the ID the source system uses for them (for example their employee ID); the server derives the pseudonym. Facts under an active legal hold are retained and reported explicitly as held exceptions.
             </p>
           </div>
           <span className="badge badge-dark">GDPR ART 17</span>
@@ -618,13 +642,13 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
 
         <div className="form-grid">
           <div className="form-group">
-            <label className="form-label" htmlFor="rights-pseudonym">Subject pseudonym (tenant-scoped)</label>
+            <label className="form-label" htmlFor="rights-pseudonym">Employee ID (as used by the source system)</label>
             <input
               id="rights-pseudonym"
               className="text-control"
               value={rightsPseudonym}
               onChange={e => setRightsPseudonym(e.target.value)}
-              placeholder="e.g. pseudo_subject_001"
+              placeholder="e.g. emp-senior-analyst-049"
             />
           </div>
         </div>
@@ -643,6 +667,11 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
             Deleted: <strong>{lastRightsReceipt.deleted}</strong> ·
             Verified tombstones: <strong>{lastRightsReceipt.verified}</strong> ·
             Legal-hold exceptions retained: <strong>{lastRightsReceipt.heldExceptions}</strong>
+            {lastRightsReceipt.matched === 0 && (
+              <div style={{ marginTop: "0.35rem" }}>
+                <strong>No data was found for this ID, so nothing was deleted.</strong> Check the ID before telling the person their data is erased.
+              </div>
+            )}
           </div>
         )}
       </div>
