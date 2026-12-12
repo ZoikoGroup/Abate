@@ -276,7 +276,7 @@ export function registerAiActionRoutes(app: Express): void {
   app.get("/api/v2/ai/runs", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      authorize(await resolveActor(who.tenantId, who.subject, new Date(), who.role), "ai.run.read");
+      authorize(await resolveActor(who.tenantId, who.subject, new Date(), who.role), "ai.run.read", { tenantId: who.tenantId }, who.purpose);
       const out = await withTenant(who.tenantId, async (tx) => {
         const res = await tx.q(`SELECT * FROM ai_run WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT ${parseLimit(req, 100, 500)}`, [who.tenantId]);
         return res.rows;
@@ -291,7 +291,7 @@ export function registerAiActionRoutes(app: Express): void {
   app.get("/api/v2/ai/quota", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      authorize(await resolveActor(who.tenantId, who.subject, new Date(), who.role), "ai.run.read");
+      authorize(await resolveActor(who.tenantId, who.subject, new Date(), who.role), "ai.run.read", { tenantId: who.tenantId }, who.purpose);
       const out = await withTenant(who.tenantId, async (tx) => getAiQuotaStatus(tx));
       res.status(200).json(out);
     } catch (err) {
