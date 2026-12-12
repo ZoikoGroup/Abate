@@ -5,6 +5,7 @@ export const OPENAPI_SPEC_VERSION = "2.0.0" as const;
 export const OPENAPI_SERVER_BASE = "/api/v2" as const;
 
 export const OPENAPI_PATHS = {
+  "/account/notification-preferences": ["GET", "PUT"] as const,
   "/account/sessions": ["GET"] as const,
   "/account/sessions/{id}/revoke": ["POST"] as const,
   "/actions": ["GET"] as const,
@@ -97,6 +98,9 @@ export const OPENAPI_PATHS = {
   "/evidence-packages": ["GET", "POST"] as const,
   "/evidence-packages/{id}": ["GET"] as const,
   "/evidence-packages/{id}/verify": ["GET", "POST"] as const,
+  "/exports": ["GET", "POST"] as const,
+  "/exports/{id}/download": ["GET"] as const,
+  "/exports/{id}/download-link": ["POST"] as const,
   "/flags": ["GET", "POST"] as const,
   "/hazards": ["GET", "POST"] as const,
   "/hazards/{id}": ["GET"] as const,
@@ -116,6 +120,9 @@ export const OPENAPI_PATHS = {
   "/me": ["GET"] as const,
   "/metrics/definitions": ["GET"] as const,
   "/metrics/{id}/recalculate": ["POST"] as const,
+  "/notifications": ["GET"] as const,
+  "/notifications/read-all": ["POST"] as const,
+  "/notifications/{id}/read": ["POST"] as const,
   "/ops/ai-quota": ["GET"] as const,
   "/ops/alerts": ["GET"] as const,
   "/ops/connectors": ["GET"] as const,

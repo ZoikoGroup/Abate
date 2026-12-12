@@ -1,5 +1,6 @@
 // frontend/src/components/Navbar.tsx
 import { PRESET_TENANTS, type SystemHealth, type TenantWorkspaceItem } from "../api/client";
+import { NotificationCenter } from "./NotificationCenter";
 
 interface NavbarProps {
   currentTenantId: string;
@@ -17,6 +18,9 @@ interface NavbarProps {
   onSignOutEverywhere?: () => void;
   availableTenants?: TenantWorkspaceItem[];
   activeTenantName?: string | null;
+  token?: string | null;
+  displayTimezone?: string | null;
+  onNavigatePath?: (path: string) => void;
 }
 
 export function Navbar({
@@ -34,7 +38,10 @@ export function Navbar({
   onSignOut,
   onSignOutEverywhere,
   availableTenants = [],
-  activeTenantName = null
+  activeTenantName = null,
+  token = null,
+  displayTimezone = null,
+  onNavigatePath
 }: NavbarProps) {
   const currentTenant = PRESET_TENANTS.find(t => t.id === currentTenantId) || PRESET_TENANTS[0];
   const tenantOptions = availableTenants.length > 0
@@ -107,6 +114,11 @@ export function Navbar({
               End All Sessions
             </button>
           )}
+          <NotificationCenter
+            token={token}
+            displayTimezone={displayTimezone}
+            onNavigatePath={onNavigatePath}
+          />
           <div className={`health-indicator ${health ? "online" : "offline"}`}>
             <span className="dot" />
             <span>{health ? `Backend Connected (v${health.version})` : "Backend Disconnected"}</span>

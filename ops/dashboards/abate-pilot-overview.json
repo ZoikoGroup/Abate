@@ -1,0 +1,110 @@
+{
+  "uid": "abate-pilot-overview",
+  "title": "Zoiko Abate — Pilot Operational Overview",
+  "description": "Privacy-safe operational dashboard (zero tenant IDs, zero PII): outbox lag, queue depth, privacy-engine errors, AI cost utilization, and SLOs.",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["abate", "pilot", "sre"],
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Outbox Queue Lag (ms)",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "abate_worker_queue_lag_ms", "legendFormat": "Queue Lag (ms)" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 60000 },
+              { "color": "red", "value": 300000 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Worker Queue Depth & Dead Letters",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "abate_worker_queue_depth", "legendFormat": "Pending Queue Depth" },
+        { "refId": "B", "expr": "abate_worker_dead_letters_total", "legendFormat": "Unreplayed Dead Letters" }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Privacy Engine — Errors vs Suppressions vs Releases",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "abate_privacy_engine_errors_total", "legendFormat": "Engine Errors (alert)" },
+        { "refId": "B", "expr": "abate_privacy_suppressed_total", "legendFormat": "Normal Floor Suppressions" },
+        { "refId": "C", "expr": "abate_privacy_released_total", "legendFormat": "Released Cohorts" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "gauge",
+      "title": "AI Budget Utilization Ratio",
+      "gridPos": { "x": 12, "y": 8, "w": 6, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "abate_ai_budget_utilization_ratio", "legendFormat": "AI Budget Utilization" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 0.8 },
+              { "color": "red", "value": 1.0 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Stale Connectors & Pack Failures",
+      "gridPos": { "x": 18, "y": 8, "w": 6, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "abate_connectors_stale_total", "legendFormat": "Stale Connectors" },
+        { "refId": "B", "expr": "abate_pack_resolution_failures_total", "legendFormat": "Pack Resolution Failures" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "HTTP p95 Latency by Route Class (ms)",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "abate_http_request_duration_ms_p95", "legendFormat": "{{route_class}}" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ms" } }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "HTTP Availability, Rate Limits & Dependencies",
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "abate_http_availability_ratio", "legendFormat": "Availability Ratio" },
+        { "refId": "B", "expr": "abate_http_rate_limited_total", "legendFormat": "HTTP 429 Rate Limited" },
+        { "refId": "C", "expr": "abate_dependencies_up", "legendFormat": "Dependency Up ({{component}})" }
+      ]
+    }
+  ]
+}

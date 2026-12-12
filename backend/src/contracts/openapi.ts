@@ -2189,6 +2189,112 @@ export const openApiSpec = {
         }
       }
     },
+    "/notifications": {
+      get: {
+        tags: ["Notifications"],
+        summary: "List tenant-scoped in-app notifications for caller (IDs and links only; zero PII or below-floor counts)",
+        parameters: [
+          { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 200 } },
+          { name: "cursor", in: "query", required: false, schema: { type: "string", maxLength: 512 } },
+          { name: "unreadOnly", in: "query", required: false, schema: { type: "boolean" } }
+        ],
+        responses: {
+          "200": { description: "Paginated notifications and unreadCount" },
+          "400": { description: "Invalid query parameter" },
+          "401": { description: "Unauthenticated" }
+        }
+      }
+    },
+    "/notifications/{id}/read": {
+      post: {
+        tags: ["Notifications"],
+        summary: "Mark a single notification as read for the authenticated principal",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: {
+          "200": { description: "Notification marked read" },
+          "404": { description: "Notification not found" }
+        }
+      }
+    },
+    "/notifications/read-all": {
+      post: {
+        tags: ["Notifications"],
+        summary: "Mark all unread notifications as read for the authenticated principal",
+        responses: {
+          "200": { description: "Count of notifications marked read" }
+        }
+      }
+    },
+    "/account/notification-preferences": {
+      get: {
+        tags: ["Notifications"],
+        summary: "Read caller's per-event notification channel preferences",
+        responses: {
+          "200": { description: "Notification preferences" }
+        }
+      },
+      put: {
+        tags: ["Notifications"],
+        summary: "Update caller's per-event notification channel preferences",
+        responses: {
+          "200": { description: "Updated notification preferences" },
+          "400": { description: "Validation error" }
+        }
+      }
+    },
+    "/exports": {
+      post: {
+        tags: ["Tenant Data Export"],
+        summary: "Create a content-addressed, Merkle-verified tenant export bundle (AUDIT_LOG or EVIDENCE_PACKAGE)",
+        parameters: [
+          { name: "Idempotency-Key", in: "header", required: true, schema: { type: "string" } }
+        ],
+        responses: {
+          "201": { description: "Export artifact metadata with SHA-256 and manifestHash" },
+          "400": { description: "Validation error or missing Idempotency-Key" },
+          "403": { description: "Forbidden" }
+        }
+      },
+      get: {
+        tags: ["Tenant Data Export"],
+        summary: "List caller tenant's export artifacts (cursor-paginated)",
+        parameters: [
+          { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 200 } },
+          { name: "cursor", in: "query", required: false, schema: { type: "string", maxLength: 512 } },
+          { name: "exportType", in: "query", required: false, schema: { type: "string", enum: ["AUDIT_LOG", "EVIDENCE_PACKAGE"] } }
+        ],
+        responses: {
+          "200": { description: "Paginated export artifacts" }
+        }
+      }
+    },
+    "/exports/{id}/download-link": {
+      post: {
+        tags: ["Tenant Data Export"],
+        summary: "Re-authorize and mint a short-lived signed download link bound to tenant and object key",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: {
+          "200": { description: "Short-lived signed download URL, token, expiresAt, and SHA-256" },
+          "403": { description: "Forbidden" },
+          "404": { description: "Export artifact not found" }
+        }
+      }
+    },
+    "/exports/{id}/download": {
+      get: {
+        tags: ["Tenant Data Export"],
+        summary: "Download verified tenant export bundle using active auth plus valid short-lived signed token",
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+          { name: "token", in: "query", required: true, schema: { type: "string" } }
+        ],
+        responses: {
+          "200": { description: "Verifiable abate.evidence.v1 JSON bundle" },
+          "403": { description: "Invalid, expired, or cross-tenant signed token" },
+          "404": { description: "Export artifact not found" }
+        }
+      }
+    },
     "/tenant-admin/users/{principalId}/revoke-sessions": {
       post: {
         tags: ["Tenant Admin"],

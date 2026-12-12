@@ -1,0 +1,358 @@
+// backend/src/domains/notifications/index.ts
+// Tenant-scoped in-app notifications with strict payload-leakage guards:
+// Notifications carry IDs and deep-link paths only — never personal data,
+// employee names, pseudonyms, or counts below the privacy floor.
+
+import crypto from "node:crypto";
+import { AppError } from "../../platform/errors";
+import { withTenant, checkPgHealth } from "../../platform/db/with-tenant";
+
+export const NOTIFICATION_EVENT_TYPES = [
+  "APPROVAL_REQUESTED",
+  "CONTROL_OVERDUE",
+  "CONNECTOR_STALE",
+  "JOB_FAILED"
+] as const;
+
+export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
+export type NotificationSeverity = "INFO" | "WARNING" | "CRITICAL";
+
+export interface NotificationRecord {
+  id: string;
+  tenantId: string;
+  recipientPrincipalId: string;
+  eventType: NotificationEventType;
+  severity: NotificationSeverity;
+  title: string;
+  body: string;
+  resourceType: string | null;
+  resourceId: string | null;
+  actionPath: string | null;
+  dedupeKey: string | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface NotificationPreferenceRecord {
+  eventType: NotificationEventType;
+  inAppEnabled: boolean;
+  emailEnabled: boolean;
+  updatedAt: string | null;
+}
+
+const FORBIDDEN_PATTERNS: ReadonlyArray<{ label: string; re: RegExp }> = [
+  { label: "email address", re: /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i },
+  { label: "pseudonym token", re: /\bpsn_[a-z0-9_-]{4,}\b/i },
+  { label: "subject_ref field", re: /\bsubject_ref\b/i },
+  { label: "below-floor cohort count", re: /\b(?:n\s*=\s*[0-9]|contributors?\s*[:=]\s*[0-9]|count\s*[:=]\s*[0-9])\b/i },
+  { label: "raw payload snippet", re: /"work_fact"|"identity_map"|"message_body"/i }
+];
+
+/**
+ * Enforces the constitutional rule that notifications carry IDs and links only —
+ * zero personal data, zero pseudonyms, zero raw payloads, and zero below-floor counts.
+ */
+export function assertSafeNotificationContent(title: string, body: string): void {
+  const combined = `${title}\n${body}`;
+  if (title.length > 160 || body.length > 500) {
+    throw new AppError("VALIDATION", "Notification title/body exceeds safe operational length.");
+  }
+  for (const rule of FORBIDDEN_PATTERNS) {
+    if (rule.re.test(combined)) {
+      throw new AppError(
+        "VALIDATION",
+        `Notification content rejected by privacy guard (${rule.label} is prohibited).`
+      );
+    }
+  }
+}
+
+// In-memory store used only when PostgreSQL is offline (MEMORY_ONLY dev/unit mode)
+const memNotifications = new Map<string, NotificationRecord>();
+const memPreferences = new Map<string, NotificationPreferenceRecord>();
+
+function prefKey(tenantId: string, principalId: string, eventType: NotificationEventType): string {
+  return `${tenantId}:${principalId}:${eventType}`;
+}
+
+export function resetMemoryNotifications(): void {
+  memNotifications.clear();
+  memPreferences.clear();
+}
+
+export async function getNotificationPreferences(
+  tenantId: string,
+  principalId: string
+): Promise<NotificationPreferenceRecord[]> {
+  if (!(await checkPgHealth())) {
+    return NOTIFICATION_EVENT_TYPES.map((eventType) => {
+      const existing = memPreferences.get(prefKey(tenantId, principalId, eventType));
+      return existing ?? { eventType, inAppEnabled: true, emailEnabled: false, updatedAt: null };
+    });
+  }
+
+  return await withTenant(tenantId, async (tx) => {
+    const res = await tx.q(
+      `SELECT event_type, in_app_enabled, email_enabled, updated_at
+       FROM notification_preference
+       WHERE tenant_id = $1 AND principal_id = $2`,
+      [tenantId, principalId]
+    );
+    const byType = new Map<string, any>();
+    for (const r of res.rows) byType.set(String(r.event_type), r);
+
+    return NOTIFICATION_EVENT_TYPES.map((eventType) => {
+      const r = byType.get(eventType);
+      return {
+        eventType,
+        inAppEnabled: r ? Boolean(r.in_app_enabled) : true,
+        emailEnabled: r ? Boolean(r.email_enabled) : false,
+        updatedAt: r?.updated_at ?? null
+      };
+    });
+  });
+}
+
+export async function updateNotificationPreferences(
+  tenantId: string,
+  principalId: string,
+  updates: Array<{ eventType: NotificationEventType; inAppEnabled: boolean; emailEnabled?: boolean }>
+): Promise<NotificationPreferenceRecord[]> {
+  const nowIso = new Date().toISOString();
+
+  if (!(await checkPgHealth())) {
+    for (const u of updates) {
+      memPreferences.set(prefKey(tenantId, principalId, u.eventType), {
+        eventType: u.eventType,
+        inAppEnabled: u.inAppEnabled,
+        emailEnabled: Boolean(u.emailEnabled),
+        updatedAt: nowIso
+      });
+    }
+    return getNotificationPreferences(tenantId, principalId);
+  }
+
+  await withTenant(tenantId, async (tx) => {
+    for (const u of updates) {
+      await tx.q(
+        `INSERT INTO notification_preference (tenant_id, principal_id, event_type, in_app_enabled, email_enabled, updated_at)
+         VALUES ($1, $2, $3, $4, $5, now())
+         ON CONFLICT (tenant_id, principal_id, event_type)
+         DO UPDATE SET in_app_enabled = EXCLUDED.in_app_enabled,
+                       email_enabled = EXCLUDED.email_enabled,
+                       updated_at = now()`,
+        [tenantId, principalId, u.eventType, u.inAppEnabled, Boolean(u.emailEnabled)]
+      );
+    }
+  });
+
+  return getNotificationPreferences(tenantId, principalId);
+}
+
+export async function createNotification(input: {
+  tenantId: string;
+  recipientPrincipalId: string;
+  eventType: NotificationEventType;
+  severity?: NotificationSeverity;
+  title: string;
+  body: string;
+  resourceType?: string | null;
+  resourceId?: string | null;
+  actionPath?: string | null;
+  dedupeKey?: string | null;
+}): Promise<NotificationRecord | null> {
+  assertSafeNotificationContent(input.title, input.body);
+
+  // Respect per-principal in-app preference
+  const prefs = await getNotificationPreferences(input.tenantId, input.recipientPrincipalId);
+  const pref = prefs.find((p) => p.eventType === input.eventType);
+  if (pref && !pref.inAppEnabled) {
+    return null;
+  }
+
+  const severity: NotificationSeverity = input.severity ?? "INFO";
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+
+  if (!(await checkPgHealth())) {
+    if (input.dedupeKey) {
+      for (const existing of memNotifications.values()) {
+        if (
+          existing.tenantId === input.tenantId &&
+          existing.recipientPrincipalId === input.recipientPrincipalId &&
+          existing.dedupeKey === input.dedupeKey
+        ) {
+          return existing;
+        }
+      }
+    }
+    const rec: NotificationRecord = {
+      id,
+      tenantId: input.tenantId,
+      recipientPrincipalId: input.recipientPrincipalId,
+      eventType: input.eventType,
+      severity,
+      title: input.title,
+      body: input.body,
+      resourceType: input.resourceType ?? null,
+      resourceId: input.resourceId ?? null,
+      actionPath: input.actionPath ?? null,
+      dedupeKey: input.dedupeKey ?? null,
+      readAt: null,
+      createdAt
+    };
+    memNotifications.set(id, rec);
+    return rec;
+  }
+
+  return await withTenant(input.tenantId, async (tx) => {
+    const res = await tx.q(
+      `INSERT INTO notification (
+         id, tenant_id, recipient_principal_id, event_type, severity,
+         title, body, resource_type, resource_id, action_path, dedupe_key
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       ON CONFLICT (tenant_id, recipient_principal_id, dedupe_key) WHERE dedupe_key IS NOT NULL
+       DO NOTHING
+       RETURNING *`,
+      [
+        id,
+        input.tenantId,
+        input.recipientPrincipalId,
+        input.eventType,
+        severity,
+        input.title,
+        input.body,
+        input.resourceType ?? null,
+        input.resourceId ?? null,
+        input.actionPath ?? null,
+        input.dedupeKey ?? null
+      ]
+    );
+    if (!res.rowCount || res.rowCount === 0) return null;
+    const r = res.rows[0];
+    return {
+      id: r.id,
+      tenantId: r.tenant_id,
+      recipientPrincipalId: r.recipient_principal_id,
+      eventType: r.event_type,
+      severity: r.severity,
+      title: r.title,
+      body: r.body,
+      resourceType: r.resource_type ?? null,
+      resourceId: r.resource_id ?? null,
+      actionPath: r.action_path ?? null,
+      dedupeKey: r.dedupe_key ?? null,
+      readAt: r.read_at ?? null,
+      createdAt: r.created_at
+    };
+  });
+}
+
+export async function listNotifications(
+  tenantId: string,
+  principalId: string,
+  opts: { unreadOnly?: boolean } = {}
+): Promise<{ items: NotificationRecord[]; unreadCount: number }> {
+  if (!(await checkPgHealth())) {
+    const all = Array.from(memNotifications.values())
+      .filter((n) => n.tenantId === tenantId && n.recipientPrincipalId === principalId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+    const unreadCount = all.filter((n) => !n.readAt).length;
+    const items = opts.unreadOnly ? all.filter((n) => !n.readAt) : all;
+    return { items, unreadCount };
+  }
+
+  return await withTenant(tenantId, async (tx) => {
+    const countRes = await tx.q(
+      `SELECT count(*)::int AS cnt FROM notification
+       WHERE tenant_id = $1 AND recipient_principal_id = $2 AND read_at IS NULL`,
+      [tenantId, principalId]
+    );
+    const listRes = await tx.q(
+      opts.unreadOnly
+        ? `SELECT * FROM notification
+           WHERE tenant_id = $1 AND recipient_principal_id = $2 AND read_at IS NULL
+           ORDER BY created_at DESC, id DESC LIMIT 200`
+        : `SELECT * FROM notification
+           WHERE tenant_id = $1 AND recipient_principal_id = $2
+           ORDER BY created_at DESC, id DESC LIMIT 200`,
+      [tenantId, principalId]
+    );
+    return {
+      unreadCount: Number(countRes.rows[0]?.cnt || 0),
+      items: listRes.rows.map((r: any) => ({
+        id: r.id,
+        tenantId: r.tenant_id,
+        recipientPrincipalId: r.recipient_principal_id,
+        eventType: r.event_type,
+        severity: r.severity,
+        title: r.title,
+        body: r.body,
+        resourceType: r.resource_type ?? null,
+        resourceId: r.resource_id ?? null,
+        actionPath: r.action_path ?? null,
+        dedupeKey: r.dedupe_key ?? null,
+        readAt: r.read_at ?? null,
+        createdAt: r.created_at
+      }))
+    };
+  });
+}
+
+export async function markNotificationRead(
+  tenantId: string,
+  principalId: string,
+  notificationId: string
+): Promise<{ id: string; readAt: string }> {
+  const nowIso = new Date().toISOString();
+  if (!(await checkPgHealth())) {
+    const rec = memNotifications.get(notificationId);
+    if (!rec || rec.tenantId !== tenantId || rec.recipientPrincipalId !== principalId) {
+      throw new AppError("NOT_FOUND", "Notification not found.");
+    }
+    rec.readAt = rec.readAt || nowIso;
+    return { id: rec.id, readAt: rec.readAt };
+  }
+
+  return await withTenant(tenantId, async (tx) => {
+    const res = await tx.q(
+      `UPDATE notification
+       SET read_at = COALESCE(read_at, now())
+       WHERE id = $1 AND tenant_id = $2 AND recipient_principal_id = $3
+       RETURNING id, read_at`,
+      [notificationId, tenantId, principalId]
+    );
+    if (!res.rowCount || res.rowCount === 0) {
+      throw new AppError("NOT_FOUND", "Notification not found.");
+    }
+    return { id: res.rows[0].id, readAt: res.rows[0].read_at };
+  });
+}
+
+export async function markAllNotificationsRead(
+  tenantId: string,
+  principalId: string
+): Promise<{ updated: number }> {
+  const nowIso = new Date().toISOString();
+  if (!(await checkPgHealth())) {
+    let updated = 0;
+    for (const rec of memNotifications.values()) {
+      if (rec.tenantId === tenantId && rec.recipientPrincipalId === principalId && !rec.readAt) {
+        rec.readAt = nowIso;
+        updated++;
+      }
+    }
+    return { updated };
+  }
+
+  return await withTenant(tenantId, async (tx) => {
+    const res = await tx.q(
+      `UPDATE notification
+       SET read_at = now()
+       WHERE tenant_id = $1 AND recipient_principal_id = $2 AND read_at IS NULL`,
+      [tenantId, principalId]
+    );
+    return { updated: res.rowCount || 0 };
+  });
+}

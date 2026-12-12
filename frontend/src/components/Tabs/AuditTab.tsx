@@ -1,6 +1,14 @@
 // frontend/src/components/Tabs/AuditTab.tsx
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, fetchAuditEventsPage, type AuditEvent, PRESET_TENANTS } from "../../api/client";
+import {
+  ApiError,
+  fetchAuditEventsPage,
+  createTenantExport,
+  mintExportDownloadLink,
+  downloadSignedExportBundle,
+  type AuditEvent,
+  PRESET_TENANTS
+} from "../../api/client";
 import { DataTable, type DataTableColumn } from "../DataTable";
 import type { ViewState } from "../StateView";
 import { formatTenantDateTime } from "../../utils/datetime";
@@ -21,6 +29,7 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
   const [hasMore, setHasMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorState, setErrorState] = useState<{ message: string; requestId: string } | null>(null);
 
@@ -102,6 +111,38 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
       cancelled = true;
     };
   }, [token, currentTenant.id]);
+
+  const handleExportAuditBundle = async () => {
+    if (!token) return;
+    setExporting(true);
+    setErrorState(null);
+    try {
+      const artifact = await createTenantExport(token, "AUDIT_LOG");
+      const link = await mintExportDownloadLink(token, artifact.id);
+      const bundleText = await downloadSignedExportBundle(token, artifact.id, link.token);
+      if (typeof window !== "undefined") {
+        const blob = new Blob([bundleText], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `abate-audit-export-${artifact.id.slice(0, 8)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      setStatusMsg(`Exported signed audit bundle (SHA-256: ${artifact.sha256.slice(0, 16)}...).`);
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setErrorState({ message: err.message, requestId: err.requestId });
+      } else {
+        setErrorState({
+          message: err instanceof Error ? err.message : "Failed to export signed audit bundle.",
+          requestId: "export-error"
+        });
+      }
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const handleClearFilters = () => {
     setCommandFilter("");
@@ -210,14 +251,26 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
 
         <div className="table-header-bar">
           <h4>Tenant Audit Records ({rows.length} Loaded{hasMore ? "+" : ""})</h4>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => void loadPage({ append: false, cursor: null })}
-            disabled={refreshing}
-          >
-            {refreshing ? "Refreshing..." : "↻ Refresh Log"}
-          </button>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            {token && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => void handleExportAuditBundle()}
+                disabled={exporting}
+              >
+                {exporting ? "Exporting..." : "⬇ Export Signed Audit Bundle"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => void loadPage({ append: false, cursor: null })}
+              disabled={refreshing}
+            >
+              {refreshing ? "Refreshing..." : "↻ Refresh Log"}
+            </button>
+          </div>
         </div>
 
         {statusMsg && !errorState && (

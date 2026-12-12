@@ -28,10 +28,25 @@ import {
   recordPrivacyOutcome,
   resetPrivacyCounters,
   setAiBudgetUtilizationRatio,
-  resetOperationalSignals
+  resetOperationalSignals,
+  renderPrometheusMetrics
 } from "../src/platform/monitoring";
 import { parseLimit, parseOptionalIsoTimestamp } from "../src/routes/helpers";
 import { claimScheduledJobLease, completeScheduledJobLease, runDueScheduledJobs, listScheduledJobs } from "../src/worker/scheduler";
+import {
+  assertSafeNotificationContent,
+  createNotification,
+  listNotifications,
+  updateNotificationPreferences,
+  resetMemoryNotifications
+} from "../src/domains/notifications";
+import {
+  createTenantExportInTx,
+  mintSignedExportDownloadLink,
+  readSignedExportBundle,
+  resetMemoryExports
+} from "../src/domains/lifecycle/export-jobs";
+import { verifyEvidenceBundle } from "./verify-evidence";
 
 console.log("\x1b[36m=== Abate Task Runner: test-fast (Unit & Policy Invariants) ===\x1b[0m");
 
@@ -609,15 +624,125 @@ async function runTests() {
   });
 
   await it("Item 3 assertAdminMfa refuses unverified MFA in hardened environments and allows verified MFA", async () => {
+    const prevEnv = process.env.APP_ENV;
     const prevDisable = process.env.ABATE_DISABLE_DEV_TOKEN;
     try {
+      process.env.APP_ENV = "test";
       process.env.ABATE_DISABLE_DEV_TOKEN = "1";
       assert.throws(() => assertAdminMfa({ mfaVerified: false }), (err: any) => err?.code === "UNAUTHENTICATED");
       assert.doesNotThrow(() => assertAdminMfa({ mfaVerified: true }));
     } finally {
+      if (prevEnv === undefined) delete process.env.APP_ENV;
+      else process.env.APP_ENV = prevEnv;
       if (prevDisable === undefined) delete process.env.ABATE_DISABLE_DEV_TOKEN;
       else process.env.ABATE_DISABLE_DEV_TOKEN = prevDisable;
     }
+  });
+
+  await it("Item 5 Notifications reject PII/below-floor counts, honor preferences, and enforce tenant isolation", async () => {
+    resetMemoryNotifications();
+    assert.throws(() => assertSafeNotificationContent("Alert", "Contact alice@example.com"), (e: any) => e?.code === "VALIDATION");
+    assert.throws(() => assertSafeNotificationContent("Alert", "User psn_abcdef1234 flagged"), (e: any) => e?.code === "VALIDATION");
+    assert.throws(() => assertSafeNotificationContent("Alert", "Cohort size n=7 below floor"), (e: any) => e?.code === "VALIDATION");
+
+    const tA = GOLDEN_01.tenantA.id;
+    const tB = GOLDEN_01.tenantB.id;
+    const p1 = "00000000-0000-4000-a001-000000000001";
+    const created = await createNotification({
+      tenantId: tA,
+      recipientPrincipalId: p1,
+      eventType: "APPROVAL_REQUESTED",
+      severity: "WARNING",
+      title: "Control approval requested",
+      body: "Control CTRL-101 awaits review.",
+      actionPath: "/app/risk-assurance",
+      dedupeKey: "approval:ctrl-101"
+    });
+    assert.ok(created && created.id);
+    const listA = await listNotifications(tA, p1);
+    const listB = await listNotifications(tB, p1);
+    assert.strictEqual(listA.unreadCount, 1);
+    assert.strictEqual(listB.unreadCount, 0, "Foreign tenant must see zero notifications");
+
+    await updateNotificationPreferences(tA, p1, [{ eventType: "CONNECTOR_STALE", inAppEnabled: false }]);
+    const suppressedByPref = await createNotification({
+      tenantId: tA,
+      recipientPrincipalId: p1,
+      eventType: "CONNECTOR_STALE",
+      title: "Connector stale",
+      body: "Connector CONN-9 is stale."
+    });
+    assert.strictEqual(suppressedByPref, null, "Disabled in-app preference must suppress creation");
+  });
+
+  await it("Item 6 Tenant data export creates verifiable Merkle bundle and refuses foreign-tenant signed links", async () => {
+    resetMemoryExports();
+    const fakeTx: any = {
+      q: async () => ({
+        rows: [
+          {
+            id: 1,
+            tenant_id: GOLDEN_01.tenantA.id,
+            actor_id: "00000000-0000-4000-a001-000000000001",
+            purpose: "TENANT_ADMIN",
+            command: "organization.create",
+            resource_type: "organization",
+            resource_id: "00000000-0000-4000-a002-000000000001",
+            resource_version: 1,
+            result: "SUCCESS",
+            evidence_refs: [],
+            occurred_at: "2026-12-10T10:00:00Z"
+          }
+        ],
+        rowCount: 1
+      })
+    };
+    const artifact = await createTenantExportInTx(fakeTx, {
+      tenantId: GOLDEN_01.tenantA.id,
+      requestedBy: "00000000-0000-4000-a001-000000000001",
+      exportType: "AUDIT_LOG"
+    });
+    const link = mintSignedExportDownloadLink(artifact, 300);
+    const bytes = await readSignedExportBundle(artifact, GOLDEN_01.tenantA.id, link.token);
+    const parsedBundle = JSON.parse(bytes.toString("utf8"));
+    const verifyRes = verifyEvidenceBundle(parsedBundle);
+    assert.strictEqual(verifyRes.valid, true, `Export bundle must pass standalone verifier: ${verifyRes.errors.join("; ")}`);
+
+    // Foreign tenant must be refused fail-closed
+    await assert.rejects(
+      () => readSignedExportBundle(artifact, GOLDEN_01.tenantB.id, link.token),
+      (err: any) => err?.code === "FORBIDDEN"
+    );
+  });
+
+  await it("Item 9 Grafana pilot dashboard JSON & prometheus.yml reference live B8-safe metrics only", async () => {
+    const repoRoot = path.resolve(__dirname, "..", "..");
+    const dashRaw = fs.readFileSync(path.join(repoRoot, "ops", "dashboards", "abate-pilot-overview.json"), "utf-8");
+    const promRaw = fs.readFileSync(path.join(repoRoot, "ops", "prometheus.yml"), "utf-8");
+    const dash = JSON.parse(dashRaw);
+    assert.ok(Array.isArray(dash.panels) && dash.panels.length >= 6);
+    assert.ok(promRaw.includes("alerts.prometheus.yml") && promRaw.includes("/metrics"));
+
+    const emitted = renderPrometheusMetrics({
+      sloReport: buildSloReport([]),
+      workerMetrics: {
+        state: "RUNNING",
+        queueDepth: 1,
+        queueLagMs: 100,
+        totalProcessed: 10,
+        totalFailures: 0,
+        totalDeadLetters: 0,
+        outboxPrunedTotal: 0
+      },
+      deps: { databaseOk: true, databaseRequired: true, objectStoreOk: true, objectStoreMode: "s3" }
+    });
+    for (const panel of dash.panels) {
+      for (const target of panel.targets || []) {
+        const metricName = String(target.expr || "").trim();
+        assert.ok(emitted.includes(metricName), `Dashboard metric '${metricName}' must be emitted by renderPrometheusMetrics`);
+      }
+    }
+    assert.ok(!dashRaw.toLowerCase().includes("tenant_id"), "Dashboard must not reference tenant_id labels");
   });
 
   console.log(`\x1b[32m[SUCCESS] ${passed} fast unit and policy tests passed.\x1b[0m`);

@@ -701,6 +701,9 @@ export default function App() {
         onSignOutEverywhere={() => void handleSignOutEverywhere()}
         availableTenants={availableTenants}
         activeTenantName={tenantInfo?.name || null}
+        token={token}
+        displayTimezone={tenantInfo?.display_timezone || null}
+        onNavigatePath={handleNavigatePath}
       />
 
       {authView === "request_demo" ? (
