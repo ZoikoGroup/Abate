@@ -776,6 +776,144 @@ async function main() {
     }
   });
 
+  // Test 18: Accepting an AI-drafted control honours the accepted-cause invariant; actions fail closed on an
+  // approver whose memberships ended; FAILED/BLOCKED attempts can be re-proposed (UNKNOWN_OUTCOME cannot)
+  await runTest("Test 18: AI control accept needs this hazard's accepted cause; ended approver blocks actions; dead attempts are re-proposable", async () => {
+    const baseRel = "00000000-0000-4000-a003-000000000001";
+    const newHazard = async (title: string, acceptCause: boolean) => {
+      const hz = await expressCall("POST", "/api/v2/hazards", { token: tokenA, body: { title, originatingReleaseId: baseRel } });
+      assert.strictEqual(hz.status, 201);
+      const cause = await expressCall("POST", `/api/v2/hazards/${hz.body.id}/causes`, { token: tokenA, body: { statement: `Cause for ${title}` } });
+      if (acceptCause) {
+        await expressCall("POST", `/api/v2/hazards/${hz.body.id}/causes/${cause.body.id}/review`, { token: tokenA, body: { status: "REVIEWED_ACCEPTED" } });
+      }
+      return { hazardId: hz.body.id as string, causeId: cause.body.id as string };
+    };
+    const draftControlRun = async (hazardId: string): Promise<string> => {
+      const run = await withTenant(tenantAId, async (tx) =>
+        runAiUseCase(tx, actorA, "draft_control", {
+          contextRefs: [{ type: "RELEASE", id: baseRel }],
+          question: "Draft workplace risk controls for hazard"
+        })
+      );
+      assert.strictEqual(run.status, "PROPOSED", `draft_control run must be PROPOSED (got ${run.status})`);
+      return run.id;
+    };
+    const runStatus = async (runId: string) =>
+      withTenant(tenantAId, async (tx) => (await tx.q("SELECT status FROM ai_run WHERE id = $1 AND tenant_id = $2", [runId, tenantAId])).rows[0]?.status);
+
+    // (1) No accepted cause: refused and the run stays PROPOSED (it used to report ACCEPTED with no control)
+    const noCause = await newHazard("AI accept without accepted cause", false);
+    const run1 = await draftControlRun(noCause.hazardId);
+    const refused = await expressCall("POST", `/api/v2/ai/runs/${run1}/accept`, { token: tokenA, body: { hazardId: noCause.hazardId } });
+    assert.strictEqual(refused.status, 409, `Accept without an accepted cause must be refused (got ${refused.status})`);
+    assert.strictEqual(await runStatus(run1), "PROPOSED");
+
+    // (2) A cause accepted under another hazard is refused
+    const other = await newHazard("AI accept other hazard", true);
+    const target = await newHazard("AI accept target hazard", true);
+    const run2 = await draftControlRun(target.hazardId);
+    const foreign = await expressCall("POST", `/api/v2/ai/runs/${run2}/accept`, {
+      token: tokenA,
+      body: { hazardId: target.hazardId, causeId: other.causeId }
+    });
+    assert.strictEqual(foreign.status, 409, `Foreign cause must be refused (got ${foreign.status})`);
+
+    // (3) This hazard's accepted cause: a real PROPOSED control is created (verification_plan is NOT NULL)
+    const ok = await expressCall("POST", `/api/v2/ai/runs/${run2}/accept`, { token: tokenA, body: { hazardId: target.hazardId } });
+    assert.strictEqual(ok.status, 200, `Accept must succeed: ${JSON.stringify(ok.body)}`);
+    assert.ok(ok.body.createdResourceId, "Accepting an AI-drafted control must create the control");
+    const created = await expressCall("GET", `/api/v2/controls/${ok.body.createdResourceId}`, { token: tokenA });
+    assert.strictEqual(created.status, 200);
+    assert.strictEqual(created.body.state, "PROPOSED");
+    assert.strictEqual(created.body.causeId, target.causeId);
+
+    // (4) Approver with no active membership left: actions are blocked (the check used to be skipped)
+    const ctrl = await expressCall("POST", "/api/v2/controls", {
+      token: tokenA,
+      body: {
+        hazardId: target.hazardId, causeId: target.causeId, scope: "Action scope", objective: "Action objective",
+        dueDate: "2026-07-01", verificationPlan: { direction: "DECREASE", criteria: 10 }
+      }
+    });
+    const approve = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/approve`, { token: tokenA, headers: { "if-match": "1" }, body: {} });
+    assert.strictEqual(approve.status, 200);
+    const control = await withTenant(tenantAId, async (tx) =>
+      (await tx.q("SELECT * FROM intervention WHERE id = $1", [ctrl.body.id])).rows.find((r: any) => r.id === ctrl.body.id)
+    );
+    const departedApprover = crypto.randomUUID();
+    const departedApproval = crypto.randomUUID();
+    await withTenant(tenantAId, async (tx) => {
+      await tx.q(`INSERT INTO principal (id, tenant_id, external_subject, kind) VALUES ($1, $2, $3, $4)`, [departedApprover, tenantAId, `auth0|departed-${departedApprover}`, "USER"]);
+      await tx.q(
+        "INSERT INTO approval (id, tenant_id, intervention_id, approved_version, approved_material_hash, approver_principal_id, authority_ref, policy_resolution) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        [departedApproval, tenantAId, control.id, control.version, control.material_hash, departedApprover, "TEST-DEPARTED", JSON.stringify({})]
+      );
+    });
+    const blockedProposal = await expressCall("POST", "/api/v2/actions/proposals", {
+      token: tokenA,
+      body: { tool: "ticket_notification", target: "ops-team", params: { message: "Departed approver" }, resourceVersion: 1, approvalRef: departedApproval }
+    });
+    assert.strictEqual(blockedProposal.status, 403, `An approver with no active membership must not authorise actions (got ${blockedProposal.status})`);
+
+    // (5) FAILED attempt is re-proposable: a fresh attempt with a new provider key, dispatchable once
+    const liveApproval = await withTenant(tenantAId, async (tx) =>
+      (await tx.q("SELECT id FROM approval WHERE intervention_id = $1", [control.id])).rows
+        .find((a: any) => a.id !== departedApproval)?.id
+    );
+    assert.ok(liveApproval, "The control's own approval must be found");
+    const toolName = "fails_once_tool";
+    let sends = 0;
+    toolProviders[toolName] = {
+      async send() {
+        sends++;
+        if (sends === 1) throw new Error("PROVIDER_REJECTED: invalid channel");
+        return { messageId: "msg-second-try", status: "DELIVERED" };
+      }
+    };
+    try {
+      const params = { message: "Retry after explicit failure" };
+      const first = await withTenant(tenantAId, async (tx) =>
+        createActionAttempt(tx, { tool: toolName, target: "risk-team", params, resourceVersion: 1, approvalRef: liveApproval })
+      );
+      const res1 = await dispatchAttempt(tenantAId, first.id, params);
+      assert.strictEqual(res1.state, "FAILED");
+
+      const second = await withTenant(tenantAId, async (tx) =>
+        createActionAttempt(tx, { tool: toolName, target: "risk-team", params, resourceVersion: 1, approvalRef: liveApproval })
+      );
+      assert.notStrictEqual(second.id, first.id, "Re-proposing a FAILED attempt must open a new attempt");
+      assert.notStrictEqual(second.effectKey, first.effectKey, "The new attempt needs its own provider idempotency key");
+      const res2 = await dispatchAttempt(tenantAId, second.id, params);
+      assert.strictEqual(res2.state, "SUCCEEDED");
+
+      const again = await withTenant(tenantAId, async (tx) =>
+        createActionAttempt(tx, { tool: toolName, target: "risk-team", params, resourceVersion: 1, approvalRef: liveApproval })
+      );
+      assert.strictEqual(again.id, second.id, "A SUCCEEDED effect is deduplicated, never re-sent");
+      assert.strictEqual(sends, 2);
+    } finally {
+      delete toolProviders[toolName];
+    }
+
+    // (6) UNKNOWN_OUTCOME is never superseded by a re-proposal: it must be reconciled first
+    const unknownTool = "unknown_outcome_tool";
+    toolProviders[unknownTool] = { async send() { throw new Error("ETIMEDOUT: no answer"); } };
+    try {
+      const params = { message: "Unknown outcome" };
+      const u1 = await withTenant(tenantAId, async (tx) =>
+        createActionAttempt(tx, { tool: unknownTool, target: "risk-team", params, resourceVersion: 1, approvalRef: liveApproval })
+      );
+      assert.strictEqual((await dispatchAttempt(tenantAId, u1.id, params)).state, "UNKNOWN_OUTCOME");
+      const u2 = await withTenant(tenantAId, async (tx) =>
+        createActionAttempt(tx, { tool: unknownTool, target: "risk-team", params, resourceVersion: 1, approvalRef: liveApproval })
+      );
+      assert.strictEqual(u2.id, u1.id, "UNKNOWN_OUTCOME must not be bypassed by re-proposing");
+    } finally {
+      delete toolProviders[unknownTool];
+    }
+  });
+
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);
   console.log(`\n\x1b[32m[SUCCESS] Completed Phase 6 Bounded AI & Safety Test Suite: ${passed}/${total} tests passed.\x1b[0m\n`);
 }

@@ -783,6 +783,11 @@ export class MemoryClient {
       if (tId) {
         rows = rows.filter(m => m.tenant_id === tId);
       }
+      // Filter by principal_id like PostgreSQL does: without it, an approver-authority check saw every
+      // membership in the tenant and passed for anyone
+      if (/WHERE\s+PRINCIPAL_ID\s*=\s*\$1/.test(upper) && params.length > 0) {
+        rows = rows.filter(m => m.principal_id === params[0]);
+      }
       // Filter by organization_id if requested
       if (upper.includes("ORGANIZATION_ID =") && params.length >= 2) {
         const orgId = params.length >= 3 ? params[1] : params[0];

@@ -41,13 +41,16 @@ export const toolProviders: Record<string, ToolSender> = {
 };
 
 const LEASE_MS = 30000;
+// Terminal states in which nothing reached the provider, so a fresh attempt is safe
+const RE_PROPOSABLE_STATES = ["FAILED", "BLOCKED"];
+const MAX_REPROPOSALS = 20;
 const PROVIDER_TIMEOUT_MS = 8000;
 
 // External effects are owned by the people accountable for the control
 const ACTION_ROLES = ["RISK_OWNER", "CONTROL_OWNER"];
 
-function requireActionRole(actor: Actor, command: string): void {
-  authorize(actor, command);
+function requireActionRole(actor: Actor, command: string, purpose?: string): void {
+  authorize(actor, command, { tenantId: actor.tenantId }, purpose);
   if (!actor.memberships.some(m => ACTION_ROLES.includes(m.domain_role))) {
     throw new AppError("FORBIDDEN", "Only a Risk Owner or Control Owner may propose or dispatch external actions.");
   }
@@ -105,6 +108,13 @@ export async function approvalProblem(tx: Tx, approvalRef: string | null | undef
       if (!stillAuthorized) {
         return "Approver authority changed since approval; fresh approval is required.";
       }
+    } else {
+      // No active membership at all used to skip the check (fail open). Like the Phase 4 guard, a real approver
+      // whose memberships have all ended no longer authorises anything.
+      const pRes = await tx.q("SELECT id, active FROM principal WHERE id = $1", [approval.approver_principal_id]);
+      if (pRes.rows.some((p: any) => p.id === approval.approver_principal_id)) {
+        return "Approver membership ended since approval; fresh approval is required.";
+      }
     }
   }
   return null;
@@ -129,15 +139,27 @@ export async function createActionAttempt(
   }
 ): Promise<ActionAttemptView> {
   const paramHash = paramHashOf(args.params);
-  const effectKey = `effect:${tx.tenantId}:${args.tool}:${args.target}:${args.resourceVersion}:${paramHash}`;
+  const baseKey = `effect:${tx.tenantId}:${args.tool}:${args.target}:${args.resourceVersion}:${paramHash}`;
 
-  // Same effect proposed again resolves to the existing attempt (stable provider idempotency key)
-  const existing = await tx.q(
-    "SELECT * FROM action_attempt WHERE tenant_id = $1 AND effect_key = $2",
-    [tx.tenantId, effectKey]
-  );
-  if (existing.rowCount && existing.rowCount > 0) {
-    return toView(existing.rows[0]);
+  // Same effect proposed again resolves to the existing attempt (stable provider idempotency key). An attempt
+  // that ended FAILED or BLOCKED sent nothing (or the provider confirmed it did not execute), so re-proposing it
+  // opens the next attempt in the chain (base, base#2, ...) instead of returning the dead one, which could never
+  // be dispatched again. UNKNOWN_OUTCOME is never superseded: it must be reconciled first.
+  let effectKey = baseKey;
+  for (let n = 2; n <= MAX_REPROPOSALS + 1; n++) {
+    const existing = await tx.q(
+      "SELECT * FROM action_attempt WHERE tenant_id = $1 AND effect_key = $2",
+      [tx.tenantId, effectKey]
+    );
+    const row = existing.rows.find((r: any) => r.effect_key === effectKey);
+    if (!row) break;
+    if (!RE_PROPOSABLE_STATES.includes(row.state)) {
+      return toView(row);
+    }
+    effectKey = `${baseKey}#${n}`;
+    if (n === MAX_REPROPOSALS + 1) {
+      throw new AppError("CONFLICT", "This action has failed too many times; investigate before proposing it again.");
+    }
   }
 
   const row = {
@@ -172,7 +194,7 @@ export async function proposeAction(args: {
   input: ActionProposalInput;
   runId?: string;
 }): Promise<{ attempt: ActionAttemptView; grantToken: string }> {
-  requireActionRole(args.actor, "action.propose");
+  requireActionRole(args.actor, "action.propose", args.who.purpose);
   const input = ActionProposalInput.parse(args.input);
 
   const attempt = await withTenant(args.who.tenantId, async (tx) => {
@@ -191,7 +213,8 @@ export async function proposeAction(args: {
     paramHash: attempt.paramHash,
     target: attempt.target,
     resourceVersion: attempt.resourceVersion,
-    approvalRef: input.approvalRef
+    // Bind the grant to the approval the attempt actually carries (dispatch verifies against the stored attempt)
+    approvalRef: attempt.approvalRef ?? input.approvalRef
   });
 
   return { attempt, grantToken };
@@ -304,7 +327,7 @@ export async function dispatchAction(args: {
   attemptId: string;
   input: ActionDispatchInput;
 }): Promise<DispatchResult> {
-  requireActionRole(args.actor, "action.dispatch");
+  requireActionRole(args.actor, "action.dispatch", args.who.purpose);
   const input = ActionDispatchInput.parse(args.input);
   if (!input.grantToken) {
     throw new AppError("FORBIDDEN", "Action dispatch requires a signed action grant token.");

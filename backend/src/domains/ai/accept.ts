@@ -58,36 +58,49 @@ export async function acceptAiRun(
   let createdResourceId: string | undefined = undefined;
   const rawOutput = typeof run.output === "string" ? JSON.parse(run.output) : run.output;
 
+  if (options?.hazardId) {
+    const hRes = await tx.q("SELECT id FROM hazard WHERE id = $1 AND tenant_id = $2", [options.hazardId, tx.tenantId]);
+    if (!hRes.rows.some((h: any) => h.id === options.hazardId)) {
+      throw new AppError("NOT_FOUND", "Hazard not found.");
+    }
+  }
+
   if (options && options.hazardId && run.use_case_key === "draft_control") {
     const scope = options.controlScope || rawOutput?.title || "AI-drafted organizational work-design control";
     const objective = options.controlObjective || rawOutput?.claims?.[0]?.text || "Reduce systemic workload friction";
     const dueDate = options.dueDate || new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
-    let causeId = options.causeId;
-    if (!causeId) {
-      const cRes = await tx.q(
-        "SELECT id FROM cause WHERE hazard_id = $1 AND tenant_id = $2 AND status = 'ACCEPTED' LIMIT 1",
-        [options.hazardId, tx.tenantId]
+    // Same invariant as POST /controls (hasHazardAndAcceptedCause): the cause must be this hazard's and accepted.
+    // The lookup used status 'ACCEPTED', which the schema never allows (REVIEWED_ACCEPTED), so it never matched.
+    const cRes = await tx.q("SELECT * FROM cause WHERE hazard_id = $1 AND tenant_id = $2", [options.hazardId, tx.tenantId]);
+    const accepted = cRes.rows.filter((c: any) => c.hazard_id === options.hazardId && c.status === "REVIEWED_ACCEPTED");
+    const cause = options.causeId ? accepted.find((c: any) => c.id === options.causeId) : accepted[0];
+    if (!cause) {
+      // Throwing rolls the accept back: the run stays PROPOSED instead of reporting ACCEPTED with no control
+      throw new AppError(
+        "CONFLICT",
+        options.causeId
+          ? "The cause must belong to this hazard and be accepted before an AI-drafted control can be created."
+          : "This hazard has no accepted cause; accept a cause before creating an AI-drafted control."
       );
-      causeId = cRes.rows[0]?.id;
     }
-    if (causeId) {
-      const controlId = crypto.randomUUID();
-      const mHash = materialHash({
-        hazardId: options.hazardId,
-        causeId,
-        scope,
-        objective,
-        ownerPrincipalId: actor.principalId,
-        dueDate,
-        verificationPlan: null
-      });
-      await tx.q(
-        `INSERT INTO intervention (id, tenant_id, hazard_id, cause_id, scope, objective, owner_principal_id, due_date, state, version, material_hash)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PROPOSED', 1, $9)`,
-        [controlId, tx.tenantId, options.hazardId, causeId, scope, objective, actor.principalId, dueDate, mHash]
-      );
-      createdResourceId = controlId;
-    }
+    // verification_plan is NOT NULL; an empty plan is pinned later (verification/pin) like any other control
+    const verificationPlan = {};
+    const controlId = crypto.randomUUID();
+    const mHash = materialHash({
+      hazardId: options.hazardId,
+      causeId: cause.id,
+      scope,
+      objective,
+      ownerPrincipalId: actor.principalId,
+      dueDate,
+      verificationPlan
+    });
+    await tx.q(
+      `INSERT INTO intervention (id, tenant_id, hazard_id, cause_id, scope, objective, owner_principal_id, due_date, verification_plan, state, version, material_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'PROPOSED', 1, $10)`,
+      [controlId, tx.tenantId, options.hazardId, cause.id, scope, objective, actor.principalId, dueDate, verificationPlan, mHash]
+    );
+    createdResourceId = controlId;
   } else if (options && options.hazardId) {
     // If a hazardId is provided, create a PROPOSED cause in the hazard domain
     const statement = options.causeStatement || (rawOutput?.claims?.[0]?.text) || "AI-drafted organizational risk hypothesis";
