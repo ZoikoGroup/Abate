@@ -643,6 +643,171 @@ async function main() {
     }
   );
 
+  // --------------------------------------------------------------------------
+  // TEST 12: Lifecycle integrity guards (cause/hazard link, skipped implementation, fake or baseline
+  // post evidence, edits under verification, second verification cycle after reopen, audit trail)
+  // --------------------------------------------------------------------------
+  await runTest(
+    "Lifecycle Integrity: foreign cause, pin before implementation, baseline/fake post evidence and edits under verification are refused; a reopened cycle concludes its own evaluation",
+    async () => {
+      const baselineId = "00000000-0000-4000-a003-000000000001";
+      const releaseFor = async (tag: string): Promise<string> => {
+        const rel = await expressCall("POST", "/api/v2/releases/query", {
+          token: tokenA,
+          body: {
+            query: { periodStart: "2026-04-01", periodEnd: "2026-04-29", releaseClass: "CLASS_B", cohortRef: `org:p4-integrity-${tag}-${crypto.randomUUID()}` },
+            customCohortMembers: Array.from({ length: 10 }, (_, i) => `p4-integrity-${tag}-${crypto.randomUUID()}-${i}`)
+          }
+        });
+        assert.strictEqual(rel.status, 200, `release for ${tag} failed: ${JSON.stringify(rel.body)}`);
+        return rel.body.releaseId;
+      };
+      const newHazardWithAcceptedCause = async (title: string) => {
+        const hz = await expressCall("POST", "/api/v2/hazards", { token: tokenA, body: { title, originatingReleaseId: baselineId } });
+        assert.strictEqual(hz.status, 201);
+        const cause = await expressCall("POST", `/api/v2/hazards/${hz.body.id}/causes`, {
+          token: tokenA,
+          body: { statement: `Organizational cause for ${title}` }
+        });
+        await expressCall("POST", `/api/v2/hazards/${hz.body.id}/causes/${cause.body.id}/review`, {
+          token: tokenA,
+          body: { status: "REVIEWED_ACCEPTED" }
+        });
+        return { hazardId: hz.body.id as string, causeId: cause.body.id as string };
+      };
+      const controlBody = (hazardId: string, causeId: string) => ({
+        hazardId,
+        causeId,
+        scope: "Integrity Cohort",
+        objective: "Cap late escalations",
+        dueDate: "2026-07-01",
+        verificationPlan: { direction: "DECREASE", criteria: 10, adjacentTolerance: 5 }
+      });
+
+      const a = await newHazardWithAcceptedCause("Integrity hazard A");
+      const b = await newHazardWithAcceptedCause("Integrity hazard B");
+
+      // (1) A control must not link hazard A with a cause accepted under hazard B
+      const foreign = await expressCall("POST", "/api/v2/controls", { token: tokenA, body: controlBody(a.hazardId, b.causeId) });
+      assert.strictEqual(foreign.status, 400, `Cross-hazard cause must be refused (got ${foreign.status})`);
+
+      const ctrl = await expressCall("POST", "/api/v2/controls", { token: tokenA, body: controlBody(a.hazardId, a.causeId) });
+      assert.strictEqual(ctrl.status, 201);
+      const id = ctrl.body.id;
+      const approved = await expressCall("POST", `/api/v2/controls/${id}/approve`, { token: tokenA, headers: { "if-match": "1" }, body: {} });
+      assert.strictEqual(approved.status, 200);
+
+      // (2) APPROVED -> VERIFYING would verify a control that was never implemented
+      const earlyPin = await expressCall("POST", `/api/v2/controls/${id}/verification/pin`, {
+        token: tokenA,
+        body: { baselineReleaseId: baselineId }
+      });
+      assert.strictEqual(earlyPin.status, 409, `Pin before implementation must be refused (got ${earlyPin.status})`);
+
+      const impl = await expressCall("POST", `/api/v2/controls/${id}/implementation`, {
+        token: tokenA,
+        body: { kind: "MANUAL", completedOn: "2026-06-01", evidenceRefs: ["receipt://integrity-1"] }
+      });
+      assert.strictEqual(impl.status, 201);
+
+      // (3) The baseline is not post-period evidence, and neither is an id that is no released result
+      const pinBaselineAsPost = await expressCall("POST", `/api/v2/controls/${id}/verification/pin`, {
+        token: tokenA,
+        body: { baselineReleaseId: baselineId, postReleaseId: baselineId }
+      });
+      assert.strictEqual(pinBaselineAsPost.status, 400, `Baseline as post release must be refused at pin (got ${pinBaselineAsPost.status})`);
+      const pinFakeBaseline = await expressCall("POST", `/api/v2/controls/${id}/verification/pin`, {
+        token: tokenA,
+        body: { baselineReleaseId: crypto.randomUUID() }
+      });
+      assert.strictEqual(pinFakeBaseline.status, 400, `Unknown baseline release must be refused (got ${pinFakeBaseline.status})`);
+
+      const pin = await expressCall("POST", `/api/v2/controls/${id}/verification/pin`, { token: tokenA, body: { baselineReleaseId: baselineId } });
+      assert.strictEqual(pin.status, 201);
+
+      const concludeBaselineAsPost = await expressCall("POST", `/api/v2/controls/${id}/verification/conclude`, {
+        token: tokenA,
+        body: { outcome: "EFFECTIVE", residualRisk: "Closing against the baseline itself", postReleaseId: baselineId }
+      });
+      assert.strictEqual(concludeBaselineAsPost.status, 400, `Baseline as post release must be refused at conclude (got ${concludeBaselineAsPost.status})`);
+      const concludeFakePost = await expressCall("POST", `/api/v2/controls/${id}/verification/conclude`, {
+        token: tokenA,
+        body: { outcome: "EFFECTIVE", residualRisk: "Closing against a made-up release", postReleaseId: crypto.randomUUID() }
+      });
+      assert.strictEqual(concludeFakePost.status, 400, `Unknown post release must be refused (got ${concludeFakePost.status})`);
+
+      // (4) No edits while under verification (would drag the control back into the approval loop)
+      const verifyingEdit = await expressCall("PATCH", `/api/v2/controls/${id}`, {
+        token: tokenA,
+        headers: { "if-match": "1" },
+        body: { scope: "Scope changed during verification" }
+      });
+      assert.strictEqual(verifyingEdit.status, 409, `Edit under verification must be refused (got ${verifyingEdit.status})`);
+      const stillVerifying = await expressCall("GET", `/api/v2/controls/${id}`, { token: tokenA });
+      assert.strictEqual(stillVerifying.body.state, "VERIFYING");
+      assert.ok(!stillVerifying.body.allowedActions.includes("reopen"), "reopen must not be offered while VERIFYING");
+
+      const post1 = await releaseFor("cycle1");
+      const closed1 = await expressCall("POST", `/api/v2/controls/${id}/verification/conclude`, {
+        token: tokenA,
+        body: { outcome: "NOT_EFFECTIVE", residualRisk: "Target missed in the first cycle", postReleaseId: post1 }
+      });
+      assert.strictEqual(closed1.status, 200);
+      assert.strictEqual(closed1.body.evaluation.outcome, "NOT_EFFECTIVE");
+
+      const closedEdit = await expressCall("PATCH", `/api/v2/controls/${id}`, {
+        token: tokenA,
+        headers: { "if-match": "1" },
+        body: { scope: "Scope changed after closure" }
+      });
+      assert.strictEqual(closedEdit.status, 409, `Edit of a CLOSED control must be refused (got ${closedEdit.status})`);
+
+      // (5) Second cycle: reopen -> redesign -> approve -> implement -> pin -> conclude its OWN evaluation
+      const reopened = await expressCall("POST", `/api/v2/controls/${id}/reopen`, { token: tokenA, headers: { "if-match": "1" } });
+      assert.strictEqual(reopened.status, 200);
+      const redesigned = await expressCall("PATCH", `/api/v2/controls/${id}`, {
+        token: tokenA,
+        headers: { "if-match": "1" },
+        body: { scope: "Integrity Cohort (redesigned rota)" }
+      });
+      assert.strictEqual(redesigned.status, 200);
+      assert.strictEqual(redesigned.body.version, 2);
+      const approved2 = await expressCall("POST", `/api/v2/controls/${id}/approve`, { token: tokenA, headers: { "if-match": "2" }, body: {} });
+      assert.strictEqual(approved2.status, 200);
+      const impl2 = await expressCall("POST", `/api/v2/controls/${id}/implementation`, {
+        token: tokenA,
+        body: { kind: "MANUAL", completedOn: "2026-06-15", evidenceRefs: ["receipt://integrity-2"] }
+      });
+      assert.strictEqual(impl2.status, 201);
+      assert.deepStrictEqual(impl2.body.receipt.evidenceRefs, ["receipt://integrity-2"], "Detail view must show the newest receipt");
+      const pin2 = await expressCall("POST", `/api/v2/controls/${id}/verification/pin`, { token: tokenA, body: { baselineReleaseId: baselineId } });
+      assert.strictEqual(pin2.status, 201);
+      assert.strictEqual(pin2.body.evaluation.outcome ?? null, null, "Detail view must show the new, open evaluation");
+
+      const post2 = await releaseFor("cycle2");
+      const closed2 = await expressCall("POST", `/api/v2/controls/${id}/verification/conclude`, {
+        token: tokenA,
+        body: { outcome: "EFFECTIVE", residualRisk: "Target met after the redesign", postReleaseId: post2 }
+      });
+      assert.strictEqual(closed2.status, 200);
+      assert.strictEqual(closed2.body.state, "CLOSED");
+      assert.strictEqual(closed2.body.evaluation.outcome, "EFFECTIVE");
+
+      await withTenant(tenantAId, async (tx) => {
+        const evals = (await tx.q("SELECT * FROM evaluation WHERE intervention_id = $1", [id])).rows;
+        assert.strictEqual(evals.length, 2, "Each cycle keeps its own evaluation");
+        const outcomes = evals.map((e: any) => e.outcome).sort();
+        assert.deepStrictEqual(outcomes, ["EFFECTIVE", "NOT_EFFECTIVE"], "The first cycle's conclusion must not be overwritten");
+
+        // (6) Governance decisions are on the audit trail
+        const audit = (await tx.q("SELECT command FROM audit_event WHERE tenant_id = $1", [tenantAId])).rows.map((r: any) => r.command);
+        for (const cmd of ["control.create", "control.edit.material", "control.implementation.record", "control.verification.pin", "control.verification.conclude", "control.reopen"]) {
+          assert.ok(audit.includes(cmd), `audit_event must record ${cmd}`);
+        }
+      });
+    }
+  );
+
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);
   console.log(`\n\x1b[32m[SUCCESS] All ${passed}/${total} Phase 4 Hazard & Control Governance tests PASSED.\x1b[0m\n`);
 }

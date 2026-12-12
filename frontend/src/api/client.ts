@@ -1284,7 +1284,8 @@ export async function concludeVerification(
   data: {
     outcome: "EFFECTIVE" | "PARTIALLY_EFFECTIVE" | "NOT_EFFECTIVE" | "INCONCLUSIVE";
     residualRisk: string;
-    postReleaseId: string;
+    // Optional: the server uses the release pinned with the plan, and only INCONCLUSIVE may close without one
+    postReleaseId?: string;
   },
   token: string
 ): Promise<ControlDetailView> {

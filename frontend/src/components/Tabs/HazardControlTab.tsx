@@ -74,7 +74,9 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
   const [newControlDueDate, setNewControlDueDate] = useState("2026-05-15");
   const [newImplementationKind, setNewImplementationKind] = useState("MANUAL");
   const [newEvidenceRef, setNewEvidenceRef] = useState("doc:policy-scheduled-delivery-v1");
-  const [concludeOutcome, setConcludeOutcome] = useState<VerificationOutcome>("EFFECTIVE");
+  // INCONCLUSIVE until a post-period release is attached: the server refuses any other outcome without one
+  const [concludeOutcome, setConcludeOutcome] = useState<VerificationOutcome>("INCONCLUSIVE");
+  const [concludePostReleaseId, setConcludePostReleaseId] = useState("");
   const [concludeResidualRisk, setConcludeResidualRisk] = useState("Residual boundary intrusion reduced below 15% threshold; monitor during quarterly filing cycle.");
   const [nextEvidenceAction, setNextEvidenceAction] = useState("Extend post-implementation observation window by 28 days after connector refresh.");
 
@@ -567,11 +569,8 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
     try {
       setLoading(true);
       setFeedback(null);
-      const postReleaseId =
-        selectedControl.verificationPlan?.postReleaseId ||
-        selectedControl.verificationPlan?.baselineReleaseId ||
-        hazardDetail?.hazard.originating_release_id ||
-        BASELINE_RELEASE_ID;
+      // Never fall back to the baseline: it is the starting point, not evidence of what changed after implementation
+      const postReleaseId = concludePostReleaseId.trim() || undefined;
       const effectiveResidualRisk =
         concludeOutcome === "INCONCLUSIVE" && nextEvidenceAction.trim()
           ? `${concludeResidualRisk.trim()} | Next evidence action: ${nextEvidenceAction.trim()}`
@@ -1124,6 +1123,8 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
             concludeOutcome={concludeOutcome}
             concludeResidualRisk={concludeResidualRisk}
             nextEvidenceAction={nextEvidenceAction}
+            postReleaseId={concludePostReleaseId}
+            onChangePostReleaseId={setConcludePostReleaseId}
             onChangeOutcome={setConcludeOutcome}
             onChangeResidualRisk={setConcludeResidualRisk}
             onChangeNextEvidenceAction={setNextEvidenceAction}

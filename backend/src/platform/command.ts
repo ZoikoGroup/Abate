@@ -58,7 +58,7 @@ export function toPgUuid(id: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${versionByte}-${variantPart}-${hex.slice(20, 32)}`;
 }
 
-async function writeAudit(tx: Tx, actor: Actor, audit: AuditInput): Promise<void> {
+export async function writeAudit(tx: Tx, actor: Actor, audit: AuditInput): Promise<void> {
   await tx.q(
     `INSERT INTO audit_event (tenant_id, actor_id, purpose, command, resource_type, resource_id, resource_version, result, evidence_refs)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,

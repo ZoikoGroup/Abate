@@ -722,11 +722,21 @@ async function main() {
       assert.strictEqual(impl.status, 201);
       assert.strictEqual(impl.body.state, "IMPLEMENTED");
 
+      // Post-period evidence must be a separate RELEASED result (the baseline is not evidence of change)
+      const postRel = await expressCall("POST", "/api/v2/releases/query", {
+        token: tokenA,
+        body: {
+          query: { periodStart: "2026-04-01", periodEnd: "2026-04-29", releaseClass: "CLASS_B", cohortRef: `org:manual-cycle-post-${crypto.randomUUID()}` },
+          customCohortMembers: Array.from({ length: 10 }, (_, i) => `manual-cycle-post-${crypto.randomUUID()}-${i}`)
+        }
+      });
+      assert.strictEqual(postRel.status, 200, `post-period release failed: ${JSON.stringify(postRel.body)}`);
+      const postRelId = postRel.body.releaseId;
       const pin = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/verification/pin`, {
         token: tokenA,
         body: {
           baselineReleaseId: "00000000-0000-4000-a003-000000000001",
-          postReleaseId: "00000000-0000-4000-a003-000000000001",
+          postReleaseId: postRelId,
           adjacentReleaseIds: [],
           direction: "DECREASE",
           criteria: 10,
@@ -741,7 +751,7 @@ async function main() {
         body: {
           outcome: "EFFECTIVE",
           residualRisk: "Verified manually with AI off",
-          postReleaseId: "00000000-0000-4000-a003-000000000001"
+          postReleaseId: postRelId
         }
       });
       assert.strictEqual(concluded.status, 200);
