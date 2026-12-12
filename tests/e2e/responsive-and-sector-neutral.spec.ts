@@ -105,7 +105,7 @@ test.describe("Responsive Layouts, Keyboard Traversal & Sector-Neutral Core", ()
     // GDPR Art 17 Rights Request form
     const rightsCard = page.getByTestId("rights-request-card");
     await expect(rightsCard).toBeVisible();
-    await rightsCard.getByLabel(/Subject pseudonym/i).fill(`pseudo_e2e_${Date.now()}`);
+    await rightsCard.getByLabel(/Employee ID/i).fill(`emp-e2e-${Date.now()}`);
     await rightsCard.getByRole("button", { name: /Open rights erasure request/i }).click();
     await expect(page.getByTestId("rights-receipt-banner")).toContainText("Rights Request COMPLETED");
   });

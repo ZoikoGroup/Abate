@@ -2388,6 +2388,8 @@ export interface PolicyResolutionResult {
 export interface RightsRequestReceipt {
   requestId: string;
   status: "COMPLETED";
+  // Facts found for the subject (deleted + held); 0 means nothing is held under that ID
+  matched: number;
   deleted: number;
   verified: number;
   heldExceptions: number;
@@ -2415,14 +2417,15 @@ export async function updateTenantSectorProfile(
   });
 }
 
+// subjectRef: the person's key in the source system (e.g. employee ID); the server derives the pseudonym
 export async function submitRightsRequest(
-  subjectPseudonym: string,
+  subjectRef: string,
   idempotencyKey: string,
   token: string
 ): Promise<RightsRequestReceipt> {
   return apiV2<RightsRequestReceipt, "/lifecycle/rights-requests">("/lifecycle/rights-requests", {
     method: "POST",
-    body: JSON.stringify({ subjectPseudonym }),
+    body: JSON.stringify({ subjectRef }),
     idempotencyKey,
     token
   });

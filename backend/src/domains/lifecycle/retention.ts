@@ -37,8 +37,9 @@ const DAY_MS = 24 * 3600 * 1000;
 // Retention and legal holds change what evidence survives; only accountable owners may set them.
 const RETENTION_ADMIN_ROLES = ["RISK_OWNER", "EMPLOYER_ADMIN", "DPO", "PRIVACY_OFFICER"];
 
-export function requireRetentionAdmin(actor: Actor, command: string): void {
-  authorize(actor, command);
+export function requireRetentionAdmin(actor: Actor, command: string, purpose?: string): void {
+  // Pass the purpose like every other phase does, so the prohibited-purpose boundary applies here too
+  authorize(actor, command, { tenantId: actor.tenantId }, purpose);
   if (!actor.memberships.some(m => RETENTION_ADMIN_ROLES.includes(m.domain_role))) {
     throw new AppError("FORBIDDEN", "Only a Risk Owner, Employer Admin, DPO, or Privacy Officer may change retention or legal holds.");
   }
@@ -104,7 +105,7 @@ export async function getRetentionState(args: {
   who: AuthenticatedIdentity;
   actor: Actor;
 }): Promise<RetentionStateView> {
-  authorize(args.actor, "retention.read");
+  authorize(args.actor, "retention.read", { tenantId: args.actor.tenantId }, args.who.purpose);
 
   return withTenant(args.who.tenantId, async (tx) => {
     const { coverage } = await resolveTenantCoverage(tx, new Date());
@@ -146,7 +147,7 @@ export async function previewRetention(args: {
   dataCategory: DataCategory;
   now?: Date;
 }): Promise<RetentionPreviewView> {
-  authorize(args.actor, "retention.read");
+  authorize(args.actor, "retention.read", { tenantId: args.actor.tenantId }, args.who.purpose);
 
   return withTenant(args.who.tenantId, async (tx) => {
     const plan = await planRun(tx, args.dataCategory, args.now ?? new Date());
@@ -171,7 +172,7 @@ export async function setRetentionClass(args: {
   input: SetRetentionClassInput;
   idempotencyKey: string | null | undefined;
 }) {
-  requireRetentionAdmin(args.actor, "retention.class.set");
+  requireRetentionAdmin(args.actor, "retention.class.set", args.who.purpose);
   const input = SetRetentionClassInput.parse(args.input);
 
   return runCommand({
@@ -250,7 +251,7 @@ export async function placeLegalHold(args: {
   input: PlaceLegalHoldInput;
   idempotencyKey: string | null | undefined;
 }) {
-  requireRetentionAdmin(args.actor, "legal_hold.place");
+  requireRetentionAdmin(args.actor, "legal_hold.place", args.who.purpose);
   // Normalize first so a request using either reference name hashes, and replays, identically.
   const input = normalizeHoldInput(PlaceLegalHoldInput.parse(args.input));
 
@@ -322,7 +323,7 @@ export async function releaseLegalHold(args: {
   input: ReleaseLegalHoldInput;
   idempotencyKey: string | null | undefined;
 }) {
-  requireRetentionAdmin(args.actor, "legal_hold.release");
+  requireRetentionAdmin(args.actor, "legal_hold.release", args.who.purpose);
   const input = ReleaseLegalHoldInput.parse(args.input);
 
   return runCommand({
@@ -332,7 +333,8 @@ export async function releaseLegalHold(args: {
     requestHash: computeRequestHash({ holdId: args.holdId, ...input }),
     actor: args.actor,
     body: async (tx) => {
-      const hold = (await tx.q(`SELECT * FROM legal_hold WHERE id = $1`, [args.holdId])).rows
+      // Lock the row: two concurrent releases must not both succeed and overwrite who released it
+      const hold = (await tx.q(`SELECT * FROM legal_hold WHERE id = $1 FOR UPDATE`, [args.holdId])).rows
         .find((h: any) => h.id === args.holdId);
       if (!hold) {
         throw new AppError("NOT_FOUND", "Not found.");
@@ -373,17 +375,38 @@ export async function releaseLegalHold(args: {
 }
 
 /**
+ * Work that must only happen once the purge has committed: marking derived copies stale and writing
+ * the external tombstone log. Done inside the purge transaction it ran on separate connections that
+ * commit on their own, so a purge that later rolled back still left releases STALE and a log
+ * claiming deletions that never happened.
+ */
+export interface PurgePostCommit {
+  tenantId: string;
+  runId: string;
+  category: DataCategory;
+  verifiedAt: string;
+  span: { start: string; end: string } | null;
+  entries: Array<{ recordRef: string; recordDigest: string; recordKeyDigest: string }>;
+}
+
+export interface PurgeResult {
+  verified: number;
+  postCommit: PurgePostCommit | null;
+}
+
+/**
  * Tombstone, delete, then re-read to confirm each fact is gone. Shared by retention runs and
  * rights-request erasure. The storage guard refuses any delete without a prior tombstone or under
  * an active legal hold; any verification miss throws and rolls the caller's transaction back.
- * Returns the number of verified deletions.
+ * Returns the number of verified deletions plus the work to run after the caller commits
+ * (finalizePurge).
  */
 export async function purgeWithTombstones(
   tx: Tx,
   facts: Array<FactRow & { source_record_id?: string; revision?: number; [key: string]: any }>,
   opts: { runId: string; category: DataCategory; tenantSecret: string | Buffer }
-): Promise<number> {
-  if (facts.length === 0) return 0;
+): Promise<PurgeResult> {
+  if (facts.length === 0) return { verified: 0, postCommit: null };
 
   for (const fact of facts) {
     await tx.q(
@@ -418,46 +441,26 @@ export async function purgeWithTombstones(
     await tx.q(`UPDATE deletion_tombstone SET verified_at = $1 WHERE record_ref = $2`, [verifiedAt, id]);
   }
 
-  // G-21: Purge/invalidate derived copies overlapping deleted fact windows & persist external tombstone log
+  // G-21: derived copies overlapping the deleted windows are invalidated, and the tombstone log persisted,
+  // by finalizePurge once the caller's transaction has committed
   const minStart = facts
     .map(f => new Date((f as any).start_at || 0).getTime())
     .filter(n => Number.isFinite(n) && n > 0);
   const maxEnd = facts
     .map(f => new Date((f as any).end_at || 0).getTime())
     .filter(n => Number.isFinite(n) && n > 0);
-  if (minStart.length > 0 && maxEnd.length > 0) {
-    const spanStart = new Date(Math.min(...minStart)).toISOString();
-    const spanEnd = new Date(Math.max(...maxEnd)).toISOString();
-    await withProtectedCompute(tx.tenantId, async (compTx) => {
-      await compTx.q(
-        `UPDATE metric_snapshot SET is_stale = true
-         WHERE tenant_id = $1 AND period_start <= $3 AND period_end >= $2`,
-        [compTx.tenantId, spanStart, spanEnd]
-      );
-    }).catch((err) => {
-      console.warn("[Retention] Failed to mark overlapping metric_snapshot rows stale:", err?.code || err?.message || "unknown");
-    });
-    await withReleaseCompiler(tx.tenantId, async (relTx) => {
-      const artifacts = await relTx.q(
-        `SELECT release_id FROM released_artifact WHERE tenant_id = $1 AND period_start <= $3 AND period_end >= $2`,
-        [relTx.tenantId, spanStart, spanEnd]
-      );
-      for (const a of artifacts.rows) {
-        await relTx.q(`UPDATE privacy_release SET status = 'STALE' WHERE id = $1 AND status = 'RELEASED'`, [a.release_id]);
-      }
-    }).catch((err) => {
-      console.warn("[Retention] Failed to mark overlapping privacy_release rows stale:", err?.code || err?.message || "unknown");
-    });
-  }
+  const span = minStart.length > 0 && maxEnd.length > 0
+    ? { start: new Date(Math.min(...minStart)).toISOString(), end: new Date(Math.max(...maxEnd)).toISOString() }
+    : null;
 
-  try {
-    const store = getObjectStore(cfg);
-    const tombstoneLog = {
-      schema: "abate.tombstone-log.v1",
+  return {
+    verified: purgedIds.length,
+    postCommit: {
       tenantId: tx.tenantId,
       runId: opts.runId,
-      dataCategory: opts.category,
+      category: opts.category,
       verifiedAt,
+      span,
       entries: facts.map(fact => ({
         recordRef: fact.id,
         recordDigest: sha256Hex(canonicalJson(fact)),
@@ -467,15 +470,57 @@ export async function purgeWithTombstones(
           revision: Number(fact.revision) || 1
         })
       }))
+    }
+  };
+}
+
+/**
+ * Runs a committed purge's follow-up work. Failures cannot undo the committed deletion, so they are
+ * logged as errors with the run id (not swallowed as warnings) for an operator to re-run.
+ */
+export async function finalizePurge(work: PurgePostCommit | null): Promise<void> {
+  if (!work) return;
+  if (work.span) {
+    const spanStart = work.span.start;
+    const spanEnd = work.span.end;
+    await withProtectedCompute(work.tenantId, async (compTx) => {
+      await compTx.q(
+        `UPDATE metric_snapshot SET is_stale = true
+         WHERE tenant_id = $1 AND period_start <= $3 AND period_end >= $2`,
+        [compTx.tenantId, spanStart, spanEnd]
+      );
+    }).catch((err) => {
+      console.error(`[Retention] run ${work.runId}: failed to mark overlapping metric_snapshot rows stale:`, err?.code || err?.message || "unknown");
+    });
+    await withReleaseCompiler(work.tenantId, async (relTx) => {
+      const artifacts = await relTx.q(
+        `SELECT release_id FROM released_artifact WHERE tenant_id = $1 AND period_start <= $3 AND period_end >= $2`,
+        [relTx.tenantId, spanStart, spanEnd]
+      );
+      for (const a of artifacts.rows) {
+        await relTx.q(`UPDATE privacy_release SET status = 'STALE' WHERE id = $1 AND status = 'RELEASED'`, [a.release_id]);
+      }
+    }).catch((err) => {
+      console.error(`[Retention] run ${work.runId}: failed to mark overlapping privacy_release rows stale:`, err?.code || err?.message || "unknown");
+    });
+  }
+
+  try {
+    const store = getObjectStore(cfg);
+    const tombstoneLog = {
+      schema: "abate.tombstone-log.v1",
+      tenantId: work.tenantId,
+      runId: work.runId,
+      dataCategory: work.category,
+      verifiedAt: work.verifiedAt,
+      entries: work.entries
     };
-    const key = `tombstones/${tx.tenantId}/${opts.runId}.json`;
+    const key = `tombstones/${work.tenantId}/${work.runId}.json`;
     const body = canonicalJson(tombstoneLog);
     await putVerified(store, key, body, sha256Hex(body));
   } catch {
     // External tombstone log write is best-effort when object store is offline in unit runs
   }
-
-  return purgedIds.length;
 }
 
 /**
@@ -489,11 +534,13 @@ export async function runRetention(args: {
   idempotencyKey: string | null | undefined;
   now?: Date;
 }) {
-  requireRetentionAdmin(args.actor, "retention.run");
+  requireRetentionAdmin(args.actor, "retention.run", args.who.purpose);
   const now = args.now ?? new Date();
   const tenantSecret = deriveTenantPseudonymKey(cfg.pseudonymSecret, args.who.tenantId);
 
-  return runCommand<RetentionRunReceipt>({
+  // Set only when the body actually ran (not on an idempotent replay), and run after commit
+  let postCommit: PurgePostCommit | null = null;
+  const out = await runCommand<RetentionRunReceipt>({
     tenantId: args.who.tenantId,
     operation: "retention.run",
     idempotencyKey: requireIdempotencyKey(args.idempotencyKey),
@@ -503,9 +550,12 @@ export async function runRetention(args: {
       const runId = crypto.randomUUID();
       const plan = await planRun(tx, args.dataCategory, now);
 
-      const verified = plan.status === "COMPLETED" && plan.purge.length > 0
-        ? await purgeWithTombstones(tx, plan.purge, { runId, category: args.dataCategory, tenantSecret })
-        : 0;
+      let verified = 0;
+      if (plan.status === "COMPLETED" && plan.purge.length > 0) {
+        const purged = await purgeWithTombstones(tx, plan.purge, { runId, category: args.dataCategory, tenantSecret });
+        verified = purged.verified;
+        postCommit = purged.postCommit;
+      }
 
       const receipt: RetentionRunReceipt = {
         runId,
@@ -555,4 +605,6 @@ export async function runRetention(args: {
       };
     }
   });
+  await finalizePurge(postCommit);
+  return out;
 }
