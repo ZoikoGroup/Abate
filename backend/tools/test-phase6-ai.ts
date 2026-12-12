@@ -834,7 +834,7 @@ async function main() {
     const departedApprover = crypto.randomUUID();
     const departedApproval = crypto.randomUUID();
     await withTenant(tenantAId, async (tx) => {
-      await tx.q(`INSERT INTO principal (id, tenant_id, external_subject, kind) VALUES ($1, $2, $3, $4)`, [departedApprover, tenantAId, `auth0|departed-${departedApprover}`, "HUMAN"]);
+      await tx.q(`INSERT INTO principal (id, tenant_id, external_subject, kind) VALUES ($1, $2, $3, $4)`, [departedApprover, tenantAId, `auth0|departed-${departedApprover}`, "USER"]);
       await tx.q(
         "INSERT INTO approval (id, tenant_id, intervention_id, approved_version, approved_material_hash, approver_principal_id, authority_ref, policy_resolution) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         [departedApproval, tenantAId, control.id, control.version, control.material_hash, departedApprover, "TEST-DEPARTED", JSON.stringify({})]
@@ -848,9 +848,10 @@ async function main() {
 
     // (5) FAILED attempt is re-proposable: a fresh attempt with a new provider key, dispatchable once
     const liveApproval = await withTenant(tenantAId, async (tx) =>
-      (await tx.q("SELECT id FROM approval WHERE intervention_id = $1 ORDER BY approved_at DESC LIMIT 1", [control.id])).rows
+      (await tx.q("SELECT id FROM approval WHERE intervention_id = $1", [control.id])).rows
         .find((a: any) => a.id !== departedApproval)?.id
     );
+    assert.ok(liveApproval, "The control's own approval must be found");
     const toolName = "fails_once_tool";
     let sends = 0;
     toolProviders[toolName] = {
