@@ -39,6 +39,7 @@ import { registerTenantAdminRoutes } from "./routes/tenant-admin";
 import { registerAiActionRoutes } from "./routes/ai-actions";
 import { registerPlanesRoutes } from "./routes/planes";
 import { registerSectorWorkRoutes } from "./routes/sector-work";
+import { registerNotificationRoutes } from "./routes/notifications";
 
 const cfg = loadConfig();
 const app = express();
@@ -837,6 +838,7 @@ registerTenantAdminRoutes(app);
 registerRegistrationRoutes(app);
 registerAiActionRoutes(app);
 registerPlanesRoutes(app);
+registerNotificationRoutes(app);
 // -------------------------------------------------------------
 // Domain S13: Sector work-item endpoints (generic + legal aliases)
 // -------------------------------------------------------------

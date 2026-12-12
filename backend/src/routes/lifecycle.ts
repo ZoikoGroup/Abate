@@ -2,6 +2,7 @@
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { toErrorResponse, AppError } from "../platform/errors";
+import { runCommand, computeRequestHash } from "../platform/command";
 import { authenticate, resolveActor, authorize } from "../domains/tenant/auth";
 import { withTenant } from "../platform/db/with-tenant";
 import { applyCursorPagination, setPaginationHeaders, validateAllowedQueryParams } from "../platform/pagination";
@@ -31,6 +32,14 @@ import {
   recordCorrection,
   acknowledgeCorrection
 } from "../domains/lifecycle";
+import {
+  createTenantExportInTx,
+  listTenantExportsInTx,
+  getTenantExportInTx,
+  mintSignedExportDownloadLink,
+  readSignedExportBundle,
+  type TenantExportType
+} from "../domains/lifecycle/export-jobs";
 import { getHeader, parseAt, parseLimit } from "./helpers";
 
 export function registerLifecycleRoutes(app: Express): void {
@@ -366,6 +375,146 @@ export function registerLifecycleRoutes(app: Express): void {
         idempotencyKey: getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key")
       });
       res.status(result.status).json(result.body);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // -------------------------------------------------------------
+  // Item 6: Tenant Data Exports (Content-Addressed + Short-Lived Signed Links)
+  // -------------------------------------------------------------
+  const CreateExportBody = z
+    .object({
+      exportType: z.enum(["AUDIT_LOG", "EVIDENCE_PACKAGE"]),
+      packageId: z.string().uuid().optional()
+    })
+    .strict();
+
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  app.post("/api/v2/exports", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "evidence.export", { tenantId: who.tenantId }, who.purpose);
+      const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key");
+      if (!idempotencyKey) {
+        throw new AppError("VALIDATION", "Missing required Idempotency-Key header.");
+      }
+      const input = CreateExportBody.parse(req.body);
+
+      const cmd = await runCommand({
+        tenantId: who.tenantId,
+        operation: "tenant.export.create",
+        idempotencyKey,
+        requestHash: computeRequestHash(input),
+        actor,
+        body: async (tx) => {
+          const artifact = await createTenantExportInTx(tx, {
+            tenantId: who.tenantId,
+            requestedBy: actor.principalId,
+            exportType: input.exportType,
+            packageId: input.packageId
+          });
+          return {
+            result: artifact,
+            audit: {
+              purpose: who.purpose,
+              command: "tenant.export.create",
+              resourceType: "tenant_export_artifact",
+              resourceId: artifact.id,
+              resourceVersion: 1,
+              result: "SUCCESS" as const,
+              evidenceRefs: [`export:${artifact.id}`, `sha256:${artifact.sha256}`]
+            },
+            events: []
+          };
+        }
+      });
+
+      res.status(201).json(cmd.body);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  app.get("/api/v2/exports", async (req: Request, res: Response) => {
+    try {
+      validateAllowedQueryParams(req, ["limit", "cursor", "exportType"]);
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "evidence.export", { tenantId: who.tenantId }, who.purpose);
+      const limit = parseLimit(req, 50, 200);
+      const typeRaw = typeof req.query.exportType === "string" ? req.query.exportType.trim().toUpperCase() : "";
+      if (typeRaw && typeRaw !== "AUDIT_LOG" && typeRaw !== "EVIDENCE_PACKAGE") {
+        throw new AppError("VALIDATION", "Query parameter 'exportType' must be 'AUDIT_LOG' or 'EVIDENCE_PACKAGE'.");
+      }
+      const rows = await withTenant(who.tenantId, async (tx) =>
+        listTenantExportsInTx(tx, who.tenantId, (typeRaw || undefined) as TenantExportType | undefined)
+      );
+      const page = applyCursorPagination(rows, {
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
+        limit,
+        getKey: (r) => r.id
+      });
+      setPaginationHeaders(res, page);
+      res.status(200).json({ items: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore });
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  app.post("/api/v2/exports/:id/download-link", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "evidence.export", { tenantId: who.tenantId }, who.purpose);
+      const exportId = String(req.params.id);
+      if (!UUID_RE.test(exportId)) {
+        throw new AppError("NOT_FOUND", "Export artifact not found.");
+      }
+
+      const link = await withTenant(who.tenantId, async (tx) => {
+        const artifact = await getTenantExportInTx(tx, who.tenantId, exportId);
+        if (!artifact) {
+          throw new AppError("NOT_FOUND", "Export artifact not found.");
+        }
+        return mintSignedExportDownloadLink(artifact, 300);
+      });
+      res.status(200).json(link);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  app.get("/api/v2/exports/:id/download", async (req: Request, res: Response) => {
+    try {
+      validateAllowedQueryParams(req, ["token"]);
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "evidence.export", { tenantId: who.tenantId }, who.purpose);
+      const exportId = String(req.params.id);
+      if (!UUID_RE.test(exportId)) {
+        throw new AppError("NOT_FOUND", "Export artifact not found.");
+      }
+      const signedToken = typeof req.query.token === "string" ? req.query.token : "";
+      if (!signedToken) {
+        throw new AppError("FORBIDDEN", "Signed download token is required.");
+      }
+
+      const { artifact, bytes } = await withTenant(who.tenantId, async (tx) => {
+        const found = await getTenantExportInTx(tx, who.tenantId, exportId);
+        if (!found) {
+          throw new AppError("NOT_FOUND", "Export artifact not found.");
+        }
+        const buf = await readSignedExportBundle(found, who.tenantId, signedToken);
+        return { artifact: found, bytes: buf };
+      });
+
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="abate-${artifact.exportType.toLowerCase()}-${artifact.id.slice(0, 8)}.json"`);
+      res.setHeader("X-Content-SHA256", artifact.sha256);
+      res.status(200).send(bytes);
     } catch (err) {
       toErrorResponse(err, res);
     }

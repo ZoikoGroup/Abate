@@ -12,6 +12,7 @@ import { HazardWorkspaceCard } from "../src/components/Tabs/hazards/HazardWorksp
 import { DataTable } from "../src/components/DataTable";
 import { AuditTab } from "../src/components/Tabs/AuditTab";
 import { HelpDocsTab } from "../src/components/Tabs/HelpDocsTab";
+import { NotificationCenter } from "../src/components/NotificationCenter";
 import { formatTenantDateTime } from "../src/utils/datetime";
 import { getSectorVocabulary, NEUTRAL_VOCABULARY } from "../src/utils/vocabulary";
 import { BASELINE_RELEASE_ID, PRESET_TENANTS, type TenantSectorProfile } from "../src/api/client";
@@ -244,7 +245,13 @@ function run() {
     assert.ok(helpHtml.includes(term), `HelpDocsTab must include '${term}'`);
   }
 
-  console.log("✔ Frontend component unit tests passed (9 StateView states + 3 vocabularies + DashboardTab + OperationsTab OIDC + HazardWorkspaceCard + DataTable + AuditTab + DST TimeZone + HelpDocsTab).");
+  // 10. Item 5: NotificationCenter renders accessible bell button when authenticated
+  const notifHtml = renderToStaticMarkup(
+    React.createElement(NotificationCenter, { token: "dev-token", displayTimezone: "Europe/London" })
+  );
+  assert.ok(notifHtml.includes('aria-label="Notifications"'), "NotificationCenter must expose accessible Notifications button");
+
+  console.log("✔ Frontend component unit tests passed (9 StateView states + 3 vocabularies + DashboardTab + OperationsTab OIDC + HazardWorkspaceCard + DataTable + AuditTab + DST TimeZone + HelpDocsTab + NotificationCenter).");
 }
 
 run();

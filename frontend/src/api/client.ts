@@ -348,6 +348,152 @@ export async function updateTenantTimezone(
   });
 }
 
+export interface NotificationItem {
+  id: string;
+  tenantId: string;
+  recipientPrincipalId: string;
+  eventType: "APPROVAL_REQUESTED" | "CONTROL_OVERDUE" | "CONNECTOR_STALE" | "JOB_FAILED";
+  severity: "INFO" | "WARNING" | "CRITICAL";
+  title: string;
+  body: string;
+  resourceType: string | null;
+  resourceId: string | null;
+  actionPath: string | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface NotificationPreferenceItem {
+  eventType: "APPROVAL_REQUESTED" | "CONTROL_OVERDUE" | "CONNECTOR_STALE" | "JOB_FAILED";
+  inAppEnabled: boolean;
+  emailEnabled: boolean;
+  updatedAt: string | null;
+}
+
+export async function fetchNotifications(
+  token: string,
+  opts: { limit?: number; cursor?: string; unreadOnly?: boolean } = {}
+): Promise<{ items: NotificationItem[]; unreadCount: number; nextCursor: string | null; hasMore: boolean }> {
+  const qs = new URLSearchParams();
+  if (opts.limit) qs.set("limit", String(opts.limit));
+  if (opts.cursor) qs.set("cursor", opts.cursor);
+  if (opts.unreadOnly !== undefined) qs.set("unreadOnly", String(opts.unreadOnly));
+  const qStr = qs.toString();
+  return api<{ items: NotificationItem[]; unreadCount: number; nextCursor: string | null; hasMore: boolean }>(
+    qStr ? `/api/v2/notifications?${qStr}` : "/api/v2/notifications",
+    { token }
+  );
+}
+
+export async function markNotificationRead(token: string, id: string): Promise<{ id: string; readAt: string }> {
+  return api<{ id: string; readAt: string }>(`/api/v2/notifications/${id}/read`, {
+    method: "POST",
+    token
+  });
+}
+
+export async function markAllNotificationsRead(token: string): Promise<{ updated: number }> {
+  return api<{ updated: number }>("/api/v2/notifications/read-all", {
+    method: "POST",
+    token
+  });
+}
+
+export async function fetchNotificationPreferences(
+  token: string
+): Promise<{ preferences: NotificationPreferenceItem[] }> {
+  return api<{ preferences: NotificationPreferenceItem[] }>("/api/v2/account/notification-preferences", { token });
+}
+
+export async function updateNotificationPreferences(
+  token: string,
+  preferences: Array<{ eventType: NotificationPreferenceItem["eventType"]; inAppEnabled: boolean; emailEnabled?: boolean }>
+): Promise<{ preferences: NotificationPreferenceItem[] }> {
+  return api<{ preferences: NotificationPreferenceItem[] }>("/api/v2/account/notification-preferences", {
+    method: "PUT",
+    token,
+    body: JSON.stringify({ preferences })
+  });
+}
+
+export interface TenantExportArtifact {
+  id: string;
+  tenantId: string;
+  jobId: string;
+  exportType: "AUDIT_LOG" | "EVIDENCE_PACKAGE";
+  objectKey: string;
+  sha256: string;
+  manifestHash: string;
+  byteSize: number;
+  requestedBy: string;
+  state: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+  errorCode: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export async function createTenantExport(
+  token: string,
+  exportType: "AUDIT_LOG" | "EVIDENCE_PACKAGE",
+  packageId?: string
+): Promise<TenantExportArtifact> {
+  return api<TenantExportArtifact>("/api/v2/exports", {
+    method: "POST",
+    token,
+    idempotencyKey: `export-${crypto.randomUUID()}`,
+    body: JSON.stringify(packageId ? { exportType, packageId } : { exportType })
+  });
+}
+
+export async function fetchTenantExports(
+  token: string,
+  opts: { limit?: number; cursor?: string; exportType?: "AUDIT_LOG" | "EVIDENCE_PACKAGE" } = {}
+): Promise<{ items: TenantExportArtifact[]; nextCursor: string | null; hasMore: boolean }> {
+  const qs = new URLSearchParams();
+  if (opts.limit) qs.set("limit", String(opts.limit));
+  if (opts.cursor) qs.set("cursor", opts.cursor);
+  if (opts.exportType) qs.set("exportType", opts.exportType);
+  const qStr = qs.toString();
+  return api<{ items: TenantExportArtifact[]; nextCursor: string | null; hasMore: boolean }>(
+    qStr ? `/api/v2/exports?${qStr}` : "/api/v2/exports",
+    { token }
+  );
+}
+
+export async function mintExportDownloadLink(
+  token: string,
+  exportId: string
+): Promise<{ exportId: string; downloadUrl: string; token: string; expiresAt: string; sha256: string; manifestHash: string }> {
+  return api<{ exportId: string; downloadUrl: string; token: string; expiresAt: string; sha256: string; manifestHash: string }>(
+    `/api/v2/exports/${exportId}/download-link`,
+    { method: "POST", token }
+  );
+}
+
+export async function downloadSignedExportBundle(
+  authToken: string,
+  exportId: string,
+  signedToken: string
+): Promise<string> {
+  const headers = new Headers();
+  if (authToken && authToken !== COOKIE_SESSION_TOKEN) {
+    headers.set("Authorization", `Bearer ${authToken}`);
+  }
+  const res = await fetch(`${BACKEND_URL}/api/v2/exports/${exportId}/download?token=${encodeURIComponent(signedToken)}`, {
+    method: "GET",
+    credentials: "same-origin",
+    headers
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, {
+      code: res.status === 403 ? "FORBIDDEN" : "UNAVAILABLE",
+      message: `Export download failed with HTTP ${res.status}.`,
+      requestId: res.headers.get("X-Request-Id") || "download-error"
+    });
+  }
+  return await res.text();
+}
+
 export interface Organization {
   id: string;
   tenant_id: string;
