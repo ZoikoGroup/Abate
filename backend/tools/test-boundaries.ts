@@ -1792,7 +1792,13 @@ async function run() {
     });
     assert.strictEqual(atVerify.stage, "VERIFY");
 
-    // 10. Advance to PERFORMANCE_REVIEW
+    // 10. PERFORMANCE_REVIEW needs a concluded Plane A verification, not just a free-text ref
+    await withTenant(tenantAId, async (tx) => {
+      await tx.q(
+        "INSERT INTO evaluation (id, tenant_id, intervention_id, plan, baseline_release_id, post_release_id, adjacent_release_ids, series_break, outcome, reviewer_id, residual_risk, concluded_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        [crypto.randomUUID(), tenantAId, testInterventionId, JSON.stringify({}), aiBaselineReleaseId, null, JSON.stringify([]), false, "INCONCLUSIVE", actorA.principalId, "Residual risk noted", new Date().toISOString()]
+      );
+    }, { writePlane: "A" });
     const atReview = await withTenant(tenantAId, async (tx) => {
       return await advanceAssessment(tx, actorA, assessment.id, "PERFORMANCE_REVIEW", atVerify.version);
     });

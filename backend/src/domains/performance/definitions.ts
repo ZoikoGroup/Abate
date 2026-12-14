@@ -160,6 +160,11 @@ export async function approveOutcomeDefinition(
   if (!res.rowCount || res.rowCount === 0) {
     throw new AppError("NOT_FOUND", `Outcome definition '${outcomeId}' v${version} not found.`);
   }
+  // Only a DRAFT is approvable: re-approving an APPROVED row is a no-op claim, and a RETIRED
+  // definition must never come back into use through the approve route.
+  if (res.rows[0].status !== "DRAFT") {
+    throw new AppError("CONFLICT", `Outcome definition '${outcomeId}' v${version} is '${res.rows[0].status}'. Only a DRAFT definition can be approved.`);
+  }
 
   await tx.q(
     `UPDATE outcome_definition SET status = 'APPROVED' WHERE outcome_id = $1 AND version = $2`,

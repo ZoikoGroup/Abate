@@ -429,8 +429,17 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     expect((await evalRes).status()).toBe(201);
     await expect(page.getByText(/PLANE B OUTCOME EVALUATION RECORDED/i)).toBeVisible();
 
+    // AI change writes are behind their own flag, off by default
+    const aiFlagBtn = page.getByRole("button", { name: /Turn on AI change assessment/i });
+    if (await aiFlagBtn.isVisible()) {
+      const aiFlagRes = page.waitForResponse(r => r.url().includes("/api/v2/flags") && r.request().method() === "POST");
+      await aiFlagBtn.click();
+      expect((await aiFlagRes).status()).toBe(200);
+      await expect(page.getByText(/Feature Flag 'ai_change_assessment' ENABLED/i)).toBeVisible();
+    }
+
     // Register AI Profile
-    const regAi = page.waitForResponse(r => r.url().endsWith("/api/v2/ai-changes") && r.request().method() === "POST");
+    const regAi =page.waitForResponse(r => r.url().endsWith("/api/v2/ai-changes") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Register AI Profile/i }).click();
     expect((await regAi).status()).toBe(201);
     await expect(page.getByText(/AI CHANGE PROFILE & ASSESSMENT REGISTERED/i)).toBeVisible();

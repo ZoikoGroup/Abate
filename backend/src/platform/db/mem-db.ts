@@ -2838,8 +2838,17 @@ export class MemoryClient {
     // Outcome Evaluation Select
     if (upper.includes("FROM OUTCOME_EVALUATION")) {
       let rows = Array.from(memDb.outcomeEvaluations.values()).filter(e => e.tenant_id === this.tenantContext);
-      if (params.length > 0) {
-        rows = rows.filter(e => e.id === params[0] || e.intervention_id === params[0]);
+      // Filter on the column the query actually names: "WHERE tenant_id = $1" lists the tenant's evaluations,
+      // it must not be read as an id lookup.
+      if (/WHERE\s+ID\s*=\s*\$1/.test(upper)) {
+        rows = rows.filter(e => e.id === params[0]);
+      } else if (/WHERE\s+INTERVENTION_ID\s*=\s*\$1/.test(upper)) {
+        rows = rows.filter(e => e.intervention_id === params[0]);
+      } else if (/WHERE\s+TENANT_ID\s*=\s*\$1/.test(upper)) {
+        rows = rows.filter(e => e.tenant_id === params[0]);
+      }
+      if (upper.includes("ORDER BY CREATED_AT DESC")) {
+        rows = rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
       }
       return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
     }

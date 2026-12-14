@@ -48,7 +48,8 @@ export function registerPlanesRoutes(app: Express): void {
   app.get("/api/v2/flags", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "flags.read", { tenantId: who.tenantId }, who.purpose);
       const flags = await withTenant(who.tenantId, async (tx) => {
         return await listFeatureFlags(tx, who.tenantId);
       });
@@ -133,9 +134,33 @@ export function registerPlanesRoutes(app: Express): void {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
       authorize(actor, "outcomes.manage", { tenantId: who.tenantId }, who.purpose);
-      const out = await withTenant(who.tenantId, async (tx) => {
-        await requireFeatureFlag(tx, who.tenantId, "outcomes_plane_b");
-        return await approveOutcomeDefinition(tx, String(req.params.id), Number(req.query.version) || 1);
+      const outcomeId = String(req.params.id);
+      const version = Number(req.query.version) || 1;
+      const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key") || `auto:${crypto.randomUUID()}`;
+      // Approval decides which definitions evaluations may use, so it is audited like every other command.
+      const { body: out } = await runCommand({
+        tenantId: who.tenantId,
+        operation: "performance.outcome.approve",
+        idempotencyKey,
+        requestHash: computeRequestHash({ outcomeId, version }),
+        actor,
+        body: async (tx) => {
+          await requireFeatureFlag(tx, who.tenantId, "outcomes_plane_b");
+          const result = await approveOutcomeDefinition(tx, outcomeId, version);
+          return {
+            result,
+            audit: {
+              purpose: who.purpose,
+              command: "performance.outcome.approve",
+              resourceType: "outcome_definition",
+              resourceId: result.id,
+              resourceVersion: result.version,
+              result: "SUCCESS",
+              evidenceRefs: [`outcome_definition/${result.id}`, `outcome_key/${result.outcomeId}@v${result.version}`]
+            },
+            events: []
+          };
+        }
       });
       res.status(200).json(out);
     } catch (err) {
@@ -146,7 +171,8 @@ export function registerPlanesRoutes(app: Express): void {
   app.get("/api/v2/outcomes/definitions", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "outcomes.read", { tenantId: who.tenantId }, who.purpose);
       const out = await withTenant(who.tenantId, async (tx) => {
         return await listOutcomeDefinitions(tx);
       });
@@ -159,7 +185,8 @@ export function registerPlanesRoutes(app: Express): void {
   app.get("/api/v2/outcomes/definitions/:id", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "outcomes.read", { tenantId: who.tenantId }, who.purpose);
       const out = await withTenant(who.tenantId, async (tx) => {
         return await getOutcomeDefinition(tx, String(req.params.id), Number(req.query.version) || 1);
       });
@@ -176,8 +203,31 @@ export function registerPlanesRoutes(app: Express): void {
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
       authorize(actor, "outcomes.manage", { tenantId: who.tenantId }, who.purpose);
       const input = EvaluateOutcomeInput.parse(req.body);
-      const out = await withPerformance(who.tenantId, async (tx) => {
-        return await evaluateOutcome(tx, actor, input);
+      const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key") || `auto:${crypto.randomUUID()}`;
+      // Plane B write with its audit record in the same transaction; evaluateOutcome emits its own outbox event.
+      const { body: out } = await runCommand({
+        tenantId: who.tenantId,
+        operation: "performance.outcome.evaluate",
+        idempotencyKey,
+        requestHash: computeRequestHash(input),
+        actor,
+        poolRole: "performance",
+        body: async (tx) => {
+          const result = await evaluateOutcome(tx, actor, input);
+          return {
+            result,
+            audit: {
+              purpose: who.purpose,
+              command: "performance.outcome.evaluate",
+              resourceType: "outcome_evaluation",
+              resourceId: result.id,
+              resourceVersion: 1,
+              result: "SUCCESS",
+              evidenceRefs: [`outcome_evaluation/${result.id}`, `release/${input.releaseId}`]
+            },
+            events: []
+          };
+        }
       });
       res.status(201).json(out);
     } catch (err) {
@@ -188,7 +238,8 @@ export function registerPlanesRoutes(app: Express): void {
   app.get("/api/v2/outcomes/evaluations", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "outcomes.read", { tenantId: who.tenantId }, who.purpose);
       const out = await withPerformance(who.tenantId, async (tx) => {
         return await listOutcomeEvaluations(tx, who.tenantId);
       });
@@ -201,7 +252,8 @@ export function registerPlanesRoutes(app: Express): void {
   app.get("/api/v2/outcomes/evaluations/:id", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "outcomes.read", { tenantId: who.tenantId }, who.purpose);
       const out = await withPerformance(who.tenantId, async (tx) => {
         return await getOutcomeEvaluation(tx, who.tenantId, String(req.params.id));
       });
@@ -216,6 +268,7 @@ export function registerPlanesRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "outcomes.read", { tenantId: who.tenantId }, who.purpose);
       const release = await getRelease(actor, String(req.params.id), "B");
       res.status(200).json(release);
     } catch (err) {
@@ -239,6 +292,7 @@ export function registerPlanesRoutes(app: Express): void {
         actor,
         poolRole: "performance",
         body: async (tx) => {
+          await requireFeatureFlag(tx, who.tenantId, "ai_change_assessment");
           const profile = await registerAiChangeProfile(tx, actor, input);
           const assessment = await createAssessment(tx, actor, { profileId: profile.id, profileVersion: profile.version });
           return {
@@ -273,7 +327,8 @@ export function registerPlanesRoutes(app: Express): void {
   app.get("/api/v2/ai-changes", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "ai_change.read", { tenantId: who.tenantId }, who.purpose);
       const out = await withPerformance(who.tenantId, async (tx) => {
         return await listAssessments(tx, who.tenantId);
       });
@@ -286,7 +341,8 @@ export function registerPlanesRoutes(app: Express): void {
   app.get("/api/v2/ai-changes/:id", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "ai_change.read", { tenantId: who.tenantId }, who.purpose);
       const out = await withPerformance(who.tenantId, async (tx) => {
         return await getAssessment(tx, who.tenantId, String(req.params.id));
       });
@@ -317,6 +373,7 @@ export function registerPlanesRoutes(app: Express): void {
         actor,
         poolRole: "performance",
         body: async (tx) => {
+          await requireFeatureFlag(tx, who.tenantId, "ai_change_assessment");
           const result = await advanceAssessment(tx, actor, assessmentId, input.to, ifMatch, input);
           return {
             result,
@@ -370,6 +427,7 @@ export function registerPlanesRoutes(app: Express): void {
         requestHash: computeRequestHash({ assessmentId, baselineReleaseId }),
         actor,
         body: async (tx) => {
+          await requireFeatureFlag(tx, who.tenantId, "ai_change_assessment");
           const assessment = await getAssessment(tx, who.tenantId, assessmentId);
           const run = await suggestAiChangeHazards(tx, actor, assessment.profileId, baselineReleaseId);
           return {

@@ -37,6 +37,7 @@ import {
 import { exportEvidencePackage } from "../src/domains/control/evidence";
 import { runAiUseCase } from "../src/domains/ai";
 import { AppError } from "../src/platform/errors";
+import { expressCall } from "./simulate-30d-http";
 
 console.log("\x1b[36m=== Abate Task Runner: test-phase7-planes (BE-009 Two-Plane Separation) ===\x1b[0m\n");
 
@@ -364,7 +365,20 @@ async function main() {
     });
     assert.strictEqual(atVerify.stage, "VERIFY");
 
-    // 9. Advance to PERFORMANCE_REVIEW
+    // 9. Free-text verification refs are not evidence: PERFORMANCE_REVIEW needs a concluded verification
+    await assert.rejects(async () => {
+      await withTenant(tenantAId, async (tx) => {
+        await advanceAssessment(tx, actorA, assessment.id, "PERFORMANCE_REVIEW", atVerify.version);
+      });
+    }, isCode("CONFLICT"), "A free-text verification ref must not stand in for a concluded verification");
+    await withTenant(tenantAId, async (tx) => {
+      await tx.q(
+        "INSERT INTO evaluation (id, tenant_id, intervention_id, plan, baseline_release_id, post_release_id, adjacent_release_ids, series_break, outcome, reviewer_id, residual_risk, concluded_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        [crypto.randomUUID(), tenantAId, testInterventionId, JSON.stringify({}), aiBaselineReleaseId, null, JSON.stringify([]), false, "INCONCLUSIVE", actorA.principalId, "Residual risk noted", new Date().toISOString()]
+      );
+    }, { writePlane: "A" });
+
+    // 9b. Advance to PERFORMANCE_REVIEW
     const atReview = await withTenant(tenantAId, async (tx) => {
       return await advanceAssessment(tx, actorA, assessment.id, "PERFORMANCE_REVIEW", atVerify.version);
     });
@@ -642,6 +656,135 @@ async function main() {
       );
       assert.strictEqual(resOverlap.status, "UNAVAILABLE", `${metricId}: overlapping cohort (symDiff=2) MUST be suppressed`);
     }
+  });
+
+  // Test 10: AI change and outcome guards (closure cannot drop obligations, flag fails closed, reads are authorised,
+  // approval is DRAFT-only and audited, evaluations are audited, summaries are scoped to the assessment)
+  await runTest("Test 10: AI change closure keeps stored obligations; ai_change_assessment flag, read authorisation, DRAFT-only audited approval, audited evaluation, scoped summary", async () => {
+    const tag = crypto.randomUUID().slice(0, 8);
+    const profileBody = {
+      title: `Guard check ${tag}`,
+      affectedRoles: ["Associate"],
+      affectedTasks: ["Drafting"],
+      automationMode: "ASSIST",
+      decisionRights: "Partner signs off",
+      humanOverride: "Associate may discard any draft",
+      monitoringChanges: "None",
+      throughputAssumptions: "Neutral",
+      rolloutDate: "2026-06-01",
+      trainingSupport: "Onboarding session"
+    };
+
+    // (1) ai_change_assessment is OFF by default and every AI-change write fails closed
+    await withTenant(tenantAId, async (tx) => { await setFeatureFlag(tx, "ai_change_assessment", false, "ops.admin", tenantAId); });
+    const offCreate = await expressCall("POST", "/api/v2/ai-changes", { token: tokenA, body: profileBody });
+    assert.strictEqual(offCreate.status, 403, `AI change create must be refused while the flag is off (got ${offCreate.status})`);
+    await withTenant(tenantAId, async (tx) => { await setFeatureFlag(tx, "ai_change_assessment", true, "ops.admin", tenantAId); });
+    const onCreate = await expressCall("POST", "/api/v2/ai-changes", { token: tokenA, body: profileBody });
+    assert.strictEqual(onCreate.status, 201, `AI change create must work once the flag is on (got ${onCreate.status})`);
+    await withTenant(tenantAId, async (tx) => { await setFeatureFlag(tx, "ai_change_assessment", false, "ops.admin", tenantAId); });
+    const offAdvance = await expressCall("POST", `/api/v2/ai-changes/${onCreate.body.assessment.id}/advance`, {
+      token: tokenA, headers: { "if-match": "1" }, body: { to: "BASELINE" }
+    });
+    assert.strictEqual(offAdvance.status, 403, `AI change advance must be refused while the flag is off (got ${offAdvance.status})`);
+    await withTenant(tenantAId, async (tx) => { await setFeatureFlag(tx, "ai_change_assessment", true, "ops.admin", tenantAId); });
+
+    // (2) Reads are authorised: a prohibited purpose is refused on every Phase 7 read
+    const surveillanceToken = createDevToken({
+      tenantId: tenantAId,
+      subject: "auth0|user-tenant-a-risk-owner",
+      role: "RISK_OWNER",
+      purpose: "EMPLOYEE_SURVEILLANCE"
+    });
+    for (const path of ["/api/v2/flags", "/api/v2/outcomes/definitions", "/api/v2/outcomes/evaluations", "/api/v2/ai-changes"]) {
+      const r = await expressCall("GET", path, { token: surveillanceToken });
+      assert.strictEqual(r.status, 403, `${path} must refuse a prohibited purpose (got ${r.status})`);
+      const ok = await expressCall("GET", path, { token: tokenA });
+      assert.strictEqual(ok.status, 200, `${path} must stay readable for a permitted purpose (got ${ok.status})`);
+    }
+
+    // (3) Closure keeps the stored obligations: empty lists in the request cannot hide an open hazard/control
+    const relId = crypto.randomUUID();
+    await seedTestRelease({ releaseId: relId, metricId: "BOUNDARY_INTRUSION_SHARE", value: 20, unit: "percent", interpretation: "Guard baseline", artifactHash: `hash-guard-${tag}`, plane: "A" });
+    const profile = await withTenant(tenantAId, async (tx) => registerAiChangeProfile(tx, actorA, profileBody as any));
+    const asm = await withTenant(tenantAId, async (tx) => createAssessment(tx, actorA, { profileId: profile.id, profileVersion: 1 }));
+    const hazardId = crypto.randomUUID();
+    const causeId = crypto.randomUUID();
+    const controlId = crypto.randomUUID();
+    await withTenant(tenantAId, async (tx) => {
+      await tx.q(
+        "INSERT INTO hazard (id, tenant_id, title, owner_principal_id, originating_release_id, disposition, version) VALUES ($1, $2, $3, $4, $5, 'OPEN', 1)",
+        [hazardId, tenantAId, "Guard hazard", actorA.principalId, relId]
+      );
+      await tx.q(
+        "INSERT INTO cause (id, tenant_id, hazard_id, statement, status, reviewed_by, reviewed_at, version) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        [causeId, tenantAId, hazardId, "Guard cause", "REVIEWED_ACCEPTED", actorA.principalId, new Date().toISOString(), 1]
+      );
+      await tx.q(
+        `INSERT INTO intervention (id, tenant_id, hazard_id, cause_id, state, version, scope, objective, owner_principal_id, due_date, verification_plan, material_hash)
+         VALUES ($1, $2, $3, $4, 'IMPLEMENTED', 1, $5, $6, $7, $8, $9, $10)`,
+        [controlId, tenantAId, hazardId, causeId, "Scope", "Objective", actorA.principalId, "2026-06-01", JSON.stringify({}), `hash-guard-ctl-${tag}`]
+      );
+      await tx.q(
+        "INSERT INTO evaluation (id, tenant_id, intervention_id, plan, baseline_release_id, post_release_id, adjacent_release_ids, series_break, outcome, reviewer_id, residual_risk, concluded_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        [crypto.randomUUID(), tenantAId, controlId, JSON.stringify({}), relId, null, JSON.stringify([]), false, "INCONCLUSIVE", actorA.principalId, "Residual", new Date().toISOString()]
+      );
+    }, { writePlane: "A" });
+    let cur = asm;
+    const step = async (to: any, payload?: any) => {
+      cur = await withTenant(tenantAId, async (tx) => advanceAssessment(tx, actorA, asm.id, to, cur.version, payload));
+    };
+    await step("BASELINE");
+    await step("DETECT", { baselineReleaseIds: [relId] });
+    await step("ATTRIBUTE", { hazardIds: [hazardId] });
+    await step("CONTROL", { controlIds: [controlId] });
+    await step("VERIFY");
+    await step("PERFORMANCE_REVIEW");
+    await assert.rejects(async () => {
+      await withTenant(tenantAId, async (tx) => advanceAssessment(tx, actorA, asm.id, "CLOSED", cur.version, { hazardIds: [], controlIds: [] }));
+    }, isCode("CONFLICT"), "Empty lists in the request must not hide the stored open hazard and control");
+    const other = await withTenant(tenantAId, async (tx) => createAssessment(tx, actorA, { profileId: profile.id, profileVersion: 1 }));
+
+    // (4) Definition approval is DRAFT-only and audited
+    await withTenant(tenantAId, async (tx) => { await setFeatureFlag(tx, "outcomes_plane_b", true, "ops.admin", tenantAId); });
+    const outcomeKey = `GUARD_DEF_${tag.toUpperCase()}`;
+    const def = await expressCall("POST", "/api/v2/outcomes/definitions", {
+      token: tokenA,
+      body: {
+        outcomeId: outcomeKey, version: 1, outcomeClass: "PERFORMANCE_OUTCOME", family: "WORKLOAD_SUSTAINABILITY",
+        purpose: "Guard check definition", prohibitedInterpretation: "Cohort indicator only", unit: "percent",
+        definition: { numerator: "a", denominator: "b" }, qualityRules: { minCoverage: 0.8 }, privacyClass: "B"
+      }
+    });
+    assert.strictEqual(def.status, 201, `definition create failed: ${def.raw}`);
+    const approve1 = await expressCall("POST", `/api/v2/outcomes/definitions/${outcomeKey}/approve`, { token: tokenA, body: {} });
+    assert.strictEqual(approve1.status, 200, `first approval must succeed: ${approve1.raw}`);
+    const approve2 = await expressCall("POST", `/api/v2/outcomes/definitions/${outcomeKey}/approve`, { token: tokenA, body: {} });
+    assert.strictEqual(approve2.status, 409, `an already-approved definition must not be approved again (got ${approve2.status})`);
+
+    // (5) Evaluations are audited, and an assessment's summary counts only its own controls' evaluations
+    const evalRes = await expressCall("POST", "/api/v2/outcomes/evaluations", {
+      token: tokenA,
+      body: {
+        outcomeId: outcomeKey, outcomeVersion: 1, releaseId: relId, interventionId: controlId,
+        comparisonBasis: { method: "PRE_POST_INTERVENTION" }, confounders: {}, seriesBreak: false, outcomeConfidence: "MEDIUM",
+        permittedClaims: ["Associated with fewer late-evening handoffs in this cohort."], evidenceRefs: []
+      }
+    });
+    assert.strictEqual(evalRes.status, 201, `evaluation failed: ${evalRes.raw}`);
+    const audits = await withTenant(tenantAId, async (tx) => (await tx.q(
+      "SELECT resource_id, resource_type FROM audit_event WHERE tenant_id = $1", [tenantAId]
+    )).rows);
+    const defAudits = audits.filter((a: any) => a.resource_type === "outcome_definition" && a.resource_id === def.body.id);
+    assert.ok(defAudits.length >= 2, `definition create and approval must each write an audit event (found ${defAudits.length})`);
+    assert.ok(audits.some((a: any) => a.resource_id === evalRes.body.id), "outcome evaluation must write an audit event");
+
+    const linked = await expressCall("GET", `/api/v2/ai-changes/${asm.id}`, { token: tokenA });
+    const unlinked = await expressCall("GET", `/api/v2/ai-changes/${other.id}`, { token: tokenA });
+    assert.strictEqual(linked.status, 200);
+    assert.ok(linked.body.performanceSummary.evaluationsCount >= 1, "the linked control's evaluation must be counted");
+    assert.strictEqual(unlinked.body.performanceSummary.evaluationsCount, 0, "an assessment without controls must not show other evaluations");
+    assert.deepStrictEqual(unlinked.body.performanceSummary.permittedClaims, []);
   });
 
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);

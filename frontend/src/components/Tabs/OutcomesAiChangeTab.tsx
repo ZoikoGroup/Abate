@@ -50,6 +50,7 @@ const STAGES: AiChangeStage[] = [
 export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTabProps) {
   // Feature flags
   const [planeBEnabled, setPlaneBEnabled] = useState(false);
+  const [aiChangeEnabled, setAiChangeEnabled] = useState(false);
   const [loadingFlags, setLoadingFlags] = useState(false);
 
   // Outcomes state
@@ -92,6 +93,7 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
         fetchAiAssessments(token)
       ]);
       setPlaneBEnabled(Boolean(flags.outcomes_plane_b));
+      setAiChangeEnabled(Boolean(flags.ai_change_assessment));
       setOutcomeDefs(defs);
       if (defs.length > 0) {
         setSelectedOutcomeId(prev =>
@@ -129,6 +131,7 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
       .then(([flags, defs, evals, assms]) => {
         if (cancelled) return;
         setPlaneBEnabled(Boolean(flags.outcomes_plane_b));
+        setAiChangeEnabled(Boolean(flags.ai_change_assessment));
         setOutcomeDefs(defs);
         if (defs.length > 0) {
           setSelectedOutcomeId(prev =>
@@ -169,6 +172,32 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
         details: next
           ? "Plane B (Work-Design Outcomes) operations are now active for this tenant."
           : "Plane B writes are disabled. Fail-closed gates active."
+      });
+      await loadAll();
+    } catch (err: unknown) {
+      setFeedback({
+        type: "error",
+        title: "✖ Failed to toggle feature flag",
+        details: fmtOutcomeErr(err)
+      });
+    } finally {
+      setLoadingFlags(false);
+    }
+  };
+
+  const handleToggleAiChangeFlag = async () => {
+    if (!token) return;
+    setLoadingFlags(true);
+    try {
+      const next = !aiChangeEnabled;
+      await setFeatureFlag("ai_change_assessment", next, token);
+      setAiChangeEnabled(next);
+      setFeedback({
+        type: "success",
+        title: `✔ Feature Flag 'ai_change_assessment' ${next ? "ENABLED" : "DISABLED"}`,
+        details: next
+          ? "AI change assessments can now be registered, advanced and given AI hazard suggestions."
+          : "AI change assessment writes are disabled. Fail-closed gates active."
       });
       await loadAll();
     } catch (err: unknown) {
@@ -503,6 +532,31 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
                 style={{ fontSize: "0.75rem", padding: "0.2rem 0.5rem" }}
               >
                 {planeBEnabled ? "ENABLED" : "DISABLED"}
+              </button>
+            </div>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "0.5rem",
+                padding: "0.4rem 0.8rem",
+                background: aiChangeEnabled ? "rgba(13, 148, 136, 0.1)" : "rgba(226, 109, 90, 0.1)",
+                border: `1px solid ${aiChangeEnabled ? "#0D9488" : "#E26D5A"}`,
+                borderRadius: "6px"
+              }}
+            >
+              <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--graphite)" }}>
+                Feature Flag: <code>ai_change_assessment</code>
+              </span>
+              <button
+                type="button"
+                onClick={handleToggleAiChangeFlag}
+                disabled={loadingFlags || !token}
+                aria-label={aiChangeEnabled ? "Turn off AI change assessment" : "Turn on AI change assessment"}
+                className={`btn btn-sm ${aiChangeEnabled ? "btn-primary" : "btn-secondary"}`}
+                style={{ fontSize: "0.75rem", padding: "0.2rem 0.5rem" }}
+              >
+                {aiChangeEnabled ? "ENABLED" : "DISABLED"}
               </button>
             </div>
             <button
