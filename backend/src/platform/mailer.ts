@@ -6,9 +6,17 @@
 // - Never include protected workforce data in transactional emails.
 // - In staging/production, configure SMTP over TLS with SPF/DKIM/DMARC alignment.
 
+import crypto from "node:crypto";
 import nodemailer from "nodemailer";
+import { assertSafeOutboundUrl } from "./ssrf";
 
-export type MailStatus = "sent" | "failed" | "disabled" | "logged";
+export type MailStatus = "sent" | "failed" | "disabled" | "logged" | "suppressed";
+
+export interface EmailSendResult {
+  status: MailStatus;
+  providerMessageId?: string;
+  error?: string;
+}
 
 export interface EmailMessage {
   to: string;
@@ -19,8 +27,51 @@ export interface EmailMessage {
 }
 
 export interface EmailProvider {
-  readonly name: "console" | "smtp";
-  send(msg: EmailMessage): Promise<{ status: MailStatus; error?: string }>;
+  readonly name: "console" | "smtp" | "http";
+  send(msg: EmailMessage): Promise<EmailSendResult>;
+}
+
+/** Strips any email addresses or long tokens from provider error messages before logging. */
+export function sanitizeMailerError(raw: unknown): string {
+  const text = raw instanceof Error ? raw.message : String(raw || "unknown_error");
+  return text
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted-email]")
+    .replace(/[A-Za-z0-9_-]{32,}/g, "[redacted-token]")
+    .slice(0, 240);
+}
+
+const memEmailSuppressions = new Map<string, { reason: string; providerEventId: string | null; createdAt: string }>();
+
+export function resetMemoryEmailSuppressions(): void {
+  memEmailSuppressions.clear();
+}
+
+export function isMemoryEmailSuppressed(emailHash: string): boolean {
+  return memEmailSuppressions.has(emailHash);
+}
+
+export function recordMemoryEmailSuppression(emailHash: string, reason: string, providerEventId?: string | null): void {
+  memEmailSuppressions.set(emailHash, {
+    reason: reason.slice(0, 120),
+    providerEventId: providerEventId ?? null,
+    createdAt: new Date().toISOString()
+  });
+}
+
+export function signEmailWebhookPayload(rawPayload: string, secret: string): string {
+  return crypto.createHmac("sha256", secret).update(rawPayload, "utf8").digest("hex");
+}
+
+export function verifyEmailWebhookSignature(rawPayload: string, providedSig: string | null | undefined, secret: string): boolean {
+  if (!providedSig || !secret) return false;
+  const clean = providedSig.trim().replace(/^sha256=/i, "");
+  const expected = signEmailWebhookPayload(rawPayload, secret);
+  if (clean.length !== expected.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(clean, "utf8"), Buffer.from(expected, "utf8"));
+  } catch {
+    return false;
+  }
 }
 
 const SUPPRESSED_DOMAINS = new Set([
@@ -84,7 +135,7 @@ export class ConsoleEmailProvider implements EmailProvider {
 export class SmtpEmailProvider implements EmailProvider {
   public readonly name = "smtp" as const;
 
-  async send(msg: EmailMessage): Promise<{ status: MailStatus; error?: string }> {
+  async send(msg: EmailMessage): Promise<EmailSendResult> {
     const host = (process.env.SMTP_HOST || "").trim();
     const port = Number(process.env.SMTP_PORT || "587");
     const user = (process.env.SMTP_USER || "").trim();
@@ -104,7 +155,7 @@ export class SmtpEmailProvider implements EmailProvider {
         auth: { user, pass }
       });
 
-      await transporter.sendMail({
+      const info = await transporter.sendMail({
         from,
         to: msg.to,
         subject: msg.subject,
@@ -115,33 +166,106 @@ export class SmtpEmailProvider implements EmailProvider {
         }
       });
 
+      const providerMessageId = typeof info?.messageId === "string" && info.messageId ? info.messageId : `smtp-${crypto.randomUUID()}`;
       console.log(
         JSON.stringify({
           event: "mailer.smtp",
           status: "sent",
           kind: msg.kind,
-          recipientDomain: safeRecipientDomain(msg.to)
+          recipientDomain: safeRecipientDomain(msg.to),
+          providerMessageId
         })
       );
-      return { status: "sent" };
+      return { status: "sent", providerMessageId };
     } catch (err) {
-      const error = err instanceof Error ? err.message : String(err);
+      const safeError = sanitizeMailerError(err);
       console.error(
         JSON.stringify({
           event: "mailer.smtp",
           status: "failed",
           kind: msg.kind,
           recipientDomain: safeRecipientDomain(msg.to),
-          error
+          error: safeError
         })
       );
-      return { status: "failed", error };
+      return { status: "failed", error: safeError };
     }
   }
 }
 
+/**
+ * Provider-agnostic HTTPS transactional email adapter (compatible with Resend/Postmark/SES gateway).
+ * Enforces SSRF outbound guard, zero tracking headers, and sanitized error logs.
+ */
+export class HttpApiEmailProvider implements EmailProvider {
+  public readonly name = "http" as const;
+
+  async send(msg: EmailMessage): Promise<EmailSendResult> {
+    const apiUrl = (process.env.EMAIL_API_URL || "").trim();
+    const apiKey = (process.env.EMAIL_API_KEY || "").trim();
+    const from = (process.env.SMTP_FROM || process.env.EMAIL_FROM || "no-reply@abate.local").trim();
+    if (!apiUrl || !apiKey) {
+      return { status: "disabled" };
+    }
+    try {
+      await assertSafeOutboundUrl(apiUrl);
+      const res = await fetch(apiUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          from,
+          to: msg.to,
+          subject: msg.subject,
+          text: msg.text,
+          html: msg.html,
+          trackOpens: false,
+          trackLinks: false
+        })
+      });
+      if (!res.ok) {
+        const safeError = sanitizeMailerError(`HTTP_${res.status}`);
+        return { status: "failed", error: safeError };
+      }
+      const data = (await res.json().catch(() => ({}))) as { id?: string; messageId?: string; MessageID?: string };
+      const providerMessageId = data.id || data.messageId || data.MessageID || `http-${crypto.randomUUID()}`;
+      console.log(
+        JSON.stringify({
+          event: "mailer.http",
+          status: "sent",
+          kind: msg.kind,
+          recipientDomain: safeRecipientDomain(msg.to),
+          providerMessageId
+        })
+      );
+      return { status: "sent", providerMessageId };
+    } catch (err) {
+      const safeError = sanitizeMailerError(err);
+      console.error(
+        JSON.stringify({
+          event: "mailer.http",
+          status: "failed",
+          kind: msg.kind,
+          recipientDomain: safeRecipientDomain(msg.to),
+          error: safeError
+        })
+      );
+      return { status: "failed", error: safeError };
+    }
+  }
+}
+
+export function isHttpEmailApiEnabled(): boolean {
+  return Boolean((process.env.EMAIL_API_URL || "").trim() && (process.env.EMAIL_API_KEY || "").trim());
+}
+
 export function isMailerEnabled(): boolean {
-  return Boolean((process.env.SMTP_HOST || "").trim() && (process.env.SMTP_USER || "").trim() && (process.env.SMTP_PASS || "").trim());
+  return Boolean(
+    ((process.env.SMTP_HOST || "").trim() && (process.env.SMTP_USER || "").trim() && (process.env.SMTP_PASS || "").trim()) ||
+    isHttpEmailApiEnabled()
+  );
 }
 
 export function resolveEmailProvider(): EmailProvider | null {
@@ -155,7 +279,10 @@ export function resolveEmailProvider(): EmailProvider | null {
   if (hardened && requested === "console") {
     throw new Error(`ConsoleEmailProvider is prohibited in APP_ENV=${env}`);
   }
-  if (isMailerEnabled()) {
+  if (requested === "http" || (!requested && isHttpEmailApiEnabled())) {
+    if (isHttpEmailApiEnabled()) return new HttpApiEmailProvider();
+  }
+  if ((process.env.SMTP_HOST || "").trim() && (process.env.SMTP_USER || "").trim() && (process.env.SMTP_PASS || "").trim()) {
     return new SmtpEmailProvider();
   }
   if (!hardened && (env === "local" || env === "test" || requested === "console")) {
@@ -249,9 +376,9 @@ export function buildDemoRequestAckContent(opts: {
   return { subject, text, html };
 }
 
-async function dispatchEmail(msg: EmailMessage): Promise<{ status: MailStatus; error?: string }> {
+async function dispatchEmail(msg: EmailMessage): Promise<EmailSendResult> {
   if (isSuppressedRecipient(msg.to)) {
-    return { status: "disabled" };
+    return { status: "suppressed" };
   }
   const provider = resolveEmailProvider();
   if (!provider) {
@@ -266,7 +393,7 @@ export async function sendAccessVerificationEmail(opts: {
   organisationName: string;
   verificationToken: string;
   expiresAt: string;
-}): Promise<{ status: MailStatus; error?: string }> {
+}): Promise<EmailSendResult> {
   const content = buildAccessVerificationEmailContent(opts);
   return dispatchEmail({ to: opts.to, kind: "access-verification", ...content });
 }
@@ -278,7 +405,7 @@ export async function sendInviteEmail(opts: {
   kind: "first-admin" | "member";
   tenantName?: string;
   roleLabel?: string;
-}): Promise<{ status: MailStatus; error?: string }> {
+}): Promise<EmailSendResult> {
   const content = buildInviteEmailContent(opts);
   return dispatchEmail({ to: opts.to, kind: "invite", ...content });
 }
@@ -290,7 +417,7 @@ export async function sendDemoRequestAck(opts: {
   organizationName?: string;
   companyName?: string;
   requestId?: string;
-}): Promise<{ status: MailStatus; error?: string }> {
+}): Promise<EmailSendResult> {
   const content = buildDemoRequestAckContent(opts);
   return dispatchEmail({ to: opts.to, kind: "demo-ack", ...content });
 }

@@ -674,27 +674,34 @@ export function registerTenantAdminRoutes(app: Express): void {
 
       const allItems = await withTenant(who.tenantId, async (tx) => {
         const r = await tx.q(
-          `SELECT id, tenant_id, organization_id, masked_email, external_subject, domain_role, valid_from, valid_to, status, invited_by, reason, created_at, expires_at, accepted_at, revoked_at, version
+          `SELECT id, tenant_id, organization_id, masked_email, external_subject, domain_role, valid_from, valid_to, status, invited_by, reason, created_at, expires_at, accepted_at, revoked_at, version, delivery_status, delivery_updated_at, bounce_reason
            FROM tenant_invitation
            ORDER BY created_at DESC, id DESC`
         );
-        return r.rows.map((inv: any) => ({
-          id: inv.id,
-          organizationId: inv.organization_id,
-          maskedEmail: inv.masked_email,
-          externalSubject: inv.external_subject ?? null,
-          domainRole: inv.domain_role,
-          validFrom: inv.valid_from,
-          validTo: inv.valid_to ?? null,
-          status: inv.status,
-          invitedBy: inv.invited_by,
-          reason: inv.reason ?? null,
-          createdAt: inv.created_at,
-          expiresAt: inv.expires_at,
-          acceptedAt: inv.accepted_at ?? null,
-          revokedAt: inv.revoked_at ?? null,
-          version: Number(inv.version || 1)
-        }));
+        const nowMs = Date.now();
+        return r.rows.map((inv: any) => {
+          const isExpired = inv.status === "PENDING" && inv.expires_at && Date.parse(inv.expires_at) <= nowMs;
+          return {
+            id: inv.id,
+            organizationId: inv.organization_id,
+            maskedEmail: inv.masked_email,
+            externalSubject: inv.external_subject ?? null,
+            domainRole: inv.domain_role,
+            validFrom: inv.valid_from,
+            validTo: inv.valid_to ?? null,
+            status: isExpired ? "EXPIRED" : inv.status,
+            invitedBy: inv.invited_by,
+            reason: inv.reason ?? null,
+            createdAt: inv.created_at,
+            expiresAt: inv.expires_at,
+            acceptedAt: inv.accepted_at ?? null,
+            revokedAt: inv.revoked_at ?? null,
+            version: Number(inv.version || 1),
+            deliveryStatus: inv.delivery_status || "PENDING",
+            deliveryUpdatedAt: inv.delivery_updated_at ?? null,
+            bounceReason: inv.bounce_reason ?? null
+          };
+        });
       });
 
       const filtered = statusFilter ? allItems.filter((i: any) => String(i.status || "").toUpperCase() === statusFilter) : allItems;
@@ -840,13 +847,31 @@ export function registerTenantAdminRoutes(app: Express): void {
 
       // Only a freshly issued invite is mailed; an idempotent replay returns the stored body without re-sending.
       if (freshInvite) {
-        const issued = result.body as { inviteToken: string; expiresAt: string; domainRole: string };
-        void sendInviteEmail({
+        const issued = result.body as { id: string; inviteToken: string; expiresAt: string; domainRole: string };
+        const mailRes = await sendInviteEmail({
           to: input.email,
           inviteToken: issued.inviteToken,
           expiresAt: issued.expiresAt,
           kind: "member",
           roleLabel: issued.domainRole.replace(/_/g, " ").toLowerCase()
+        });
+        const deliveryStatus =
+          mailRes.status === "sent" || mailRes.status === "logged"
+            ? "SENT"
+            : mailRes.status === "suppressed"
+              ? "SUPPRESSED"
+              : mailRes.status === "failed"
+                ? "FAILED"
+                : "PENDING";
+        await withTenant(who.tenantId, async (tx) => {
+          await tx.q(
+            `UPDATE tenant_invitation
+             SET delivery_status = $1, provider_message_id = $2, delivery_updated_at = now(), bounce_reason = $3
+             WHERE id = $4`,
+            [deliveryStatus, mailRes.providerMessageId ?? null, mailRes.error ?? null, issued.id]
+          );
+        }).catch(() => {
+          // Non-blocking if local DB hasn't applied migration 0102 yet
         });
       }
 
@@ -1041,13 +1066,31 @@ export function registerTenantAdminRoutes(app: Express): void {
 
       // Only a freshly issued invite is mailed; an idempotent replay returns the stored body without re-sending.
       if (freshInvite) {
-        const issued = result.body as { inviteToken: string; expiresAt: string; domainRole: string };
-        void sendInviteEmail({
+        const issued = result.body as { id: string; inviteToken: string; expiresAt: string; domainRole: string };
+        const mailRes = await sendInviteEmail({
           to: input.email,
           inviteToken: issued.inviteToken,
           expiresAt: issued.expiresAt,
           kind: "member",
           roleLabel: issued.domainRole.replace(/_/g, " ").toLowerCase()
+        });
+        const deliveryStatus =
+          mailRes.status === "sent" || mailRes.status === "logged"
+            ? "SENT"
+            : mailRes.status === "suppressed"
+              ? "SUPPRESSED"
+              : mailRes.status === "failed"
+                ? "FAILED"
+                : "PENDING";
+        await withTenant(who.tenantId, async (tx) => {
+          await tx.q(
+            `UPDATE tenant_invitation
+             SET delivery_status = $1, provider_message_id = $2, delivery_updated_at = now(), bounce_reason = $3
+             WHERE id = $4`,
+            [deliveryStatus, mailRes.providerMessageId ?? null, mailRes.error ?? null, issued.id]
+          );
+        }).catch(() => {
+          // Non-blocking if local DB hasn't applied migration 0102 yet
         });
       }
 

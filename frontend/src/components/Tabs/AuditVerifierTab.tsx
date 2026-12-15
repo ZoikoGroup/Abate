@@ -3,7 +3,15 @@
 // Explicitly reminds users: Hashes prove files are unchanged, NOT that claims are true.
 
 import React, { useCallback, useEffect, useState } from "react";
-import { api, ApiError, PRESET_TENANTS, verifyEvidencePackageServer } from "../../api/client";
+import {
+  api,
+  ApiError,
+  PRESET_TENANTS,
+  verifyEvidencePackageServer,
+  createTenantExport,
+  mintExportDownloadLink,
+  downloadSignedExportBundle
+} from "../../api/client";
 import { StateView } from "../StateView";
 
 function fmtVerifierErr(err: unknown, fallback: string): string {
@@ -447,6 +455,31 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
     }
   };
 
+  const handleDownloadSignedPackage = async (pkgId: string) => {
+    if (!token) return;
+    setLoadingLive(true);
+    setParseError(null);
+    try {
+      const artifact = await createTenantExport(token, "EVIDENCE_PACKAGE", pkgId);
+      const link = await mintExportDownloadLink(token, artifact.id);
+      const bundleText = await downloadSignedExportBundle(token, artifact.id, link.token);
+      if (typeof window !== "undefined") {
+        const blob = new Blob([bundleText], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `abate-evidence-${pkgId.slice(0, 8)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      setActionNotice(`Downloaded signed evidence bundle for ${pkgId.slice(0, 8)}… (SHA-256: ${artifact.sha256.slice(0, 16)}…).`);
+    } catch (err: unknown) {
+      setParseError(fmtVerifierErr(err, "Signed evidence package download failed."));
+    } finally {
+      setLoadingLive(false);
+    }
+  };
+
   const handleFileUpload = (ev: React.ChangeEvent<HTMLInputElement>) => {
     const file = ev.target.files?.[0];
     if (!file) return;
@@ -558,6 +591,14 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
                               onClick={() => void handleServerVerifyPackage(p.id)}
                             >
                               Verify Stored Bytes
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={loadingLive}
+                              onClick={() => void handleDownloadSignedPackage(p.id)}
+                            >
+                              ⬇ Download Signed
                             </button>
                             {sv && (
                               <span className={`badge ${sv.valid ? "badge-success" : "badge-coral"}`}>

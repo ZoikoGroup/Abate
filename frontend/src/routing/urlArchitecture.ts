@@ -25,7 +25,8 @@ export type AppTabKey =
   | "operations"
   | "outbox"
   | "audit"
-  | "verifier";
+  | "verifier"
+  | "help";
 
 export interface PublicPageEntry {
   path: string;
@@ -966,7 +967,11 @@ export const PUBLIC_PAGE_CATALOG: PublicPageEntry[] = [
     priority: "P1",
     lead: "Standardized definitions ensuring engineering, risk, and executive stakeholders use exact, unambiguous terminology.",
     highlights: [
-      "Privacy Release: The single authorized cohort artifact emitted after passing floor, window, overlap, and residual checks.",
+      "Release: A governed, immutable cohort measurement snapshot emitted only after passing floor (n >= 10), window, overlap, and residual checks.",
+      "Cohort: An organizational group with enough distinct active contributors to satisfy the tenant privacy floor without enabling single-person identification.",
+      "Suppressed: A uniform UNAVAILABLE state returned whenever a slice fails privacy checks — never disclosing underlying counts or partial values.",
+      "Plane A (Risk Assurance): The core psychosocial-risk governance plane (hazards, causes, controls, verification, retention, and evidence packages).",
+      "Plane B (Work-Design Outcomes): Optional, strictly separated work-design outcome evaluations and AI-change assessments that can never alter Plane A obligations.",
       "Decision Envelope: Immutable record of exact policy packs, metric versions, and model versions active when a decision occurred.",
       "Transfer-of-Risk: Condition where improving a primary cohort metric coincides with worsening workload in an adjacent cohort."
     ],
@@ -1565,6 +1570,9 @@ export function resolveEmployerAppRoute(pathname: string): { tab: AppTabKey; ent
   }
   if (pathname === "/app/settings/audit-log") {
     return { tab: "audit", title: "Scoped Audit Trail — Zoiko Abate" };
+  }
+  if (pathname === "/app/help" || pathname === "/app/docs" || pathname === "/app/api-reference") {
+    return { tab: "help", title: "Help, Glossary & API Docs — Zoiko Abate" };
   }
   if (
     pathname === "/app/billing" ||

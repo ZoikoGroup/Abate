@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { api, ApiError, type Organization, type TenantSectorProfile, PRESET_TENANTS } from "../../api/client";
 import { getSectorVocabulary } from "../../utils/vocabulary";
-import { StateView } from "../StateView";
+import { DataTable, type DataTableColumn } from "../DataTable";
 import { SectorPackSelector } from "../SectorPackSelector";
 
 interface OrganizationsTabProps {
@@ -24,6 +24,7 @@ export function OrganizationsTab({
 }: OrganizationsTabProps) {
   const vocab = getSectorVocabulary(sectorProfile);
   const [orgName, setOrgName] = useState("");
+  const [orgSearch, setOrgSearch] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState(`idem-${crypto.randomUUID().slice(0, 8)}`);
   const [injectProhibitedField, setInjectProhibitedField] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -259,36 +260,64 @@ export function OrganizationsTab({
           Only organizations belonging to <code>{currentTenant.name}</code> are listed below, guaranteed by PostgreSQL Row-Level Security.
         </p>
 
-        <StateView
+        <DataTable
+          caption={`Active Tenant Organizations (${currentTenant.name})`}
+          columns={[
+            {
+              key: "name",
+              header: "Unit Name",
+              sortValue: (org) => org.name,
+              render: (org) => <strong>{org.name}</strong>
+            },
+            {
+              key: "id",
+              header: "Organization ID",
+              className: "monospace text-sm",
+              sortValue: (org) => org.id,
+              render: (org) => <>{org.id}</>
+            },
+            {
+              key: "tenant_id",
+              header: "Tenant ID",
+              className: "monospace text-sm",
+              render: (org) => <>{org.tenant_id}</>
+            },
+            {
+              key: "parent_id",
+              header: "Parent ID",
+              className: "monospace text-sm",
+              render: (org) => <>{org.parent_id || "None (Root)"}</>
+            }
+          ] as DataTableColumn<Organization>[]}
+          rows={
+            orgSearch.trim()
+              ? organizations.filter((o) =>
+                  `${o.name} ${o.id}`.toLowerCase().includes(orgSearch.trim().toLowerCase())
+                )
+              : organizations
+          }
+          getRowKey={(org) => org.id}
+          defaultSortKey="name"
+          defaultSortDir="asc"
           state={
             organizations.length === 0
               ? { kind: "empty", reason: "No organization units registered yet for this tenant." }
               : { kind: "ok" }
           }
-        >
-          <div className="table-responsive" tabIndex={0}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Unit Name</th>
-                  <th>Organization ID</th>
-                  <th>Tenant ID</th>
-                  <th>Parent ID</th>
-                </tr>
-              </thead>
-              <tbody>
-                {organizations.map((org) => (
-                  <tr key={org.id}>
-                    <td><strong>{org.name}</strong></td>
-                    <td className="monospace text-sm">{org.id}</td>
-                    <td className="monospace text-sm">{org.tenant_id}</td>
-                    <td className="monospace text-sm">{org.parent_id || "None (Root)"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </StateView>
+          toolbar={
+            organizations.length > 0 ? (
+              <input
+                type="search"
+                className="form-input"
+                value={orgSearch}
+                onChange={(e) => setOrgSearch(e.target.value)}
+                placeholder="Filter organization units..."
+                aria-label="Filter organization units"
+                style={{ minWidth: "220px" }}
+              />
+            ) : undefined
+          }
+        />
       </div>
     </div>
   );

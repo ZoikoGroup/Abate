@@ -114,11 +114,18 @@ export function registerIngestRoutes(app: Express): void {
   // List approved Source Contracts for tenant
   app.get("/api/v2/source-contracts", async (req: Request, res: Response) => {
     try {
+      validateAllowedQueryParams(req, ["limit", "cursor"]);
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
 
       const contracts = await listSourceContracts({ who, actor });
-      res.status(200).json(contracts);
+      const page = applyCursorPagination(contracts, {
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
+        limit: parseLimit(req, 100, 500),
+        getKey: (c: any) => String(c.id)
+      });
+      setPaginationHeaders(res, page);
+      res.status(200).json(page.items);
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -144,11 +151,25 @@ export function registerIngestRoutes(app: Express): void {
   // List Connections for tenant (includes freshness & health derivation)
   app.get("/api/v2/connections", async (req: Request, res: Response) => {
     try {
+      validateAllowedQueryParams(req, ["limit", "cursor", "state", "source"]);
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const stateFilter = typeof req.query.state === "string" ? req.query.state.trim().toUpperCase() : "";
+      const sourceFilter = typeof req.query.source === "string" ? req.query.source.trim().toLowerCase() : "";
 
       const conns = await listConnections({ who, actor });
-      res.status(200).json(conns);
+      const filtered = conns.filter((c: any) => {
+        if (stateFilter && String(c.state || "").toUpperCase() !== stateFilter) return false;
+        if (sourceFilter && String(c.source || "").toLowerCase() !== sourceFilter) return false;
+        return true;
+      });
+      const page = applyCursorPagination(filtered, {
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
+        limit: parseLimit(req, 100, 500),
+        getKey: (c: any) => String(c.id)
+      });
+      setPaginationHeaders(res, page);
+      res.status(200).json(page.items);
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -195,11 +216,20 @@ export function registerIngestRoutes(app: Express): void {
   // Ingest Receipts (Traceable receipts with counts only, NEVER rejected payloads)
   app.get("/api/v2/receipts", async (req: Request, res: Response) => {
     try {
+      validateAllowedQueryParams(req, ["limit", "cursor", "connectionId"]);
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const connFilter = typeof req.query.connectionId === "string" ? req.query.connectionId.trim() : "";
 
-      const receipts = await listReceipts({ who, actor, limit: parseLimit(req, 200, 1000) });
-      res.status(200).json(receipts);
+      const receipts = await listReceipts({ who, actor, limit: 1000 });
+      const filtered = connFilter ? receipts.filter((r: any) => String(r.connection_id || r.connectionId || "") === connFilter) : receipts;
+      const page = applyCursorPagination(filtered, {
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
+        limit: parseLimit(req, 200, 1000),
+        getKey: (r: any) => String(r.id)
+      });
+      setPaginationHeaders(res, page);
+      res.status(200).json(page.items);
     } catch (err) {
       toErrorResponse(err, res);
     }

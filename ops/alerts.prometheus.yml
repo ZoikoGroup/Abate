@@ -149,3 +149,14 @@ groups:
         annotations:
           summary: "Sustained HTTP 429 rate-limit refusals detected (noisy-tenant protection active)"
           description: "Verify noisy-tenant isolation and inspect client retry behavior."
+
+      - alert: AbateScheduledJobFailed
+        expr: abate_worker_dead_letters_total > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: abate-worker
+          oncall_route: oncall-outbox-worker
+        annotations:
+          summary: "Background scheduled job or outbox delivery failure requires review"
+          description: "Inspect GET /api/v2/ops/jobs (safe errorCode + requestId only) and follow ops/runbooks.md."

@@ -3067,6 +3067,9 @@ export interface TenantInvitationRecord {
   acceptedAt: string | null;
   revokedAt: string | null;
   version: number;
+  deliveryStatus?: "PENDING" | "SENT" | "DELIVERED" | "BOUNCED" | "FAILED" | "SUPPRESSED";
+  deliveryUpdatedAt?: string | null;
+  bounceReason?: string | null;
   inviteToken?: string;
   invitePath?: string;
 }

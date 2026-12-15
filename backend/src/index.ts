@@ -23,7 +23,7 @@ import { resolveTenantSectorProfile, setTenantSectorSetting, describeSectorScope
 import { SECTOR_KEY_PATTERN } from "./domains/lifecycle/sector-pack";
 import { telemetry, telemetryMiddleware, classifyRoute } from "./platform/telemetry";
 import { buildSloReport } from "./platform/slo";
-import { withTenant, isPostgresRequired } from "./platform/db/with-tenant";
+import { withTenant, withWorker, isPostgresRequired } from "./platform/db/with-tenant";
 import { getWorkerMetrics } from "./worker/daemon";
 import { drainOnce } from "./worker/outbox-publisher";
 import { seedTwoTenants } from "./fixtures/seed";
@@ -40,6 +40,7 @@ import { registerAiActionRoutes } from "./routes/ai-actions";
 import { registerPlanesRoutes } from "./routes/planes";
 import { registerSectorWorkRoutes } from "./routes/sector-work";
 import { registerNotificationRoutes } from "./routes/notifications";
+import { registerEmailWebhookRoutes } from "./routes/webhooks-email";
 
 const cfg = loadConfig();
 const app = express();
@@ -190,9 +191,38 @@ app.get("/metrics", async (req: Request, res: Response) => {
       getObjectStore(runtimeCfg).health(),
       checkPgHealthSafe()
     ]);
+    let workerMetrics = getWorkerMetrics();
+    if (pgOk) {
+      try {
+        const liveQueue = await withWorker(async (tx) => {
+          const pendingRes = await tx.q(
+            `SELECT count(*)::int AS cnt,
+                    COALESCE(EXTRACT(EPOCH FROM (now() - MIN(created_at))) * 1000, 0)::bigint AS lag_ms
+             FROM outbox_event
+             WHERE published_at IS NULL AND (state = 'PENDING' OR state = 'PROCESSING')`
+          );
+          const dlqRes = await tx.q(
+            `SELECT count(*)::int AS cnt FROM dead_letter_event WHERE replayed_at IS NULL`
+          );
+          return {
+            queueDepth: Number(pendingRes.rows[0]?.cnt || 0),
+            queueLagMs: Math.max(0, Number(pendingRes.rows[0]?.lag_ms || 0)),
+            totalDeadLetters: Number(dlqRes.rows[0]?.cnt || 0)
+          };
+        });
+        workerMetrics = {
+          ...workerMetrics,
+          queueDepth: liveQueue.queueDepth,
+          queueLagMs: liveQueue.queueLagMs,
+          totalDeadLetters: liveQueue.totalDeadLetters
+        };
+      } catch {
+        // Fallback to in-process workerMetrics if DB query is unavailable
+      }
+    }
     const text = renderPrometheusMetrics({
       sloReport: buildSloReport(telemetry.snapshot()),
-      workerMetrics: getWorkerMetrics(),
+      workerMetrics,
       deps: {
         databaseOk: pgOk,
         databaseRequired: isPostgresRequired(),
@@ -240,55 +270,66 @@ app.get("/api/openapi.json", (_req: Request, res: Response) => {
   res.status(200).type("application/json").send(openApiBody);
 });
 
-// Interactive Swagger UI Documentation Explorer
+// Self-hosted, zero-CDN API Contract Explorer (100% CSP script-src 'self' clean & air-gapped)
+function escapeDocHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+const swaggerRowsHtml = Object.entries(openApiSpec.paths || {})
+  .flatMap(([routePath, ops]) =>
+    Object.entries((ops as Record<string, any>) || {})
+      .filter(([m]) => ["get", "post", "put", "patch", "delete"].includes(m.toLowerCase()))
+      .map(([m, op]) => {
+        const method = m.toUpperCase();
+        const tag = escapeDocHtml(String(op?.tags?.[0] || "General"));
+        const summary = escapeDocHtml(String(op?.summary || ""));
+        return `<tr><td><span class="method m-${method.toLowerCase()}">${method}</span></td><td><code>/api/v2${escapeDocHtml(routePath)}</code></td><td>${tag}</td><td>${summary}</td></tr>`;
+      })
+  )
+  .join("\n");
+
 const swaggerHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Zoiko Abate API Contract Explorer (OpenAPI 3.1)</title>
-  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui.css" integrity="sha384-wxLW6kwyHktdDGr6Pv1zgm/VGJh99lfUbzSn6HNHBENZlCN7W602k9VkGdxuFvPn" crossorigin="anonymous" />
   <style>
-    body { margin: 0; padding: 0; background: #FAFAFA; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    .abate-header {
-      background: linear-gradient(135deg, #1E1B4B 0%, #312E81 100%);
-      color: #FFFFFF;
-      padding: 1rem 2rem;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
-    }
+    body { margin: 0; padding: 0; background: #FAFAFA; color: #1E293B; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .abate-header { background: linear-gradient(135deg, #1E1B4B 0%, #312E81 100%); color: #FFFFFF; padding: 1rem 2rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; }
     .abate-title { font-size: 1.15rem; font-weight: 700; display: flex; align-items: center; gap: 0.5rem; }
     .abate-badge { background: #E26D5A; color: #FFF; font-size: 0.7rem; padding: 0.2rem 0.5rem; border-radius: 4px; font-weight: 600; }
-    .swagger-ui .topbar { display: none !important; }
+    main { max-width: 1200px; margin: 1.5rem auto; padding: 0 1.5rem 2rem; }
+    .actions { display: flex; gap: 0.75rem; margin-bottom: 1rem; flex-wrap: wrap; }
+    .actions a { background: #312E81; color: #FFF; text-decoration: none; padding: 0.45rem 0.85rem; border-radius: 6px; font-size: 0.85rem; font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; background: #FFF; border: 1px solid #E2E8F0; border-radius: 8px; overflow: hidden; }
+    th, td { text-align: left; padding: 0.6rem 0.85rem; border-bottom: 1px solid #E2E8F0; font-size: 0.875rem; }
+    th { background: #F8FAFC; font-weight: 700; }
+    .method { display: inline-block; padding: 0.15rem 0.45rem; border-radius: 4px; font-weight: 700; font-size: 0.72rem; color: #FFF; }
+    .m-get { background: #059669; } .m-post { background: #4F46E5; } .m-put, .m-patch { background: #D97706; } .m-delete { background: #DC2626; }
   </style>
 </head>
 <body>
-  <div class="abate-header">
+  <header class="abate-header">
     <div class="abate-title">
       <span>ZOIKO ABATE</span>
       <span class="abate-badge">CANONICAL CONTRACT REGISTRY</span>
     </div>
-    <div style="font-size: 0.8rem; opacity: 0.85;">
-      OpenAPI 3.1 &bull; Two-Plane Authority Model &bull; Specification ZAB-ENG-001
+    <div style="font-size: 0.8rem; opacity: 0.9;">
+      OpenAPI 3.1 &bull; Self-Hosted Zero-CDN Reference &bull; Specification ZAB-ENG-001
     </div>
-  </div>
-  <div id="swagger-ui"></div>
-  <script src="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js" integrity="sha384-wmyclcVGX/WhUkdkATwhaK1X1JtiNrr2EoYJ+diV3vj4v6OC5yCeSu+yW13SYJep" crossorigin="anonymous"></script>
-  <script>
-    window.onload = () => {
-      window.ui = SwaggerUIBundle({
-        url: '/api/v2/contracts/openapi.json',
-        dom_id: '#swagger-ui',
-        deepLinking: true,
-        presets: [
-          SwaggerUIBundle.presets.apis
-        ],
-        layout: "BaseLayout"
-      });
-    };
-  </script>
+  </header>
+  <main>
+    <div class="actions">
+      <a href="/api/openapi.json">Download /api/openapi.json</a>
+      <a href="/api/v2/contracts/openapi.json">Canonical /api/v2/contracts/openapi.json</a>
+      <a href="/app/help">Open In-App Glossary &amp; API Reference</a>
+    </div>
+    <table>
+      <thead><tr><th>Method</th><th>Endpoint</th><th>Domain</th><th>Summary</th></tr></thead>
+      <tbody>${swaggerRowsHtml}</tbody>
+    </table>
+  </main>
 </body>
 </html>`;
 
@@ -839,6 +880,7 @@ registerRegistrationRoutes(app);
 registerAiActionRoutes(app);
 registerPlanesRoutes(app);
 registerNotificationRoutes(app);
+registerEmailWebhookRoutes(app);
 // -------------------------------------------------------------
 // Domain S13: Sector work-item endpoints (generic + legal aliases)
 // -------------------------------------------------------------
