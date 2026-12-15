@@ -4,6 +4,7 @@ import { Tx } from "../../platform/db/with-tenant";
 import { PolicyResolution, PackRef, DecisionEnvelopeView } from "../../contracts/governance";
 import { loadTenantEntitlements, featureAllowed } from "./entitlement";
 import { isKillSwitchActive } from "../ai/kill-switch";
+import { recordPackResolutionFailure } from "../../platform/monitoring";
 
 export interface PolicyPackRecord {
   id: string;
@@ -154,6 +155,9 @@ export async function resolvePolicy(
 
   const conflicts = detectConflicts(applied);
   const requiredGates = deriveGates(applied, appliedPacks);
+  if (restricted.length > 0 || conflicts.length > 0) {
+    recordPackResolutionFailure();
+  }
 
   return {
     applied,

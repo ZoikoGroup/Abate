@@ -5,6 +5,7 @@
 // Pass --allow-local to rehearse against local Docker PG + MinIO without staging secrets.
 
 import crypto from "node:crypto";
+import dns from "node:dns/promises";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -145,6 +146,38 @@ async function main() {
       allowLocal,
       allowLocal ? "Running in memory mode (--allow-local)" : "OBJECT_STORE_MODE must be 's3' on staging"
     );
+  }
+
+  // 5. OIDC JWKS reachability (Item 3)
+  if (cfg.oidcJwksUri) {
+    try {
+      const jwksRes = await fetch(cfg.oidcJwksUri);
+      const jwksJson = (await jwksRes.json().catch(() => ({}))) as { keys?: unknown[] };
+      const validKeys = jwksRes.ok && Array.isArray(jwksJson.keys) && jwksJson.keys.length > 0;
+      record("OIDC JWKS URI reachability", validKeys, `HTTP ${jwksRes.status}, keys=${Array.isArray(jwksJson.keys) ? jwksJson.keys.length : 0}`);
+    } catch (err: any) {
+      record("OIDC JWKS URI reachability", allowLocal, err?.message || String(err));
+    }
+  }
+
+  // 6. Email sending domain SPF & DMARC DNS TXT alignment (Item 4)
+  const senderAddr = (process.env.SMTP_FROM || process.env.EMAIL_FROM || "").trim();
+  const senderDomain = senderAddr.includes("@") ? senderAddr.split("@").pop()!.trim().toLowerCase() : "";
+  if (senderDomain && !senderDomain.endsWith(".local") && !senderDomain.endsWith(".example")) {
+    try {
+      const spfRecords = (await dns.resolveTxt(senderDomain)).map((r) => r.join(""));
+      const hasSpf = spfRecords.some((r) => r.toLowerCase().startsWith("v=spf1"));
+      record("Email DNS SPF alignment", allowLocal ? true : hasSpf, `domain=${senderDomain}, spf=${hasSpf}`);
+    } catch (err: any) {
+      record("Email DNS SPF alignment", allowLocal, `domain=${senderDomain}: ${err?.code || err?.message || err}`);
+    }
+    try {
+      const dmarcRecords = (await dns.resolveTxt(`_dmarc.${senderDomain}`)).map((r) => r.join(""));
+      const hasDmarc = dmarcRecords.some((r) => r.toLowerCase().startsWith("v=dmarc1"));
+      record("Email DNS DMARC alignment", allowLocal ? true : hasDmarc, `domain=_dmarc.${senderDomain}, dmarc=${hasDmarc}`);
+    } catch (err: any) {
+      record("Email DNS DMARC alignment", allowLocal, `domain=_dmarc.${senderDomain}: ${err?.code || err?.message || err}`);
+    }
   }
 
   const failed = checks.filter((c) => !c.passed);

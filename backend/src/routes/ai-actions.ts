@@ -21,6 +21,7 @@ import {
 } from "../domains/ai";
 import { proposeAction, dispatchAction, reconcileUnknownOutcome } from "../domains/actions";
 import { withTenant, withOps } from "../platform/db/with-tenant";
+import { applyCursorPagination, setPaginationHeaders, validateAllowedQueryParams } from "../platform/pagination";
 import { getHeader, parseLimit } from "./helpers";
 
 export function registerAiActionRoutes(app: Express): void {
@@ -275,13 +276,27 @@ export function registerAiActionRoutes(app: Express): void {
   // List AI Runs for Tenant
   app.get("/api/v2/ai/runs", async (req: Request, res: Response) => {
     try {
+      validateAllowedQueryParams(req, ["limit", "cursor", "status", "useCaseKey"]);
       const who = await authenticate(getHeader(req, "authorization"));
       authorize(await resolveActor(who.tenantId, who.subject, new Date(), who.role), "ai.run.read", { tenantId: who.tenantId }, who.purpose);
-      const out = await withTenant(who.tenantId, async (tx) => {
-        const res = await tx.q(`SELECT * FROM ai_run WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT ${parseLimit(req, 100, 500)}`, [who.tenantId]);
+      const statusFilter = typeof req.query.status === "string" ? req.query.status.trim().toUpperCase() : "";
+      const ucFilter = typeof req.query.useCaseKey === "string" ? req.query.useCaseKey.trim().toLowerCase() : "";
+      const rows = await withTenant(who.tenantId, async (tx) => {
+        const res = await tx.q(`SELECT * FROM ai_run WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC LIMIT 500`, [who.tenantId]);
         return res.rows;
       });
-      res.status(200).json(out);
+      const filtered = rows.filter((r: any) => {
+        if (statusFilter && String(r.status || "").toUpperCase() !== statusFilter) return false;
+        if (ucFilter && String(r.use_case_key || "").toLowerCase() !== ucFilter) return false;
+        return true;
+      });
+      const page = applyCursorPagination(filtered, {
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
+        limit: parseLimit(req, 100, 500),
+        getKey: (r: any) => String(r.id)
+      });
+      setPaginationHeaders(res, page);
+      res.status(200).json(page.items);
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -349,15 +364,29 @@ export function registerAiActionRoutes(app: Express): void {
   // List Action Attempts for caller's tenant (Domain S09)
   app.get("/api/v2/actions", async (req: Request, res: Response) => {
     try {
+      validateAllowedQueryParams(req, ["limit", "cursor", "state", "tool"]);
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
       authorize(actor, "action.read", { tenantId: who.tenantId }, who.purpose);
       const limit = parseLimit(req, 100, 500);
-      const items = await withTenant(who.tenantId, async (tx) => {
-        const r = await tx.q("SELECT * FROM action_attempt ORDER BY id DESC LIMIT $1", [limit]);
+      const stateFilter = typeof req.query.state === "string" ? req.query.state.trim().toUpperCase() : "";
+      const toolFilter = typeof req.query.tool === "string" ? req.query.tool.trim().toLowerCase() : "";
+      const allItems = await withTenant(who.tenantId, async (tx) => {
+        const r = await tx.q("SELECT * FROM action_attempt ORDER BY id DESC LIMIT 500");
         return r.rows;
       });
-      res.status(200).json({ items });
+      const filtered = allItems.filter((a: any) => {
+        if (stateFilter && String(a.state || "").toUpperCase() !== stateFilter) return false;
+        if (toolFilter && String(a.tool || "").toLowerCase() !== toolFilter) return false;
+        return true;
+      });
+      const page = applyCursorPagination(filtered, {
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
+        limit,
+        getKey: (a: any) => String(a.id)
+      });
+      setPaginationHeaders(res, page);
+      res.status(200).json({ items: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore });
     } catch (err) {
       toErrorResponse(err, res);
     }

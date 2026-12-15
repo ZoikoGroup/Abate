@@ -341,8 +341,15 @@ export function validateRuntimeConfig(cfg: AppConfig, inputEnv: NodeJS.ProcessEn
     problems.push("FIXED_CLOCK must not be set; a frozen clock is a time-travel hazard");
   }
 
-  if ((env.ABATE_EMAIL_PROVIDER || "").trim().toLowerCase() === "console") {
-    problems.push("ABATE_EMAIL_PROVIDER=console is prohibited in staging and production; configure SMTP");
+  const emailProviderEnv = (env.ABATE_EMAIL_PROVIDER || "").trim().toLowerCase();
+  if (emailProviderEnv === "console") {
+    problems.push("ABATE_EMAIL_PROVIDER=console is prohibited in staging and production; configure SMTP or HTTP email API");
+  }
+  if (emailProviderEnv === "http" && (!(env.EMAIL_API_URL || "").trim() || !(env.EMAIL_API_KEY || "").trim())) {
+    problems.push("ABATE_EMAIL_PROVIDER=http requires EMAIL_API_URL and EMAIL_API_KEY");
+  }
+  if (emailProviderEnv === "smtp" && (!(env.SMTP_HOST || "").trim() || !(env.SMTP_USER || "").trim() || !(env.SMTP_PASS || "").trim())) {
+    problems.push("ABATE_EMAIL_PROVIDER=smtp requires SMTP_HOST, SMTP_USER, and SMTP_PASS");
   }
 
   if (env.ABATE_DISABLE_DEV_TOKEN === "0" || env.ABATE_DISABLE_DEV_TOKEN === "false") {

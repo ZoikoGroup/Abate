@@ -190,6 +190,7 @@ export const OPENAPI_PATHS = {
   "/tenants": ["GET"] as const,
   "/tenants/current": ["GET"] as const,
   "/tenants/{id}": ["GET"] as const,
+  "/webhooks/email-events": ["POST"] as const,
   "/work-facts": ["GET"] as const
 } as const;
 

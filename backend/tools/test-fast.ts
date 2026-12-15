@@ -21,7 +21,13 @@ import {
   resolveEmailProvider,
   buildAccessVerificationEmailContent,
   buildInviteEmailContent,
-  buildDemoRequestAckContent
+  buildDemoRequestAckContent,
+  sanitizeMailerError,
+  signEmailWebhookPayload,
+  verifyEmailWebhookSignature,
+  recordMemoryEmailSuppression,
+  isMemoryEmailSuppressed,
+  resetMemoryEmailSuppressions
 } from "../src/platform/mailer";
 import {
   evaluateOperationalAlerts,
@@ -743,6 +749,28 @@ async function runTests() {
       }
     }
     assert.ok(!dashRaw.toLowerCase().includes("tenant_id"), "Dashboard must not reference tenant_id labels");
+  });
+
+  await it("Item 4 Email provider sanitizes SMTP errors, verifies signed bounce webhooks, and enforces hardened provider config", async () => {
+    resetMemoryEmailSuppressions();
+    const cleaned = sanitizeMailerError(new Error("550 5.1.1 User <alice.smith@customer.co.uk> rejected token=abcdefghijklmnopqrstuvwxyz0123456789"));
+    assert.ok(!cleaned.includes("alice.smith@customer.co.uk"), "Sanitized mailer error must never leak raw email");
+    assert.ok(!cleaned.includes("abcdefghijklmnopqrstuvwxyz0123456789"), "Sanitized mailer error must never leak long tokens");
+
+    const payload = JSON.stringify({ eventId: "evt-1", eventType: "BOUNCED", providerMessageId: "msg-1" });
+    const sig = signEmailWebhookPayload(payload, "webhook-secret-123");
+    assert.strictEqual(verifyEmailWebhookSignature(payload, sig, "webhook-secret-123"), true);
+    assert.strictEqual(verifyEmailWebhookSignature(payload, `sha256=${sig}`, "webhook-secret-123"), true);
+    assert.strictEqual(verifyEmailWebhookSignature(payload, "deadbeef", "webhook-secret-123"), false);
+
+    recordMemoryEmailSuppression("hash_abc", "HARD_BOUNCE", "evt-1");
+    assert.strictEqual(isMemoryEmailSuppressed("hash_abc"), true);
+
+    const httpMissing = validateRuntimeConfig(buildConfig({ APP_ENV: "staging", ABATE_EMAIL_PROVIDER: "http" }), {
+      APP_ENV: "staging",
+      ABATE_EMAIL_PROVIDER: "http"
+    });
+    assert.ok(httpMissing.some((p) => p.includes("ABATE_EMAIL_PROVIDER=http requires EMAIL_API_URL and EMAIL_API_KEY")));
   });
 
   console.log(`\x1b[32m[SUCCESS] ${passed} fast unit and policy tests passed.\x1b[0m`);

@@ -4395,6 +4395,35 @@
         }
       }
     },
+    "/webhooks/email-events": {
+      "post": {
+        "tags": [
+          "Email Delivery & Webhooks"
+        ],
+        "summary": "Signed provider webhook for transactional email delivery, bounce, and failure updates",
+        "parameters": [
+          {
+            "name": "X-Email-Webhook-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Webhook event accepted and delivery status updated"
+          },
+          "400": {
+            "description": "Invalid webhook payload"
+          },
+          "401": {
+            "description": "Missing or invalid HMAC-SHA256 webhook signature"
+          }
+        }
+      }
+    },
     "/tenant-admin/users/{principalId}/revoke-sessions": {
       "post": {
         "tags": [

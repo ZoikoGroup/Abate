@@ -861,7 +861,7 @@ export function TenantAdminTab({
               <StateView state={invitations.length === 0 ? { kind: "empty", reason: "No OIDC invitations created for this tenant yet." } : { kind: "ok" }}>
                 <table className="data-table">
                   <thead>
-                    <tr><th>Masked Email</th><th>Role</th><th>Status</th><th>Expires</th><th>Action</th></tr>
+                    <tr><th>Masked Email</th><th>Role</th><th>Status</th><th>Delivery</th><th>Expires</th><th>Action</th></tr>
                   </thead>
                   <tbody>
                     {invitations.map((inv) => (
@@ -869,6 +869,24 @@ export function TenantAdminTab({
                         <td className="monospace-badge">{inv.maskedEmail}</td>
                         <td><code>{inv.domainRole}</code></td>
                         <td><span className={`badge ${inv.status === "PENDING" ? "badge-warning" : inv.status === "ACCEPTED" ? "badge-success" : "badge-dark"}`}>{inv.status}</span></td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              inv.deliveryStatus === "DELIVERED" || inv.deliveryStatus === "SENT"
+                                ? "badge-success"
+                                : inv.deliveryStatus === "BOUNCED" || inv.deliveryStatus === "FAILED"
+                                  ? "badge-coral"
+                                  : "badge-dark"
+                            }`}
+                          >
+                            {inv.deliveryStatus || "PENDING"}
+                          </span>
+                          {inv.bounceReason && (
+                            <div className="text-xs text-muted" style={{ marginTop: "0.2rem" }}>
+                              {inv.bounceReason}
+                            </div>
+                          )}
+                        </td>
                         <td>{fmt(inv.expiresAt)}</td>
                         <td>
                           <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>

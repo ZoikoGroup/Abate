@@ -9,6 +9,7 @@ import { retrieveContext } from "./retrieve";
 import { buildPrompt } from "./prompt";
 import { validateOutput } from "./validate";
 import { assertNoKillSwitch, getKillSwitches } from "./kill-switch";
+import { setAiBudgetUtilizationRatio } from "../../platform/monitoring";
 
 export const DEFAULT_AI_USE_CASES: Record<string, UseCaseConfig> = {
   "explain_release": {
@@ -362,6 +363,9 @@ export async function runAiUseCase(
   // the same "remaining budget" and overshoot it. Must precede any write in this transaction.
   await lockBudget(tx, uc.key);
   const spentMinor = await getMonthlySpendMinor(tx, uc.key);
+  if (uc.monthlyBudgetMinor > 0) {
+    setAiBudgetUtilizationRatio(Math.min(1, spentMinor / uc.monthlyBudgetMinor));
+  }
   const raw = await callModel(uc, prompt, undefined, spentMinor);
 
   let parsedRaw: unknown = null;
