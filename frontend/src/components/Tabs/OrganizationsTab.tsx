@@ -261,7 +261,7 @@ export function OrganizationsTab({
         </p>
 
         <DataTable
-          caption={`Active Tenant Organizations (${currentTenant.name})`}
+          caption={`Organization units table for ${currentTenant.name}`}
           columns={[
             {
               key: "name",
@@ -292,8 +292,8 @@ export function OrganizationsTab({
           rows={
             orgSearch.trim()
               ? organizations.filter((o) =>
-                  `${o.name} ${o.id}`.toLowerCase().includes(orgSearch.trim().toLowerCase())
-                )
+                `${o.name} ${o.id}`.toLowerCase().includes(orgSearch.trim().toLowerCase())
+              )
               : organizations
           }
           getRowKey={(org) => org.id}
