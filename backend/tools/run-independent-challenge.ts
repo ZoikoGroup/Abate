@@ -143,6 +143,10 @@ export async function runIndependentChallenge(
       const ctrlAId = GOLDEN_01.approvedControl.interventionId;
       const relAId = "00000000-0000-4000-a003-000000000001";
 
+      await expressCall("POST", "/api/v2/flags", {
+        token: tokA,
+        body: { flag: "ai_change_assessment", enabled: true }
+      });
       const aiRes = await expressCall("POST", "/api/v2/ai-changes", {
         token: tokA,
         body: {

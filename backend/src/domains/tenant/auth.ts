@@ -288,8 +288,11 @@ export const PERMISSION_REGISTRY: Record<string, PermissionRule> = {
   "outbox.drain": { allowedRoles: CORE_GOVERNANCE_ROLES },
   "metric.recalculate": { allowedRoles: CORE_GOVERNANCE_ROLES },
   "flags.manage": { allowedRoles: ADMIN_ROLES },
+  "flags.read": { allowedRoles: READ_ROLES },
   "outcomes.manage": { allowedRoles: PLANE_B_OUTCOME_ROLES },
+  "outcomes.read": { allowedRoles: READ_ROLES },
   "ai_change.manage": { allowedRoles: PLANE_B_OUTCOME_ROLES },
+  "ai_change.read": { allowedRoles: READ_ROLES },
   "support.diagnostic.generate": { allowedRoles: CORE_GOVERNANCE_ROLES }
 };
 

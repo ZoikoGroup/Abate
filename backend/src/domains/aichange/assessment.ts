@@ -12,6 +12,24 @@ import {
   AiWorkDesignAssessmentView
 } from "../../contracts/aichange";
 
+function parseJsonArray(val: any): string[] {
+  if (Array.isArray(val)) return val;
+  if (typeof val === "string") {
+    try {
+      const parsed = JSON.parse(val || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+/** Stored references plus any new ones in this request. A request can add obligations, never drop them. */
+function mergeRefs(stored: any, added?: string[]): string[] {
+  return Array.from(new Set([...parseJsonArray(stored), ...(added || [])]));
+}
+
 export const NEXT_STAGE: Record<AiChangeStage, AiChangeStage[]> = {
   REGISTERED: ["BASELINE"],
   BASELINE: ["DETECT"],
@@ -34,10 +52,11 @@ export async function assertStageGuards(
   to: AiChangeStage,
   payload?: Partial<AdvanceAssessmentInput>
 ): Promise<void> {
-  const mergedBaselines = payload?.baselineReleaseIds || current.baseline_release_ids || [];
-  const mergedHazards = payload?.hazardIds || current.hazard_ids || [];
-  const mergedControls = payload?.controlIds || current.control_ids || [];
-  const mergedVerifications = payload?.verificationRefs || current.verification_refs || [];
+  // Guards always see the stored obligations as well as the new ones: sending an empty or different
+  // list must not hide a hazard or control the assessment already carries.
+  const mergedBaselines = mergeRefs(current.baseline_release_ids, payload?.baselineReleaseIds);
+  const mergedHazards = mergeRefs(current.hazard_ids, payload?.hazardIds);
+  const mergedControls = mergeRefs(current.control_ids, payload?.controlIds);
 
   if (to === "DETECT") {
     // Requires released baseline results before rollout
@@ -115,21 +134,18 @@ export async function assertStageGuards(
   }
 
   if (to === "PERFORMANCE_REVIEW") {
-    // Standard verification plan and reviewer conclusion must exist for the linked controls
-    if (!mergedVerifications || mergedVerifications.length === 0) {
-      let hasConcludedEval = false;
-      for (const cid of mergedControls) {
-        const evRes = await tx.q(
-          `SELECT id, outcome FROM evaluation WHERE intervention_id = $1 AND tenant_id = $2`,
-          [cid, tenantId]
-        );
-        if (evRes.rowCount && evRes.rows.some((e: any) => Boolean(e.outcome))) {
-          hasConcludedEval = true;
-          break;
-        }
-      }
-      if (!hasConcludedEval) {
-        throw new AppError("CONFLICT", "Stage 'PERFORMANCE_REVIEW' requires verification plan and reviewer conclusion (verification_refs).");
+    // Every linked control needs a concluded Plane A verification. Free-text verification_refs are
+    // kept as notes but are not evidence: they cannot stand in for a reviewer's conclusion.
+    if (mergedControls.length === 0) {
+      throw new AppError("CONFLICT", "Stage 'PERFORMANCE_REVIEW' requires linked controls with a concluded verification.");
+    }
+    for (const cid of mergedControls) {
+      const evRes = await tx.q(
+        `SELECT id, outcome FROM evaluation WHERE intervention_id = $1 AND tenant_id = $2`,
+        [cid, tenantId]
+      );
+      if (!evRes.rowCount || !evRes.rows.some((e: any) => Boolean(e.outcome))) {
+        throw new AppError("CONFLICT", `Stage 'PERFORMANCE_REVIEW' requires a concluded verification for control '${cid}'.`);
       }
     }
   }
@@ -232,8 +248,9 @@ export async function advanceAssessment(
   ifMatch: number,
   payload?: Partial<AdvanceAssessmentInput>
 ): Promise<AiWorkDesignAssessmentView> {
+  // Lock the row so two concurrent advances cannot both pass the version check and both write.
   const res = await tx.q(
-    `SELECT * FROM ai_workdesign_assessment WHERE id = $1 AND tenant_id = $2`,
+    `SELECT * FROM ai_workdesign_assessment WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
     [id, actor.tenantId]
   );
   if (!res.rowCount || res.rowCount === 0) {
@@ -260,12 +277,10 @@ export async function advanceAssessment(
   await assertStageGuards(tx, actor.tenantId, current, to, payload);
 
   // Merge updated lists
-  const parseJsonArray = (val: any): string[] =>
-    Array.isArray(val) ? val : (typeof val === "string" ? JSON.parse(val || "[]") : []);
-  const newHazards = Array.from(new Set([...parseJsonArray(current.hazard_ids), ...(payload?.hazardIds || [])]));
-  const newControls = Array.from(new Set([...parseJsonArray(current.control_ids), ...(payload?.controlIds || [])]));
-  const newBaselines = Array.from(new Set([...parseJsonArray(current.baseline_release_ids), ...(payload?.baselineReleaseIds || [])]));
-  const newVerifications = Array.from(new Set([...parseJsonArray(current.verification_refs), ...(payload?.verificationRefs || [])]));
+  const newHazards = mergeRefs(current.hazard_ids, payload?.hazardIds);
+  const newControls = mergeRefs(current.control_ids, payload?.controlIds);
+  const newBaselines = mergeRefs(current.baseline_release_ids, payload?.baselineReleaseIds);
+  const newVerifications = mergeRefs(current.verification_refs, payload?.verificationRefs);
 
   const nextVersion = current.version + 1;
 
@@ -305,8 +320,6 @@ export async function getAssessment(
   }
 
   const r = res.rows[0];
-  const parseJsonArray = (val: any): string[] =>
-    Array.isArray(val) ? val : (typeof val === "string" ? JSON.parse(val || "[]") : []);
   const hazardIds = parseJsonArray(r.hazard_ids);
   const controlIds = parseJsonArray(r.control_ids);
   const baselineReleaseIds = parseJsonArray(r.baseline_release_ids);
@@ -339,13 +352,16 @@ export async function getAssessment(
     }
   }
 
-  // Performance Summary (Plane B evaluations)
+  // Performance Summary: only Plane B evaluations of this assessment's own controls, not every
+  // evaluation the tenant has recorded.
   const evRes = await tx.q(
     `SELECT * FROM outcome_evaluation WHERE tenant_id = $1 ORDER BY created_at DESC`,
     [tenantId]
   );
+  const linkedControls = new Set(controlIds);
+  const linkedEvaluations = evRes.rows.filter((row: any) => row.intervention_id && linkedControls.has(row.intervention_id));
   const permittedClaims: string[] = [];
-  for (const row of evRes.rows) {
+  for (const row of linkedEvaluations) {
     const claims = Array.isArray(row.permitted_claims) ? row.permitted_claims : JSON.parse(row.permitted_claims || "[]");
     permittedClaims.push(...claims);
   }
@@ -368,7 +384,7 @@ export async function getAssessment(
       verifiedControlsCount
     },
     performanceSummary: {
-      evaluationsCount: evRes.rowCount || 0,
+      evaluationsCount: linkedEvaluations.length,
       permittedClaims: Array.from(new Set(permittedClaims))
     }
   };
