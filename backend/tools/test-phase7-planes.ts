@@ -829,6 +829,19 @@ async function main() {
     assert.strictEqual(createdB.body.tenantId, tenantBId);
     assert.notStrictEqual(createdB.body.id, createdA.body.id);
 
+    // Within one company the key is unique: a second create is a CONFLICT, never a raw index failure (500).
+    const duplicateA = await expressCall("POST", "/api/v2/outcomes/definitions", {
+      token: tokenA,
+      body: { ...definition, purpose: "A second attempt at the same key." }
+    });
+    assert.strictEqual(duplicateA.status, 409, `Duplicate key in the same company must be 409: ${duplicateA.raw}`);
+
+    const shadowPrototype = await expressCall("POST", "/api/v2/outcomes/definitions", {
+      token: tokenA,
+      body: { ...definition, outcomeId: "WORKLOAD_SUSTAINABILITY" }
+    });
+    assert.strictEqual(shadowPrototype.status, 409, "A company cannot shadow a shared prototype key");
+
     const readOnlyPrototype = await expressCall(
       "POST",
       "/api/v2/outcomes/definitions/WORKLOAD_SUSTAINABILITY/approve",
