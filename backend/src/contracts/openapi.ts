@@ -571,14 +571,14 @@ export const openApiSpec = {
     "/outcomes/definitions": {
       get: {
         tags: ["Work-Design & Outcomes (Plane B)"],
-        summary: "List prototype work-design outcome definitions (Plane B)",
+        summary: "List this tenant's work-design outcome definitions and the four shared read-only prototypes (Plane B)",
         responses: {
           "200": { description: "Outcome definitions" }
         }
       },
       post: {
         tags: ["Work-Design & Outcomes (Plane B)"],
-        summary: "Create new outcome definition",
+        summary: "Create a tenant-owned outcome definition",
         responses: {
           "201": { description: "Outcome definition created in state DRAFT" }
         }
@@ -587,7 +587,7 @@ export const openApiSpec = {
     "/outcomes/definitions/{id}/approve": {
       post: {
         tags: ["Work-Design & Outcomes (Plane B)"],
-        summary: "Approve outcome definition for active cohort measurement",
+        summary: "Approve this tenant's outcome definition for active cohort measurement",
         parameters: [
           { name: "id", in: "path", required: true, schema: { type: "string" } }
         ],

@@ -91,6 +91,7 @@ export function registerPlanesRoutes(app: Express): void {
         idempotencyKey,
         requestHash: computeRequestHash(input),
         actor,
+        poolRole: "performance",
         body: async (tx) => {
           await requireFeatureFlag(tx, who.tenantId, "outcomes_plane_b");
           const result = await createOutcomeDefinition(tx, input);
@@ -144,6 +145,7 @@ export function registerPlanesRoutes(app: Express): void {
         idempotencyKey,
         requestHash: computeRequestHash({ outcomeId, version }),
         actor,
+        poolRole: "performance",
         body: async (tx) => {
           await requireFeatureFlag(tx, who.tenantId, "outcomes_plane_b");
           const result = await approveOutcomeDefinition(tx, outcomeId, version);

@@ -732,8 +732,8 @@ export function OutcomesAiChangeTab({ currentTenant, token }: OutcomesAiChangeTa
                   style={{ width: "100%" }}
                 >
                   {outcomeDefs.map(d => (
-                    <option key={d.outcomeId} value={d.outcomeId}>
-                      {d.outcomeId} ({d.family}) - {d.unit}
+                    <option key={d.id} value={d.outcomeId}>
+                      {d.outcomeId} ({d.family}) - {d.unit}{d.isPrototype ? " · shared prototype" : " · this company"}
                     </option>
                   ))}
                 </select>

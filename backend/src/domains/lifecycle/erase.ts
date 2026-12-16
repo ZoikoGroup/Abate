@@ -8,6 +8,7 @@ import { RightsRequestInput, RightsRequestInputSchema } from "../../contracts/go
 import { holdCovers, HoldRow } from "./policy";
 import { purgeWithTombstones, finalizePurge, requireRetentionAdmin, type PurgePostCommit } from "./retention";
 import { derivePseudonym, deriveTenantPseudonymKey } from "../work/pseudonym";
+import { withIdentity } from "../../platform/db/with-tenant";
 
 const cfg = loadConfig();
 
@@ -100,5 +101,17 @@ export async function requestErasure(args: {
     }
   });
   await finalizePurge(postCommit);
+
+  // identity_map is deliberately isolated from the application role because it holds the raw
+  // subject reference. Once the erasure transaction has committed, remove every link for this
+  // pseudonym through the identity role as part of the same API request. The operation is
+  // idempotent, so retries and completed-request replays remain safe.
+  await withIdentity(args.who.tenantId, async (identityTx) => {
+    await identityTx.q(
+      `DELETE FROM identity_map
+       WHERE tenant_id = $1 AND subject_pseudonym = $2`,
+      [identityTx.tenantId, subjectPseudonym]
+    );
+  });
   return out;
 }

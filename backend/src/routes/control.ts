@@ -76,6 +76,15 @@ export function registerControlRoutes(app: Express): void {
     await writeAudit(tx, actor, { purpose, command, resourceType, resourceId, resourceVersion, result: "SUCCESS", evidenceRefs });
   }
 
+  function toHazardView(hazard: any): any {
+    return {
+      ...hazard,
+      dispositionRationale: hazard.disposition_rationale ?? null,
+      residualRisk: hazard.residual_risk ?? null,
+      reviewDate: hazard.review_date ?? null
+    };
+  }
+
   // Helper to assemble full ControlDetailView
   async function buildControlDetailView(tx: any, control: any, role: string, isOwner: boolean): Promise<ControlDetailView> {
     const aRes = await tx.q("SELECT * FROM approval WHERE intervention_id = $1 ORDER BY approved_at DESC LIMIT 1", [control.id]);
@@ -249,7 +258,7 @@ export function registerControlRoutes(app: Express): void {
         const list = [];
         for (const h of hazardRows) {
           list.push({
-            ...h,
+            ...toHazardView(h),
             causesCount: causeCounts.get(h.id) || 0,
             controlsCount: controlCounts.get(h.id) || 0,
             allowedActions: ["propose_cause", "draft_control", "set_disposition", "export_evidence"]
@@ -295,7 +304,7 @@ export function registerControlRoutes(app: Express): void {
         const rel = await getReleaseTx(tx, hazard.originating_release_id);
 
         return {
-          hazard,
+          hazard: toHazardView(hazard),
           causes: cRes.rows,
           controls,
           originatingRelease: rel
@@ -1085,21 +1094,39 @@ export function registerControlRoutes(app: Express): void {
           }
         }
 
+        if (input.disposition === "CONTROLLED" || input.disposition === "VERIFIED_CLOSURE") {
+          const controls = (await tx.q(
+            `SELECT state FROM intervention
+             WHERE hazard_id = $1 AND tenant_id = $2
+             FOR UPDATE`,
+            [hazardId, who.tenantId]
+          )).rows;
+          const hasClosedControl = controls.some((control: any) => control.state === "CLOSED");
+          if (!hasClosedControl) {
+            throw new AppError("CONFLICT", "CONTROLLED and VERIFIED_CLOSURE require at least one CLOSED control on this hazard.");
+          }
+          const inProgress = controls.find((control: any) => !["CLOSED", "CANCELLED", "SUPERSEDED"].includes(control.state));
+          if (inProgress) {
+            throw new AppError("CONFLICT", "CONTROLLED and VERIFIED_CLOSURE are blocked while a control is still in progress.");
+          }
+        }
+
         await tx.q(
-          "UPDATE hazard SET disposition = $1, version = version + 1 WHERE id = $2",
-          [input.disposition, hazardId]
+          `UPDATE hazard
+           SET disposition = $1,
+               disposition_rationale = $2,
+               residual_risk = $3,
+               review_date = $4,
+               version = version + 1
+           WHERE id = $5 AND tenant_id = $6`,
+          [input.disposition, input.rationale, input.residualRisk, input.reviewDate, hazardId, who.tenantId]
         );
 
         const updated = (await tx.q("SELECT * FROM hazard WHERE id = $1 AND tenant_id = $2", [hazardId, who.tenantId])).rows[0];
         await auditControlCommand(tx, actor, who.purpose, "hazard.disposition", "hazard", hazardId, Number(updated?.version ?? 1), [
           `hazard/${hazardId}`
         ]);
-        return {
-          ...updated,
-          dispositionRationale: input.rationale,
-          residualRisk: input.residualRisk,
-          reviewDate: input.reviewDate
-        };
+        return toHazardView(updated);
       });
 
       if (out?.version !== undefined) {

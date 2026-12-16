@@ -100,18 +100,31 @@ export async function createOutcomeDefinition(
   tx: Tx,
   input: CreateOutcomeDefinitionInput
 ): Promise<OutcomeDefinitionView> {
+  // The shipped identifiers are a read-only shared vocabulary. A tenant cannot shadow one with
+  // a local definition, otherwise selecting/evaluating an outcome would become ambiguous.
+  const prototype = await tx.q(
+    `SELECT id FROM outcome_definition
+     WHERE outcome_id = $1 AND is_prototype = true AND tenant_id IS NULL
+     LIMIT 1`,
+    [input.outcomeId]
+  );
+  if (prototype.rowCount) {
+    throw new AppError("CONFLICT", `Outcome definition '${input.outcomeId}' is a shared read-only prototype.`);
+  }
+
   const id = crypto.randomUUID();
   const hash = calculateDefinitionHash(input.definition);
   const status = "DRAFT";
 
   await tx.q(
     `INSERT INTO outcome_definition (
-      id, outcome_id, version, outcome_class, family, purpose,
+      id, tenant_id, outcome_id, version, outcome_class, family, purpose,
       prohibited_interpretation, unit, definition, quality_rules,
       privacy_class, status, definition_hash
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
     [
       id,
+      tx.tenantId,
       input.outcomeId,
       input.version,
       input.outcomeClass,
@@ -129,6 +142,8 @@ export async function createOutcomeDefinition(
 
   return {
     id,
+    tenantId: tx.tenantId,
+    isPrototype: false,
     outcomeId: input.outcomeId,
     version: input.version,
     outcomeClass: input.outcomeClass,
@@ -154,10 +169,19 @@ export async function approveOutcomeDefinition(
   version = 1
 ): Promise<OutcomeDefinitionView> {
   const res = await tx.q(
-    `SELECT * FROM outcome_definition WHERE outcome_id = $1 AND version = $2`,
-    [outcomeId, version]
+    `SELECT * FROM outcome_definition
+     WHERE outcome_id = $1 AND version = $2 AND tenant_id = $3 AND is_prototype = false`,
+    [outcomeId, version, tx.tenantId]
   );
   if (!res.rowCount || res.rowCount === 0) {
+    const prototype = await tx.q(
+      `SELECT id FROM outcome_definition
+       WHERE outcome_id = $1 AND version = $2 AND tenant_id IS NULL AND is_prototype = true`,
+      [outcomeId, version]
+    );
+    if (prototype.rowCount) {
+      throw new AppError("FORBIDDEN", `Outcome definition '${outcomeId}' v${version} is a shared read-only prototype.`);
+    }
     throw new AppError("NOT_FOUND", `Outcome definition '${outcomeId}' v${version} not found.`);
   }
   // Only a DRAFT is approvable: re-approving an APPROVED row is a no-op claim, and a RETIRED
@@ -167,13 +191,17 @@ export async function approveOutcomeDefinition(
   }
 
   await tx.q(
-    `UPDATE outcome_definition SET status = 'APPROVED' WHERE outcome_id = $1 AND version = $2`,
-    [outcomeId, version]
+    `UPDATE outcome_definition
+     SET status = 'APPROVED'
+     WHERE outcome_id = $1 AND version = $2 AND tenant_id = $3 AND is_prototype = false`,
+    [outcomeId, version, tx.tenantId]
   );
 
   const row = res.rows[0];
   return {
     id: row.id,
+    tenantId: row.tenant_id,
+    isPrototype: Boolean(row.is_prototype),
     outcomeId: row.outcome_id,
     version: row.version,
     outcomeClass: row.outcome_class,
@@ -198,8 +226,13 @@ export async function getOutcomeDefinition(
   version = 1
 ): Promise<OutcomeDefinitionView> {
   const res = await tx.q(
-    `SELECT * FROM outcome_definition WHERE outcome_id = $1 AND version = $2`,
-    [outcomeId, version]
+    `SELECT * FROM outcome_definition
+     WHERE outcome_id = $1
+       AND version = $2
+       AND ((tenant_id = $3 AND is_prototype = false) OR (tenant_id IS NULL AND is_prototype = true))
+     ORDER BY tenant_id NULLS LAST
+     LIMIT 1`,
+    [outcomeId, version, tx.tenantId]
   );
   if (!res.rowCount || res.rowCount === 0) {
     throw new AppError("NOT_FOUND", `Outcome definition '${outcomeId}' v${version} not found.`);
@@ -207,6 +240,8 @@ export async function getOutcomeDefinition(
   const row = res.rows[0];
   return {
     id: row.id,
+    tenantId: row.tenant_id,
+    isPrototype: Boolean(row.is_prototype),
     outcomeId: row.outcome_id,
     version: row.version,
     outcomeClass: row.outcome_class,
@@ -229,10 +264,15 @@ export async function listOutcomeDefinitions(
   tx: Tx
 ): Promise<OutcomeDefinitionView[]> {
   const res = await tx.q(
-    `SELECT * FROM outcome_definition ORDER BY outcome_id ASC, version DESC`
+    `SELECT * FROM outcome_definition
+     WHERE (tenant_id = $1 AND is_prototype = false) OR (tenant_id IS NULL AND is_prototype = true)
+     ORDER BY outcome_id ASC, version DESC`,
+    [tx.tenantId]
   );
   return res.rows.map((row: any) => ({
     id: row.id,
+    tenantId: row.tenant_id,
+    isPrototype: Boolean(row.is_prototype),
     outcomeId: row.outcome_id,
     version: row.version,
     outcomeClass: row.outcome_class,

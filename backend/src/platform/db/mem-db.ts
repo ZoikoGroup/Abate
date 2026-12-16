@@ -202,6 +202,8 @@ class MemoryDatabase {
     const prototypes = [
       {
         id: "00000000-0000-4000-e001-000000000001",
+        tenant_id: null,
+        is_prototype: true,
         outcome_id: "WORKLOAD_SUSTAINABILITY",
         version: 1,
         outcome_class: "PERFORMANCE_OUTCOME",
@@ -217,6 +219,8 @@ class MemoryDatabase {
       },
       {
         id: "00000000-0000-4000-e001-000000000002",
+        tenant_id: null,
+        is_prototype: true,
         outcome_id: "ROLE_CLARITY",
         version: 1,
         outcome_class: "PERFORMANCE_OUTCOME",
@@ -232,6 +236,8 @@ class MemoryDatabase {
       },
       {
         id: "00000000-0000-4000-e001-000000000003",
+        tenant_id: null,
+        is_prototype: true,
         outcome_id: "FRAGMENTATION_INDEX",
         version: 1,
         outcome_class: "PERFORMANCE_OUTCOME",
@@ -247,6 +253,8 @@ class MemoryDatabase {
       },
       {
         id: "00000000-0000-4000-e001-000000000004",
+        tenant_id: null,
+        is_prototype: true,
         outcome_id: "AI_REWORK_RATE",
         version: 1,
         outcome_class: "PERFORMANCE_OUTCOME",
@@ -268,10 +276,9 @@ class MemoryDatabase {
     ];
 
     for (const p of prototypes) {
-      const key = `${p.outcome_id}:${p.version}`;
+      const key = `global:${p.outcome_id}:${p.version}`;
       if (!this.outcomeDefinitions.has(key)) {
         this.outcomeDefinitions.set(key, p);
-        this.outcomeDefinitions.set(p.outcome_id, p);
       }
     }
 
@@ -1669,6 +1676,19 @@ export class MemoryClient {
     }
 
     // Identity Map Select
+    if (upper.includes("DELETE FROM IDENTITY_MAP")) {
+      const [tenantId, subjectPseudonym] = params;
+      let deleted = 0;
+      for (const [key, mapping] of memDb.identityMaps.entries()) {
+        if (mapping.tenant_id === this.tenantContext && mapping.tenant_id === tenantId && mapping.subject_pseudonym === subjectPseudonym) {
+          memDb.identityMaps.delete(key);
+          deleted++;
+        }
+      }
+      return { rows: [], rowCount: deleted, command: "DELETE", oid: 0, fields: [] };
+    }
+
+    // Identity Map Select
     if (upper.includes("FROM IDENTITY_MAP")) {
       if (this.workerMode) {
         return { rows: [], rowCount: 0, command: "SELECT", oid: 0, fields: [] };
@@ -1908,6 +1928,9 @@ export class MemoryClient {
         originating_release_id: releaseId,
         disposition: disposition || "OPEN",
         version: version || 1,
+        disposition_rationale: null,
+        residual_risk: null,
+        review_date: null,
         created_at: new Date().toISOString()
       };
       memDb.hazards.set(id, rec);
@@ -1921,6 +1944,22 @@ export class MemoryClient {
           throw new AppError("FORBIDDEN", "assurance state may only be written by plane A commands");
         }
         let disposition: string, hId: string;
+        if (upper.includes("SET DISPOSITION = $1") && params.length >= 5) {
+          const [nextDisposition, rationale, residualRisk, reviewDate, hazardId, tenantId] = params;
+          disposition = nextDisposition;
+          hId = hazardId;
+          const rec = memDb.hazards.get(hId);
+          if (rec && rec.tenant_id === (tenantId || this.tenantContext)) {
+            rec.disposition = disposition;
+            rec.disposition_rationale = rationale;
+            rec.residual_risk = residualRisk;
+            rec.review_date = reviewDate;
+            rec.last_write_plane = this.writePlane;
+            rec.version += 1;
+            return { rows: [rec], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+          }
+          return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
+        }
         if (params.length === 2) {
           [disposition, hId] = params;
         } else {
@@ -2732,11 +2771,13 @@ export class MemoryClient {
       return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
     }
 
-    // Outcome Definition Insert (with real stored UUID `id` per Finding #1 / 0096)
+    // Outcome Definition Insert (tenant local definitions plus shared, read-only prototypes)
     if (upper.includes("INSERT INTO OUTCOME_DEFINITION")) {
-      const hasUid = params.length >= 13;
+      const hasTenantId = upper.includes("ID, TENANT_ID, OUTCOME_ID");
+      const hasUid = params.length >= (hasTenantId ? 14 : 13);
       const id = hasUid ? params[0] : crypto.randomUUID();
-      const offset = hasUid ? 1 : 0;
+      const tenantId = hasTenantId ? params[1] : null;
+      const offset = hasUid ? (hasTenantId ? 2 : 1) : 0;
       const outcomeId = params[offset + 0];
       const version = params[offset + 1];
       const outcomeClass = params[offset + 2];
@@ -2749,9 +2790,16 @@ export class MemoryClient {
       const privacyClass = params[offset + 9];
       const status = params[offset + 10];
       const hash = params[offset + 11];
-      const key = `${outcomeId}:${version}`;
+      const key = `${tenantId || "global"}:${outcomeId}:${version}`;
+      if (Array.from(memDb.outcomeDefinitions.values()).some((d: any) =>
+        d.tenant_id === tenantId && d.outcome_id === outcomeId && d.version === Number(version)
+      )) {
+        throw new AppError("CONFLICT", "Outcome definition already exists for this tenant and version.");
+      }
       const rec = {
         id,
+        tenant_id: tenantId,
+        is_prototype: false,
         outcome_id: outcomeId,
         version: Number(version),
         outcome_class: outcomeClass,
@@ -2766,7 +2814,6 @@ export class MemoryClient {
         definition_hash: hash
       };
       memDb.outcomeDefinitions.set(key, rec);
-      memDb.outcomeDefinitions.set(outcomeId, rec);
       return { rows: [rec], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
     }
 
@@ -2775,8 +2822,10 @@ export class MemoryClient {
       if (upper.includes("SET STATUS = 'APPROVED'")) {
         const outcomeId = params[0];
         const version = params[1] || 1;
-        const key = `${outcomeId}:${version}`;
-        const rec = memDb.outcomeDefinitions.get(key) || memDb.outcomeDefinitions.get(outcomeId);
+        const tenantId = params[2] || this.tenantContext;
+        const rec = Array.from(memDb.outcomeDefinitions.values()).find((d: any) =>
+          d.tenant_id === tenantId && d.outcome_id === outcomeId && d.version === Number(version) && !d.is_prototype
+        );
         if (rec) {
           rec.status = "APPROVED";
           return { rows: [rec], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
@@ -2785,7 +2834,7 @@ export class MemoryClient {
       if (upper.includes("OUTCOME_CLASS")) {
         // Trigger simulation: assert_outcome_class_immutable
         const outcomeId = params[params.length - 2] || params[0];
-        const rec = memDb.outcomeDefinitions.get(outcomeId);
+        const rec = Array.from(memDb.outcomeDefinitions.values()).find((d: any) => d.outcome_id === outcomeId);
         if (rec && rec.status === "APPROVED") {
           throw new AppError("FORBIDDEN", "outcome_class is immutable after approval");
         }
@@ -2796,18 +2845,36 @@ export class MemoryClient {
     // Outcome Definition Select
     if (upper.includes("FROM OUTCOME_DEFINITION")) {
       let rows = Array.from(memDb.outcomeDefinitions.values());
-      // Unique rows by outcome_id:version
-      const seen = new Set<string>();
-      rows = rows.filter(r => {
-        const k = `${r.outcome_id}:${r.version}`;
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
-      });
-      if (upper.includes("OUTCOME_ID = $1 AND VERSION = $2") && params.length >= 2) {
-        rows = rows.filter(d => d.outcome_id === params[0] && d.version === Number(params[1]));
-      } else if (params.length > 0) {
-        rows = rows.filter(d => d.outcome_id === params[0]);
+      if (upper.includes("OUTCOME_ID = $1")) {
+        rows = rows.filter((d: any) => d.outcome_id === params[0]);
+        if (upper.includes("VERSION = $2")) {
+          rows = rows.filter((d: any) => d.version === Number(params[1]));
+        }
+        if (
+          upper.includes("IS_PROTOTYPE = TRUE") &&
+          upper.includes("TENANT_ID IS NULL") &&
+          !upper.includes("OR (TENANT_ID IS NULL")
+        ) {
+          rows = rows.filter((d: any) => d.is_prototype && d.tenant_id === null);
+        } else if (
+          params.length >= 3 &&
+          upper.includes("TENANT_ID = $3") &&
+          upper.includes("AND IS_PROTOTYPE = FALSE") &&
+          !upper.includes("OR (TENANT_ID IS NULL")
+        ) {
+          rows = rows.filter((d: any) => d.tenant_id === params[2] && !d.is_prototype);
+        } else if (params.length >= 3 && upper.includes("TENANT_ID = $3")) {
+          const tenantId = params[2];
+          rows = rows.filter((d: any) =>
+            (d.tenant_id === tenantId && !d.is_prototype) || (d.tenant_id === null && d.is_prototype)
+          );
+          rows.sort((a: any, b: any) => (a.tenant_id ? 0 : 1) - (b.tenant_id ? 0 : 1));
+        }
+      } else if (params.length > 0 && upper.includes("TENANT_ID = $1")) {
+        const tenantId = params[0];
+        rows = rows.filter((d: any) =>
+          (d.tenant_id === tenantId && !d.is_prototype) || (d.tenant_id === null && d.is_prototype)
+        );
       }
       return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
     }

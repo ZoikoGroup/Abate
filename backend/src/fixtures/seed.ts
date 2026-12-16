@@ -831,11 +831,11 @@ export async function seedTwoTenants(opts: SeedTwoTenantsOptions = {}) {
           for (const od of PROTOTYPE_OUTCOME_DEFINITIONS) {
             await client.query(
               `INSERT INTO outcome_definition (
-                outcome_id, version, outcome_class, family, purpose,
+                tenant_id, is_prototype, outcome_id, version, outcome_class, family, purpose,
                 prohibited_interpretation, unit, definition, quality_rules,
                 privacy_class, status, definition_hash
-              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, 'APPROVED', $11)
-              ON CONFLICT (outcome_id, version) DO NOTHING`,
+              ) VALUES (NULL, true, $1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, 'APPROVED', $11)
+              ON CONFLICT DO NOTHING`,
               [
                 od.outcomeId,
                 od.version,

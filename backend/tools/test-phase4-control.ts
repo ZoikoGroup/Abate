@@ -793,13 +793,55 @@ async function main() {
       assert.strictEqual(closed2.body.state, "CLOSED");
       assert.strictEqual(closed2.body.evaluation.outcome, "EFFECTIVE");
 
+      // (6) A closure disposition needs a closed control and must persist its full governance decision.
+      const prematureDisposition = await expressCall("POST", `/api/v2/hazards/${b.hazardId}/disposition`, {
+        token: tokenA,
+        body: {
+          disposition: "CONTROLLED",
+          rationale: "Attempting closure without any completed control",
+          residualRisk: "Still unaddressed",
+          reviewDate: "2026-12-01"
+        }
+      });
+      assert.strictEqual(prematureDisposition.status, 409, "A hazard without a CLOSED control cannot be CONTROLLED");
+
+      const recordedDisposition = await expressCall("POST", `/api/v2/hazards/${a.hazardId}/disposition`, {
+        token: tokenA,
+        body: {
+          disposition: "VERIFIED_CLOSURE",
+          rationale: "The completed control was verified against a released post-period result.",
+          residualRisk: "Low residual risk; monitor the planned review date.",
+          reviewDate: "2026-12-01"
+        }
+      });
+      assert.strictEqual(recordedDisposition.status, 200, `Closure disposition must succeed after the control closes: ${recordedDisposition.raw}`);
+      assert.deepStrictEqual(
+        [recordedDisposition.body.dispositionRationale, recordedDisposition.body.residualRisk, recordedDisposition.body.reviewDate],
+        [
+          "The completed control was verified against a released post-period result.",
+          "Low residual risk; monitor the planned review date.",
+          "2026-12-01"
+        ]
+      );
+      const persistedHazard = await expressCall("GET", `/api/v2/hazards/${a.hazardId}`, { token: tokenA });
+      assert.strictEqual(persistedHazard.status, 200);
+      assert.deepStrictEqual(
+        [persistedHazard.body.hazard.dispositionRationale, persistedHazard.body.hazard.residualRisk, persistedHazard.body.hazard.reviewDate],
+        [
+          "The completed control was verified against a released post-period result.",
+          "Low residual risk; monitor the planned review date.",
+          "2026-12-01"
+        ],
+        "Hazard reads must return the persisted disposition decision"
+      );
+
       await withTenant(tenantAId, async (tx) => {
         const evals = (await tx.q("SELECT * FROM evaluation WHERE intervention_id = $1", [id])).rows;
         assert.strictEqual(evals.length, 2, "Each cycle keeps its own evaluation");
         const outcomes = evals.map((e: any) => e.outcome).sort();
         assert.deepStrictEqual(outcomes, ["EFFECTIVE", "NOT_EFFECTIVE"], "The first cycle's conclusion must not be overwritten");
 
-        // (6) Governance decisions are on the audit trail
+        // (7) Governance decisions are on the audit trail
         const audit = (await tx.q("SELECT command FROM audit_event WHERE tenant_id = $1", [tenantAId])).rows.map((r: any) => r.command);
         for (const cmd of ["control.create", "control.edit.material", "control.implementation.record", "control.verification.pin", "control.verification.conclude", "control.reopen"]) {
           assert.ok(audit.includes(cmd), `audit_event must record ${cmd}`);

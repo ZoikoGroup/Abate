@@ -33,6 +33,9 @@ export type CreateOutcomeDefinitionInput = z.infer<typeof CreateOutcomeDefinitio
 
 export interface OutcomeDefinitionView {
   id: string;
+  /** null for the four platform-supplied, shared prototypes. */
+  tenantId: string | null;
+  isPrototype: boolean;
   outcomeId: string;
   version: number;
   outcomeClass: OutcomeClass;
