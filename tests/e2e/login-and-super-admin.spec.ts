@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-const BASE_URL = process.env.BASE_URL || process.env.PLAYWRIGHT_TEST_BASE_URL || "http://127.0.0.1:5173";
+const BASE_URL = process.env.BASE_URL || process.env.PLAYWRIGHT_TEST_BASE_URL || "/";
 
 test.describe("Login Screen, Sign Out, and Hardened Super Admin Console", () => {
   test("can sign out to Login screen, sign in as Super Admin, exercise step-up, four-eyes, governance, audit export, and pass Axe", async ({ page }) => {

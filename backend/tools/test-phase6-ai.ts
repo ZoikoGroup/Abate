@@ -23,6 +23,7 @@ import { seedTwoTenants } from "../src/fixtures/seed";
 import { createDevToken, authenticate, resolveActor } from "../src/domains/tenant/auth";
 import { checkPgHealth, migratorPool, withOps, withTenant } from "../src/platform/db/with-tenant";
 import { seedApprovedKnowledge } from "../src/domains/ai/retrieve";
+import { HttpActionProvider } from "../src/domains/actions/providers/http-action-provider";
 import { runAiUseCase, isProhibitedRequest, getMonthlySpendMinor, getAiQuotaStatus } from "../src/domains/ai/run";
 import { callModel, type ModelProvider } from "../src/domains/ai/gateway";
 import { validateOutput } from "../src/domains/ai/validate";
@@ -912,6 +913,61 @@ async function main() {
     } finally {
       delete toolProviders[unknownTool];
     }
+  });
+
+  await runTest("Test 19: HttpActionProvider enforces SSRF, forwards Idempotency-Key, and reconciles DELIVERED vs NOT_FOUND receipts", async () => {
+    const calls: Array<{ url: string; method: string; idempotencyKey?: string }> = [];
+    const mockFetch: typeof fetch = (async (input: any, init?: any) => {
+      const url = String(input);
+      const method = String(init?.method || "GET");
+      const headers = (init?.headers || {}) as Record<string, string>;
+      calls.push({ url, method, idempotencyKey: headers["Idempotency-Key"] });
+      if (method === "POST") {
+        return new Response(JSON.stringify({ messageId: "ext-ticket-99", status: "DELIVERED" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      if (url.includes("idempotencyKey=key-delivered")) {
+        return new Response(JSON.stringify({ messageId: "ext-ticket-99", status: "DELIVERED" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      return new Response(JSON.stringify({ status: "NOT_FOUND" }), { status: 404 });
+    }) as typeof fetch;
+
+    const liveProvider = new HttpActionProvider({
+      tool: "ticket_notification",
+      endpointUrl: "https://hooks.example.com/abate/tickets",
+      receiptEndpointUrl: "https://hooks.example.com/abate/tickets/receipts",
+      bearerToken: "test-secret-token",
+      fetchImpl: mockFetch
+    });
+
+    const sent = await liveProvider.send({ window: "quiet-hours" }, { idempotencyKey: "key-delivered", timeoutMs: 3000 });
+    assert.strictEqual(sent.messageId, "ext-ticket-99");
+    assert.strictEqual(calls[0].idempotencyKey, "key-delivered");
+
+    const found = await liveProvider.lookupReceipt("key-delivered");
+    assert.deepStrictEqual(found, { messageId: "ext-ticket-99", status: "DELIVERED" });
+
+    const missing = await liveProvider.lookupReceipt("key-missing");
+    assert.deepStrictEqual(missing, { messageId: "", status: "NOT_FOUND" });
+
+    // SSRF guard must block cloud metadata IP
+    const ssrfProvider = new HttpActionProvider({
+      tool: "ticket_notification",
+      endpointUrl: "http://169.254.169.254/latest/meta-data/",
+      fetchImpl: mockFetch
+    });
+    let blocked = false;
+    try {
+      await ssrfProvider.send({}, { idempotencyKey: "k-ssrf", timeoutMs: 1000 });
+    } catch {
+      blocked = true;
+    }
+    assert.strictEqual(blocked, true, "HttpActionProvider must refuse metadata SSRF endpoint");
   });
 
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);

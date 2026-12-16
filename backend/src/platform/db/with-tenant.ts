@@ -277,7 +277,8 @@ export async function withPublicIntake<T>(fn: (tx: Tx) => Promise<T>): Promise<T
     const allowed =
       norm.startsWith("INSERT INTO ACCESS_REQUEST ") ||
       norm.startsWith("INSERT INTO EMAIL_VERIFICATION_TOKEN ") ||
-      norm.startsWith("INSERT INTO DEMO_REQUEST ");
+      norm.startsWith("INSERT INTO DEMO_REQUEST ") ||
+      norm.startsWith("INSERT INTO PUBLIC_INQUIRY ");
     if (!allowed) {
       const err: any = new Error("permission denied for role abate_public_intake (insert-only intake boundary)");
       err.code = "42501";

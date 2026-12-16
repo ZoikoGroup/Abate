@@ -5012,6 +5012,138 @@
           }
         }
       }
+    },
+    "/auth/session/refresh": {
+      "post": {
+        "tags": [
+          "Onboarding & Auth Lifecycle"
+        ],
+        "summary": "Renew active HttpOnly cookie session after validating server-side auth_session timeouts, CSRF, and active membership",
+        "responses": {
+          "200": {
+            "description": "{ refreshed: true, tenantId, subject, role, sessionId, expiresIn, csrfToken }"
+          },
+          "401": {
+            "description": "Missing, expired, or revoked session"
+          },
+          "403": {
+            "description": "CSRF failure or inactive membership"
+          }
+        }
+      }
+    },
+    "/public/email-verification/resend": {
+      "post": {
+        "tags": [
+          "Onboarding & Auth Lifecycle"
+        ],
+        "summary": "Rotate and resend a single-use email verification code for a pending access request (non-enumerating 202)",
+        "security": [],
+        "responses": {
+          "202": {
+            "description": "Uniform non-enumerating acceptance receipt"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        }
+      }
+    },
+    "/public/inquiries": {
+      "post": {
+        "tags": [
+          "Onboarding & Auth Lifecycle"
+        ],
+        "summary": "Record public contact, data-rights, security-review, support, or cohort consultation inquiry via insert-only public intake role",
+        "security": [],
+        "responses": {
+          "202": {
+            "description": "Inquiry recorded without workforce data"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        }
+      }
+    },
+    "/admin/inquiries": {
+      "get": {
+        "tags": [
+          "Platform Super Admin"
+        ],
+        "summary": "List received public governance/contact/consultation inquiries with masked emails (Platform Admin only)",
+        "responses": {
+          "200": {
+            "description": "Paginated public inquiry list"
+          },
+          "401": {
+            "description": "Platform Admin auth required"
+          }
+        }
+      }
+    },
+    "/admin/inquiries/{id}/status": {
+      "post": {
+        "tags": [
+          "Platform Super Admin"
+        ],
+        "summary": "Mark a received public inquiry REVIEWED or CLOSED with mandatory audit reason (Platform Admin only)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated inquiry status and platform audit record"
+          },
+          "401": {
+            "description": "Platform Admin auth required"
+          },
+          "404": {
+            "description": "Inquiry not found"
+          }
+        }
+      }
+    },
+    "/sector/consultations": {
+      "get": {
+        "tags": [
+          "Sector Extension"
+        ],
+        "summary": "List persisted tenant-scoped sector consultation gate attestations under Forced RLS",
+        "responses": {
+          "200": {
+            "description": "{ items }"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Sector Extension"
+        ],
+        "summary": "Persist an audited, idempotent sector consultation gate attestation (with append-only audit & outbox event)",
+        "responses": {
+          "201": {
+            "description": "Recorded sector consultation attestation"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "403": {
+            "description": "Role or sector pack restriction"
+          }
+        }
+      }
     }
   }
 }

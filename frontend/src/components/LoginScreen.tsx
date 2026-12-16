@@ -8,6 +8,7 @@ interface LoginScreenProps {
   health: SystemHealth | null;
   loading: boolean;
   error: string | null;
+  sessionExpiredMessage?: string | null;
   onTenantSignIn: (tenantId: string, role: string, subject?: string) => Promise<void>;
   onSuperAdminSignIn: (operator: string) => Promise<void>;
   onStartPkceLogin: () => Promise<void>;
@@ -17,6 +18,8 @@ interface LoginScreenProps {
   onOpenAcceptInvite?: () => void;
   onOpenRequestDemo?: () => void;
   onOpenRequestAccess?: () => void;
+  onOpenRecovery?: () => void;
+  onOpenVerifyEmail?: () => void;
 }
 
 export function LoginScreen({
@@ -25,6 +28,7 @@ export function LoginScreen({
   health,
   loading,
   error,
+  sessionExpiredMessage = null,
   onTenantSignIn,
   onSuperAdminSignIn,
   onStartPkceLogin,
@@ -33,7 +37,9 @@ export function LoginScreen({
   onOpenDemo,
   onOpenAcceptInvite,
   onOpenRequestDemo,
-  onOpenRequestAccess
+  onOpenRequestAccess,
+  onOpenRecovery,
+  onOpenVerifyEmail
 }: LoginScreenProps) {
   const [loginMode, setLoginMode] = useState<"TENANT" | "SUPER_ADMIN">("TENANT");
   const [selectedTenantId, setSelectedTenantId] = useState(PRESET_TENANTS[0].id);
@@ -41,6 +47,8 @@ export function LoginScreen({
   const [subjectInput, setSubjectInput] = useState(PRESET_TENANTS[0].subject);
   const [operatorInput, setOperatorInput] = useState("superadmin@zoikoabate.dev");
   const [oidcJwtInput, setOidcJwtInput] = useState("");
+  const [showJwt, setShowJwt] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   const handleTenantChange = (id: string) => {
     setSelectedTenantId(id);
@@ -50,19 +58,32 @@ export function LoginScreen({
 
   const handleDevTenantSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    await onTenantSignIn(selectedTenantId, selectedRole, subjectInput.trim() || undefined);
+    setValidationError(null);
+    if (!subjectInput.trim()) {
+      setValidationError("Principal Subject Identity is required.");
+      return;
+    }
+    await onTenantSignIn(selectedTenantId, selectedRole, subjectInput.trim());
   };
 
   const handleDevSuperAdminSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!operatorInput.trim()) return;
+    setValidationError(null);
+    if (!operatorInput.trim()) {
+      setValidationError("Platform Super Admin Identity is required.");
+      return;
+    }
     await onSuperAdminSignIn(operatorInput.trim());
   };
 
   const handleOidcSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setValidationError(null);
     const raw = oidcJwtInput.trim();
-    if (!raw) return;
+    if (!raw || raw.split(".").length < 3) {
+      setValidationError("Enter a valid signed OIDC JWT (three dot-separated segments).");
+      return;
+    }
     if (loginMode === "SUPER_ADMIN" && onExchangeSuperAdminJwt) {
       await onExchangeSuperAdminJwt(raw);
     } else {
@@ -71,227 +92,309 @@ export function LoginScreen({
     setOidcJwtInput("");
   };
 
+  const displayError = validationError || error;
+
   return (
-    <main className="main-content" style={{ maxWidth: 760, margin: "2rem auto" }}>
-      <section className="card" aria-labelledby="login-heading">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginBottom: "1rem" }}>
+    <main className="auth-page-wrapper" id="content">
+      <div className="auth-split-grid">
+        <aside className="auth-brand-aside" aria-label="Zoiko Abate Architectural Guarantees">
           <div>
-            <h1 id="login-heading" style={{ color: "#2B1B38", margin: 0 }}>
+            <span className="auth-aside-eyebrow">ZOIKO ABATE ENTERPRISE</span>
+            <h2 className="auth-aside-title">Change the work. Not the worker.</h2>
+            <p className="auth-aside-lead">
+              Organizational work-design and psychosocial-risk assurance infrastructure with database-enforced tenant isolation and cohort-only Privacy Release.
+            </p>
+          </div>
+
+          <ul className="auth-pillar-list">
+            <li className="auth-pillar-item">
+              <strong>PostgreSQL Forced RLS Isolation</strong>
+              <span>Every tenant query executes under least-privilege non-owner roles with transaction-local tenant context.</span>
+            </li>
+            <li className="auth-pillar-item">
+              <strong>Privacy Release Gate (n &ge; 10)</strong>
+              <span>Cross-request overlap and residual accounting prevent individual reconstruction across every channel.</span>
+            </li>
+            <li className="auth-pillar-item">
+              <strong>Two-Plane Separation (Plane A / Plane B)</strong>
+              <span>Performance outcomes can never close, alter, or downgrade a Risk Assurance obligation.</span>
+            </li>
+            <li className="auth-pillar-item">
+              <strong>Zero-Impersonation Administration</strong>
+              <span>Platform administrators manage lifecycle and governance without ever accessing customer workforce facts.</span>
+            </li>
+          </ul>
+
+          <div className="auth-aside-footer">
+            <span className={`badge ${health ? "badge-success" : "badge-coral"}`}>
+              {health ? `API Connected (v${health.version})` : "API Unreachable"}
+            </span>
+            <span>{devTokenEnabled ? "Local / Synthetic Sandbox" : "OIDC PKCE + HttpOnly Session"}</span>
+          </div>
+        </aside>
+
+        <section className="auth-card-panel" aria-labelledby="login-heading">
+          <div>
+            <h1 id="login-heading" style={{ color: "var(--aubergine)", margin: 0, fontSize: "1.5rem" }}>
               {devTokenEnabled ? "Sign in to Zoiko Abate" : "Sign in with your Identity Provider"}
             </h1>
-            <p style={{ margin: "0.25rem 0 0", color: "#2F343A", fontSize: "0.95rem" }}>
-              Organizational work-design & psychosocial-risk assurance. <strong>Change the work. Not the worker.</strong>
+            <p style={{ margin: "0.3rem 0 0", color: "var(--muted-text)", fontSize: "0.92rem" }}>
+              Select your portal perimeter to establish an audited, tenant-scoped session.
             </p>
           </div>
-          <span className={`badge ${health ? "badge-success" : "badge-coral"}`}>
-            {health ? `API Connected (v${health.version})` : "API Unreachable"}
-          </span>
-        </div>
 
-        <div className="tabs-navigation" role="tablist" aria-label="Authentication Portal Mode" style={{ marginBottom: "1.25rem", padding: 0, borderBottom: "1px solid #D9D2DD" }}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={loginMode === "TENANT"}
-            className={`tab-button ${loginMode === "TENANT" ? "active" : ""}`}
-            onClick={() => setLoginMode("TENANT")}
-          >
-            Tenant / Customer Workspace
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={loginMode === "SUPER_ADMIN"}
-            className={`tab-button ${loginMode === "SUPER_ADMIN" ? "active" : ""}`}
-            onClick={() => setLoginMode("SUPER_ADMIN")}
-          >
-            Super Admin / Platform Console
-          </button>
-        </div>
+          {sessionExpiredMessage && (
+            <div className="auth-session-notice" role="status" aria-live="polite">
+              <strong>Session Notice:</strong> {sessionExpiredMessage}
+            </div>
+          )}
 
-        {error && (
-          <div className="error-banner" role="alert" style={{ marginBottom: "1rem" }}>
-            <span>{error}</span>
+          <div
+            className="tabs-navigation"
+            role="tablist"
+            aria-label="Authentication Portal Mode"
+            style={{ marginBottom: "0.25rem", padding: 0, borderBottom: "1px solid #D9D2DD" }}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={loginMode === "TENANT"}
+              className={`tab-button ${loginMode === "TENANT" ? "active" : ""}`}
+              onClick={() => {
+                setLoginMode("TENANT");
+                setValidationError(null);
+              }}
+            >
+              Tenant / Customer Workspace
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={loginMode === "SUPER_ADMIN"}
+              className={`tab-button ${loginMode === "SUPER_ADMIN" ? "active" : ""}`}
+              onClick={() => {
+                setLoginMode("SUPER_ADMIN");
+                setValidationError(null);
+              }}
+            >
+              Super Admin / Platform Console
+            </button>
           </div>
-        )}
 
-        {devTokenEnabled ? (
-          loginMode === "TENANT" ? (
-            <form onSubmit={(e) => void handleDevTenantSubmit(e)} style={{ display: "grid", gap: "1rem" }}>
-              <div>
-                <label htmlFor="login-tenant-select" className="context-label" style={{ display: "block", marginBottom: "0.35rem" }}>
-                  Tenant Workspace
-                </label>
-                <select
-                  id="login-tenant-select"
-                  className="select-control"
-                  style={{ width: "100%" }}
-                  value={selectedTenantId}
-                  onChange={(e) => handleTenantChange(e.target.value)}
-                >
-                  {PRESET_TENANTS.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} [{t.region}]
-                    </option>
-                  ))}
-                </select>
+          {displayError && (
+            <div className="error-banner" role="alert" style={{ marginBottom: "0.25rem" }}>
+              <span>{displayError}</span>
+            </div>
+          )}
+
+          {devTokenEnabled ? (
+            loginMode === "TENANT" ? (
+              <form onSubmit={(e) => void handleDevTenantSubmit(e)} style={{ display: "grid", gap: "0.95rem" }} noValidate>
+                <div>
+                  <label htmlFor="login-tenant-select" className="context-label" style={{ display: "block", marginBottom: "0.35rem" }}>
+                    Tenant Workspace
+                  </label>
+                  <select
+                    id="login-tenant-select"
+                    className="auth-input"
+                    value={selectedTenantId}
+                    onChange={(e) => handleTenantChange(e.target.value)}
+                  >
+                    {PRESET_TENANTS.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} [{t.region}]
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="login-role-select" className="context-label" style={{ display: "block", marginBottom: "0.35rem" }}>
+                    Authorized Domain Role
+                  </label>
+                  <select
+                    id="login-role-select"
+                    className="auth-input"
+                    value={selectedRole}
+                    onChange={(e) => setSelectedRole(e.target.value)}
+                  >
+                    <option value="RISK_OWNER">Risk Owner (S05/S07 Hazards &amp; Controls)</option>
+                    <option value="CONTROL_OWNER">Control Owner (Implementation &amp; Evidence)</option>
+                    <option value="REVIEWER">Reviewer (Verification &amp; Audit)</option>
+                    <option value="EMPLOYER_ADMIN">Employer Admin (Org, Ingestion &amp; Governance)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="login-subject-input" className="context-label" style={{ display: "block", marginBottom: "0.35rem" }}>
+                    Principal Subject Identity
+                  </label>
+                  <input
+                    id="login-subject-input"
+                    type="text"
+                    className="auth-input"
+                    value={subjectInput}
+                    onChange={(e) => setSubjectInput(e.target.value)}
+                    placeholder="user@organization.com"
+                    autoComplete="username"
+                    aria-invalid={Boolean(validationError && !subjectInput.trim())}
+                    required
+                  />
+                </div>
+
+                <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center", paddingTop: "0.25rem" }}>
+                  <button type="submit" className="btn btn-primary" disabled={loading}>
+                    {loading ? "Signing in..." : "Sign In to Tenant Workspace"}
+                  </button>
+                  {onOpenDemo && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={onOpenDemo}
+                      style={{ borderColor: "#A83828", color: "#A83828", fontWeight: 600 }}
+                    >
+                      ✨ Launch Guided Live Demo (12 Steps)
+                    </button>
+                  )}
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={(e) => void handleDevSuperAdminSubmit(e)} style={{ display: "grid", gap: "0.95rem" }} noValidate>
+                <div className="info-banner" style={{ background: "#F5F2F8", borderLeft: "4px solid #2B1B38", padding: "0.75rem 1rem", borderRadius: 6 }}>
+                  <strong>Zero-Impersonation Perimeter:</strong> Super Admin manages platform infrastructure, tenant lifecycle,
+                  role memberships, governance packs, feature flags, and kill switches. It cannot view workforce facts or bypass Privacy Release.
+                </div>
+                <div>
+                  <label htmlFor="login-operator-input" className="context-label" style={{ display: "block", marginBottom: "0.35rem" }}>
+                    Platform Super Admin Identity
+                  </label>
+                  <input
+                    id="login-operator-input"
+                    type="email"
+                    className="auth-input"
+                    value={operatorInput}
+                    onChange={(e) => setOperatorInput(e.target.value)}
+                    placeholder="superadmin@zoikoabate.dev"
+                    autoComplete="username"
+                    aria-invalid={Boolean(validationError && !operatorInput.trim())}
+                    required
+                  />
+                </div>
+                <div>
+                  <button type="submit" className="btn btn-primary" disabled={loading || !operatorInput.trim()}>
+                    {loading ? "Authenticating..." : "Sign In as Super Admin"}
+                  </button>
+                </div>
+              </form>
+            )
+          ) : (
+            <div style={{ display: "grid", gap: "1rem" }}>
+              <div style={{ background: "#FAF9FC", border: "1px solid var(--card-border)", padding: "0.85rem 1rem", borderRadius: 8, fontSize: "0.88rem", color: "var(--graphite)" }}>
+                Development token issuance is disabled in this environment. Authenticate via OIDC with MFA to establish an HttpOnly, CSRF-protected session.
               </div>
 
-              <div>
-                <label htmlFor="login-role-select" className="context-label" style={{ display: "block", marginBottom: "0.35rem" }}>
-                  Authorized Domain Role
-                </label>
-                <select
-                  id="login-role-select"
-                  className="select-control"
-                  style={{ width: "100%" }}
-                  value={selectedRole}
-                  onChange={(e) => setSelectedRole(e.target.value)}
-                >
-                  <option value="RISK_OWNER">Risk Owner (S05/S07 Hazards & Controls)</option>
-                  <option value="CONTROL_OWNER">Control Owner (Implementation & Evidence)</option>
-                  <option value="REVIEWER">Reviewer (Verification & Audit)</option>
-                  <option value="EMPLOYER_ADMIN">Employer Admin (Org, Ingestion & Governance)</option>
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="login-subject-input" className="context-label" style={{ display: "block", marginBottom: "0.35rem" }}>
-                  Principal Subject Identity
-                </label>
-                <input
-                  id="login-subject-input"
-                  type="text"
-                  className="select-control"
-                  style={{ width: "100%" }}
-                  value={subjectInput}
-                  onChange={(e) => setSubjectInput(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
-                <button type="submit" className="btn btn-primary" disabled={loading}>
-                  {loading ? "Signing in..." : "Sign In to Tenant Workspace"}
-                </button>
-                {onOpenDemo && (
+              {loginMode === "TENANT" && oidcConfig?.authorizationEndpoint && oidcConfig?.clientId && (
+                <div>
                   <button
                     type="button"
-                    className="btn btn-secondary"
-                    onClick={onOpenDemo}
-                    style={{ borderColor: "#A83828", color: "#A83828", fontWeight: 600 }}
+                    className="btn btn-primary"
+                    style={{ width: "100%" }}
+                    onClick={() => void onStartPkceLogin()}
+                    disabled={loading}
                   >
-                    ✨ Launch Guided Live Demo (12 Steps)
+                    {loading ? "Redirecting to Identity Provider..." : "Continue with OIDC Provider (PKCE)"}
                   </button>
-                )}
-              </div>
-            </form>
-          ) : (
-            <form onSubmit={(e) => void handleDevSuperAdminSubmit(e)} style={{ display: "grid", gap: "1rem" }}>
-              <div className="info-banner" style={{ background: "#F5F2F8", borderLeft: "4px solid #2B1B38", padding: "0.75rem 1rem" }}>
-                <strong>Zero-Impersonation Perimeter:</strong> Super Admin manages platform infrastructure, tenant lifecycle,
-                role memberships, governance packs, feature flags, and kill switches. It cannot view workforce facts or bypass Privacy Release.
-              </div>
-              <div>
-                <label htmlFor="login-operator-input" className="context-label" style={{ display: "block", marginBottom: "0.35rem" }}>
-                  Platform Super Admin Identity
-                </label>
-                <input
-                  id="login-operator-input"
-                  type="text"
-                  className="select-control"
-                  style={{ width: "100%" }}
-                  value={operatorInput}
-                  onChange={(e) => setOperatorInput(e.target.value)}
-                  placeholder="superadmin@zoikoabate.dev"
-                  required
-                />
-              </div>
-              <div>
-                <button type="submit" className="btn btn-primary" disabled={loading || !operatorInput.trim()}>
-                  {loading ? "Authenticating..." : "Sign In as Super Admin"}
-                </button>
-              </div>
-            </form>
-          )
-        ) : (
-          <div style={{ display: "grid", gap: "1rem" }}>
-            <p style={{ margin: 0, color: "#2F343A" }}>
-              Development token issuance is disabled. Authenticate via OIDC to establish an HttpOnly session.
-            </p>
-            {loginMode === "TENANT" && oidcConfig?.authorizationEndpoint && oidcConfig?.clientId && (
-              <div>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void onStartPkceLogin()}
-                  disabled={loading}
-                >
-                  Continue with OIDC Provider (PKCE)
-                </button>
-              </div>
-            )}
-            <form onSubmit={(e) => void handleOidcSubmit(e)} style={{ display: "grid", gap: "0.75rem" }}>
-              <div>
-                <label htmlFor="oidc-jwt-input" className="context-label" style={{ display: "block", marginBottom: "0.35rem" }}>
-                  {loginMode === "SUPER_ADMIN"
-                    ? "Verified Super Admin OIDC Bearer JWT (audience: abate-api:support, scope: platform-super-admin)"
-                    : "Verified OIDC ID / Access JWT (Pilot Session Exchange)"}
-                </label>
-                <input
-                  id="oidc-jwt-input"
-                  type="password"
-                  className="select-control"
-                  style={{ width: "100%" }}
-                  value={oidcJwtInput}
-                  onChange={(e) => setOidcJwtInput(e.target.value)}
-                  placeholder="eyJhbGciOiJSUzI1NiIs..."
-                  autoComplete="off"
-                />
-              </div>
-              <button type="submit" className="btn btn-secondary" disabled={loading || !oidcJwtInput.trim()}>
-                {loading ? "Verifying..." : loginMode === "SUPER_ADMIN" ? "Sign In as Super Admin" : "Exchange OIDC JWT for Session Cookie"}
-              </button>
-            </form>
-          </div>
-        )}
+                </div>
+              )}
 
-        {(onOpenAcceptInvite || onOpenRequestDemo || onOpenRequestAccess) && (
-          <div
-            style={{
-              marginTop: "1.25rem",
-              paddingTop: "1rem",
-              borderTop: "1px solid #D9D2DD",
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: "0.75rem"
-            }}
-          >
-            <span style={{ fontSize: "0.875rem", color: "#2F343A" }}>
-              Pilot onboarding is invitation-only.
-            </span>
-            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-              {onOpenRequestAccess && (
-                <button type="button" className="btn btn-primary btn-sm" onClick={onOpenRequestAccess}>
-                  Request Access
+              <form onSubmit={(e) => void handleOidcSubmit(e)} style={{ display: "grid", gap: "0.75rem" }} noValidate>
+                <div>
+                  <label htmlFor="oidc-jwt-input" className="context-label" style={{ display: "block", marginBottom: "0.35rem" }}>
+                    {loginMode === "SUPER_ADMIN"
+                      ? "Verified Super Admin OIDC Bearer JWT (audience: abate-api:support, scope: platform-super-admin)"
+                      : "Verified OIDC ID / Access JWT (Pilot Session Exchange)"}
+                  </label>
+                  <div className="auth-secret-wrap">
+                    <input
+                      id="oidc-jwt-input"
+                      type={showJwt ? "text" : "password"}
+                      className="auth-input monospace"
+                      value={oidcJwtInput}
+                      onChange={(e) => setOidcJwtInput(e.target.value)}
+                      placeholder="eyJhbGciOiJSUzI1NiIs..."
+                      autoComplete="off"
+                      aria-invalid={Boolean(validationError)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      aria-pressed={showJwt}
+                      aria-label={showJwt ? "Hide JWT token" : "Show JWT token"}
+                      onClick={() => setShowJwt((v) => !v)}
+                    >
+                      {showJwt ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                </div>
+                <button type="submit" className="btn btn-secondary" disabled={loading || !oidcJwtInput.trim()}>
+                  {loading ? "Verifying..." : loginMode === "SUPER_ADMIN" ? "Sign In as Super Admin" : "Exchange OIDC JWT for Session Cookie"}
+                </button>
+              </form>
+            </div>
+          )}
+
+          {(onOpenRecovery || onOpenVerifyEmail) && (
+            <div className="auth-quick-links">
+              {onOpenRecovery && (
+                <button type="button" className="auth-link-btn" onClick={onOpenRecovery}>
+                  Forgot password or MFA recovery?
                 </button>
               )}
-              {onOpenAcceptInvite && (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenAcceptInvite}>
-                  Accept Invitation Link
-                </button>
-              )}
-              {onOpenRequestDemo && (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenRequestDemo}>
-                  Request a Pilot Demo
+              {onOpenVerifyEmail && (
+                <button type="button" className="auth-link-btn" onClick={onOpenVerifyEmail}>
+                  Verify or resend email code
                 </button>
               )}
             </div>
-          </div>
-        )}
-      </section>
+          )}
+
+          {(onOpenAcceptInvite || onOpenRequestDemo || onOpenRequestAccess) && (
+            <div
+              style={{
+                marginTop: "0.5rem",
+                paddingTop: "1rem",
+                borderTop: "1px solid #D9D2DD",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "0.75rem"
+              }}
+            >
+              <span style={{ fontSize: "0.86rem", color: "var(--muted-text)" }}>
+                Pilot onboarding is invitation-only.
+              </span>
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                {onOpenRequestAccess && (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={onOpenRequestAccess}>
+                    Request Access
+                  </button>
+                )}
+                {onOpenAcceptInvite && (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenAcceptInvite}>
+                    Accept Invitation Link
+                  </button>
+                )}
+                {onOpenRequestDemo && (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenRequestDemo}>
+                    Request a Pilot Demo
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
     </main>
   );
 }

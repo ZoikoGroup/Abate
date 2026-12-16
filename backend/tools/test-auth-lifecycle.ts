@@ -454,11 +454,27 @@ async function main() {
         role: "EMPLOYER_ADMIN"
       });
 
-      // Session 1: admin-forced logout kills it immediately
+      // Session 1: durable cookie refresh requires CSRF, rotates cookies, and refuses revoked sessions
       const s1 = await expressCall("POST", "/api/v2/auth/oidc/exchange", { body: { idToken: validJwt } });
       const c1 = extractCookies(s1.headers);
       assert.strictEqual((await expressCall("GET", "/api/v2/me", { headers: { cookie: c1.sessionCookie } })).status, 200);
 
+      const refreshNoCsrf = await expressCall("POST", "/api/v2/auth/session/refresh", {
+        headers: { cookie: c1.cookieHeader },
+        body: {}
+      });
+      assert.strictEqual(refreshNoCsrf.status, 403, "Session refresh without X-Csrf-Token must be refused");
+
+      const refreshOk = await expressCall("POST", "/api/v2/auth/session/refresh", {
+        headers: { cookie: c1.cookieHeader, "x-csrf-token": c1.csrfToken },
+        body: {}
+      });
+      assert.strictEqual(refreshOk.status, 200, "Session refresh with valid cookie + CSRF must succeed");
+      assert.strictEqual(refreshOk.body.refreshed, true);
+      const c1Rotated = extractCookies(refreshOk.headers);
+      assert.strictEqual((await expressCall("GET", "/api/v2/me", { headers: { cookie: c1Rotated.sessionCookie } })).status, 200);
+
+      // Admin-forced logout kills the refreshed session immediately and blocks future refresh
       const forced = await expressCall("POST", `/api/v2/tenant-admin/users/${userPrincipalId}/revoke-sessions`, {
         token: adminToken,
         headers: { "idempotency-key": `idem-force-${suffix}` },
@@ -466,7 +482,12 @@ async function main() {
       });
       assert.strictEqual(forced.status, 200);
       assert.ok(forced.body.revokedSessions >= 1);
-      assert.strictEqual((await expressCall("GET", "/api/v2/me", { headers: { cookie: c1.sessionCookie } })).status, 401);
+      assert.strictEqual((await expressCall("GET", "/api/v2/me", { headers: { cookie: c1Rotated.sessionCookie } })).status, 401);
+      const refreshRevoked = await expressCall("POST", "/api/v2/auth/session/refresh", {
+        headers: { cookie: c1Rotated.cookieHeader, "x-csrf-token": c1Rotated.csrfToken },
+        body: {}
+      });
+      assert.strictEqual(refreshRevoked.status, 401, "Session refresh on revoked session must fail closed with 401");
 
       // Session 2: ending membership kills active session immediately
       const s2 = await expressCall("POST", "/api/v2/auth/oidc/exchange", { body: { idToken: validJwt } });

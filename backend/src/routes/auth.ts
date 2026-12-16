@@ -22,6 +22,7 @@ import {
 } from "../platform/oidc";
 import {
   createAuthSession,
+  validateAndTouchAuthSession,
   revokeAuthSession,
   revokeAllSubjectSessions,
   revokeAdminSession,
@@ -524,6 +525,59 @@ export function registerAuthRoutes(app: Express): void {
         tenantId: who.tenantId,
         subject: who.subject,
         role: who.role
+      });
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // Durable HttpOnly cookie session renewal (works in both OIDC pilot/production and local cookie sessions).
+  // Requires valid CSRF header + active non-revoked server-side auth_session within idle/absolute bounds + active membership.
+  app.post("/api/v2/auth/session/refresh", async (req: Request, res: Response) => {
+    try {
+      const cfg = loadConfig();
+      assertLogoutCsrf(req);
+
+      const cookieToken = readCookieFromHeader(req.headers.cookie, SESSION_COOKIE_NAME);
+      if (!cookieToken) {
+        throw new AppError("UNAUTHENTICATED", "Active session cookie required to refresh session.");
+      }
+      const session = verifySessionCookieToken(cookieToken, cfg);
+      if (!session.sessionId) {
+        throw new AppError("UNAUTHENTICATED", "Server-side session identifier missing.");
+      }
+
+      const now = new Date();
+      await validateAndTouchAuthSession(session.tenantId, session.sessionId, now, cfg);
+      await resolveActor(session.tenantId, session.subject, now, session.role);
+
+      const ttlSec = 3600;
+      const refreshedJwt = createSessionCookieToken(
+        {
+          tenantId: session.tenantId,
+          subject: session.subject,
+          role: session.role,
+          authMethod: session.authMethod,
+          sessionId: session.sessionId,
+          mfaVerified: Boolean(session.mfaVerified),
+          authTime: session.authTime ?? null
+        },
+        ttlSec,
+        cfg
+      );
+      const csrfToken = crypto.randomBytes(24).toString("base64url");
+      res.setHeader("Set-Cookie", [
+        formatSessionCookie(refreshedJwt, ttlSec, cfg),
+        formatCsrfCookie(csrfToken, ttlSec, cfg)
+      ]);
+      res.status(200).json({
+        refreshed: true,
+        tenantId: session.tenantId,
+        subject: session.subject,
+        role: session.role,
+        sessionId: session.sessionId,
+        expiresIn: `${ttlSec}s`,
+        csrfToken
       });
     } catch (err) {
       toErrorResponse(err, res);

@@ -651,6 +651,41 @@ export async function logoutAllSessions(token?: string | null): Promise<{
   });
 }
 
+export async function refreshAuthSession(): Promise<{
+  refreshed: boolean;
+  tenantId: string;
+  subject: string;
+  role: string;
+  sessionId: string;
+  expiresIn: string;
+  csrfToken: string;
+}> {
+  const csrf = getCsrfCookieToken();
+  return api("/api/v2/auth/session/refresh", {
+    method: "POST",
+    body: JSON.stringify({}),
+    headers: csrf ? { "X-Csrf-Token": csrf } : undefined
+  });
+}
+
+export async function exchangeAdminOidcJwt(idToken: string): Promise<{
+  authenticated: boolean;
+  authMethod: string;
+  sessionId: string;
+  operator: string;
+  role: string;
+  scope: string;
+  mfaVerified: boolean;
+  stepUpVerified: boolean;
+  expiresInSeconds: number;
+  csrfToken: string;
+}> {
+  return api("/api/v2/admin/session/oidc/exchange", {
+    method: "POST",
+    body: JSON.stringify({ idToken })
+  });
+}
+
 export interface AuthTenantChoice {
   id: string;
   tenantId: string;
@@ -3565,6 +3600,115 @@ export async function submitTenantOffboardingRequest(
   return api("/api/v2/tenant-admin/offboarding-requests", {
     method: "POST",
     body: JSON.stringify({ reason }),
+    idempotencyKey,
+    token
+  });
+}
+
+export async function resendEmailVerification(
+  workEmail: string
+): Promise<{ accepted: boolean; nextStep: string; message: string; requestId?: string | null }> {
+  return api("/api/v2/public/email-verification/resend", {
+    method: "POST",
+    body: JSON.stringify({ workEmail })
+  });
+}
+
+export interface PublicInquiryPayload {
+  sourcePath: string;
+  category: "CONTACT" | "DATA_RIGHTS" | "SECURITY_REVIEW" | "SUPPORT" | "CONSULTATION" | "OTHER";
+  email?: string;
+  organizationName?: string;
+  notes: string;
+  noEmployeeDataConfirmed: true;
+  website?: string;
+}
+
+export interface PublicInquiryReceipt {
+  id: string;
+  status: string;
+  sourcePath: string;
+  category: string;
+  createdAt: string;
+  message: string;
+  requestId?: string | null;
+}
+
+export async function submitPublicInquiry(
+  payload: PublicInquiryPayload,
+  idempotencyKey: string
+): Promise<PublicInquiryReceipt> {
+  return api("/api/v2/public/inquiries", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    idempotencyKey
+  });
+}
+
+export interface AdminPublicInquiryRecord {
+  id: string;
+  sourcePath: string;
+  category: string;
+  maskedEmail: string | null;
+  organizationName: string | null;
+  status: string;
+  retainUntil: string;
+  createdAt: string;
+}
+
+export async function fetchAdminInquiries(
+  adminToken: string,
+  status?: string
+): Promise<{ items: AdminPublicInquiryRecord[]; total: number; nextCursor: string | null; hasMore: boolean }> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+  return api(`/api/v2/admin/inquiries${qs}`, { token: adminToken });
+}
+
+export async function updateAdminInquiryStatus(
+  id: string,
+  status: "REVIEWED" | "CLOSED",
+  reason: string,
+  adminToken: string
+): Promise<{ id: string; status: string; category: string; reviewedBy: string; reason: string }> {
+  return api(`/api/v2/admin/inquiries/${encodeURIComponent(id)}/status`, {
+    method: "POST",
+    body: JSON.stringify({ status, reason }),
+    token: adminToken
+  });
+}
+
+export interface SectorConsultationRecord {
+  id: string;
+  sectorKey: string;
+  workItemRef: string;
+  applicableGate: string;
+  signerName: string;
+  mitigationAction: string;
+  recordedByPrincipalId: string;
+  recordedAt: string;
+}
+
+export async function fetchSectorConsultations(
+  token: string,
+  workItemRef?: string
+): Promise<{ items: SectorConsultationRecord[] }> {
+  const qs = workItemRef ? `?workItemRef=${encodeURIComponent(workItemRef)}` : "";
+  return api(`/api/v2/sector/consultations${qs}`, { token });
+}
+
+export async function recordSectorConsultation(
+  body: {
+    workItemRef: string;
+    applicableGate: string;
+    signerName: string;
+    mitigationAction: string;
+  },
+  idempotencyKey: string,
+  token: string
+): Promise<SectorConsultationRecord> {
+  return api("/api/v2/sector/consultations", {
+    method: "POST",
+    body: JSON.stringify(body),
     idempotencyKey,
     token
   });

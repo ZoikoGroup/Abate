@@ -7,6 +7,7 @@ import { AuthenticatedIdentity, authorize } from "../tenant/auth";
 import { ActionAttemptView, ActionAttemptState, ActionProposalInput, ActionDispatchInput } from "../../contracts/actions";
 import { assertNoKillSwitch } from "../ai/kill-switch";
 import { mintGrant, verifyGrant, paramHashOf } from "./grant";
+import { registerConfiguredHttpActionProviders } from "./providers/http-action-provider";
 
 export interface ToolSender {
   send(
@@ -18,27 +19,59 @@ export interface ToolSender {
   ): Promise<{ messageId: string; status: "DELIVERED" | "NOT_FOUND" } | null>;
 }
 
+// Idempotent delivery ledger for built-in providers so reconciliation can verify provider receipts
+// without ever duplicating effects on retry (Phase 6 UNKNOWN_OUTCOME reconciliation).
+const providerDeliveryLedger = new Map<string, { messageId: string; status: "DELIVERED" }>();
+
 export const toolProviders: Record<string, ToolSender> = {
   "ticket_notification": {
-    async send(params, _options) {
+    async send(params, options) {
+      const existing = providerDeliveryLedger.get(`ticket_notification:${options.idempotencyKey}`);
+      if (existing) {
+        return { messageId: existing.messageId, status: "DELIVERED" };
+      }
       if (params.simulateTimeout) {
+        if (params.simulateDeliveredBeforeTimeout) {
+          providerDeliveryLedger.set(`ticket_notification:${options.idempotencyKey}`, {
+            messageId: `ticket-msg-${crypto.randomUUID().slice(0, 8)}`,
+            status: "DELIVERED"
+          });
+        }
         throw new Error("ETIMEDOUT: Provider connection timeout after dispatch");
       }
-      return {
-        messageId: `ticket-msg-${crypto.randomUUID().slice(0, 8)}`,
+      const messageId = `ticket-msg-${crypto.randomUUID().slice(0, 8)}`;
+      providerDeliveryLedger.set(`ticket_notification:${options.idempotencyKey}`, {
+        messageId,
         status: "DELIVERED"
-      };
+      });
+      return { messageId, status: "DELIVERED" };
+    },
+    async lookupReceipt(idempotencyKey) {
+      const found = providerDeliveryLedger.get(`ticket_notification:${idempotencyKey}`);
+      return found ? { messageId: found.messageId, status: "DELIVERED" } : null;
     }
   },
   "calendar_window": {
-    async send(_params, _options) {
-      return {
-        messageId: `cal-evt-${crypto.randomUUID().slice(0, 8)}`,
-        status: "CREATED"
-      };
+    async send(_params, options) {
+      const existing = providerDeliveryLedger.get(`calendar_window:${options.idempotencyKey}`);
+      if (existing) {
+        return { messageId: existing.messageId, status: "CREATED" };
+      }
+      const messageId = `cal-evt-${crypto.randomUUID().slice(0, 8)}`;
+      providerDeliveryLedger.set(`calendar_window:${options.idempotencyKey}`, {
+        messageId,
+        status: "DELIVERED"
+      });
+      return { messageId, status: "CREATED" };
+    },
+    async lookupReceipt(idempotencyKey) {
+      const found = providerDeliveryLedger.get(`calendar_window:${idempotencyKey}`);
+      return found ? { messageId: found.messageId, status: "DELIVERED" } : null;
     }
   }
 };
+
+registerConfiguredHttpActionProviders(process.env, toolProviders);
 
 const LEASE_MS = 30000;
 // Terminal states in which nothing reached the provider, so a fresh attempt is safe
