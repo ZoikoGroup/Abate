@@ -1065,9 +1065,9 @@ export interface Hazard {
   causesCount?: number;
   controlsCount?: number;
   allowedActions?: string[];
-  dispositionRationale?: string;
-  residualRisk?: string;
-  reviewDate?: string;
+  dispositionRationale?: string | null;
+  residualRisk?: string | null;
+  reviewDate?: string | null;
 }
 
 export interface Cause {
@@ -1882,6 +1882,9 @@ export type AiChangeStage =
   | "CLOSED";
 
 export interface OutcomeDefinitionView {
+  id: string;
+  tenantId: string | null;
+  isPrototype: boolean;
   outcomeId: string;
   version: number;
   outcomeClass: "COMPLIANCE_EVIDENCE" | "PERFORMANCE_OUTCOME";

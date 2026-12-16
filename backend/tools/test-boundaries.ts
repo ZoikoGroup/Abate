@@ -8,6 +8,7 @@ import { seedTwoTenants } from "../src/fixtures/seed";
 import {
   checkPgHealth,
   withTenant,
+  withIdentity,
   withWorker,
   withOps,
   withMigrator,
@@ -1266,6 +1267,12 @@ async function run() {
     assert.deepStrictEqual([res.body.deleted, res.body.verified, res.body.heldExceptions], [2, 2, 1]);
     assert.strictEqual(replay.body.requestId, res.body.requestId, "Idempotent replay returns the same receipt");
 
+    const identityLinks = await withIdentity(
+      tenantAId,
+      async (tx) => (await tx.q("SELECT * FROM identity_map WHERE subject_pseudonym = $1", [pseudonym])).rows
+    );
+    assert.strictEqual(identityLinks.length, 0, "Erasure must remove raw subject-reference mappings, including links for held facts");
+
     const left = await subjectFacts(pseudonym);
     assert.deepStrictEqual(left.map((f: any) => f.source_record_id), ["erase-a2-1"], "Only the held fact may remain");
     const tombstones = await withTenant(
@@ -1813,8 +1820,9 @@ async function run() {
 
     // 12. Close assurance obligations in Plane A
     await withTenant(tenantAId, async (tx) => {
-      await tx.q("UPDATE hazard SET disposition = 'CONTROLLED' WHERE id = $1", [testHazardId]);
+      // The control closes first: a closure disposition needs a CLOSED control (DB trigger + route guard).
       await tx.q("UPDATE intervention SET state = 'CLOSED' WHERE id = $1", [testInterventionId]);
+      await tx.q("UPDATE hazard SET disposition = 'CONTROLLED' WHERE id = $1", [testHazardId]);
     }, { writePlane: "A" });
 
     // 13. Now advancing to CLOSED succeeds!

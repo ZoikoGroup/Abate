@@ -393,8 +393,9 @@ async function main() {
 
     // 11. Close assurance obligations in Plane A
     await withTenant(tenantAId, async (tx) => {
-      await tx.q("UPDATE hazard SET disposition = 'CONTROLLED' WHERE id = $1", [testHazardId]);
+      // The control closes first: a closure disposition needs a CLOSED control (DB trigger + route guard).
       await tx.q("UPDATE intervention SET state = 'CLOSED' WHERE id = $1", [testInterventionId]);
+      await tx.q("UPDATE hazard SET disposition = 'CONTROLLED' WHERE id = $1", [testHazardId]);
     }, { writePlane: "A" });
 
     // 12. Advancing to CLOSED now succeeds!
@@ -785,6 +786,55 @@ async function main() {
     assert.ok(linked.body.performanceSummary.evaluationsCount >= 1, "the linked control's evaluation must be counted");
     assert.strictEqual(unlinked.body.performanceSummary.evaluationsCount, 0, "an assessment without controls must not show other evaluations");
     assert.deepStrictEqual(unlinked.body.performanceSummary.permittedClaims, []);
+  });
+
+  // Test 11: Outcome definitions are tenant-owned; only the four shipped prototypes are shared/read-only.
+  await runTest("Test 11: Tenant outcome definitions are isolated while the four prototypes remain shared and read-only", async () => {
+    const tenantBId = GOLDEN_01.tenantB.id;
+    const tokenB = createDevToken({
+      tenantId: tenantBId,
+      subject: "auth0|user-tenant-b-risk-owner",
+      role: "RISK_OWNER",
+      purpose: "WORKPLACE_RISK_ASSESSMENT"
+    });
+    const key = `TENANT_LOCAL_${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    const definition = {
+      outcomeId: key,
+      version: 1,
+      outcomeClass: "PERFORMANCE_OUTCOME",
+      family: "WORKLOAD_SUSTAINABILITY",
+      purpose: "A local cohort work-design indicator.",
+      prohibitedInterpretation: "Never an individual score.",
+      unit: "percent",
+      definition: { numerator: "observed", denominator: "eligible" },
+      qualityRules: { minCoverage: 0.8 },
+      privacyClass: "B"
+    };
+
+    await withTenant(tenantAId, async (tx) => setFeatureFlag(tx, "outcomes_plane_b", true, "ops.admin", tenantAId));
+    await withTenant(tenantBId, async (tx) => setFeatureFlag(tx, "outcomes_plane_b", true, "ops.admin", tenantBId));
+
+    const createdA = await expressCall("POST", "/api/v2/outcomes/definitions", { token: tokenA, body: definition });
+    assert.strictEqual(createdA.status, 201, `tenant A definition create failed: ${createdA.raw}`);
+    assert.strictEqual(createdA.body.tenantId, tenantAId);
+    assert.strictEqual(createdA.body.isPrototype, false);
+
+    const listBBefore = await expressCall("GET", "/api/v2/outcomes/definitions", { token: tokenB });
+    assert.strictEqual(listBBefore.status, 200);
+    assert.strictEqual(listBBefore.body.filter((d: any) => d.isPrototype).length, 4, "Every tenant sees exactly the four shipped prototypes");
+    assert.ok(!listBBefore.body.some((d: any) => d.outcomeId === key), "Tenant B must not see Tenant A's local definition");
+
+    const createdB = await expressCall("POST", "/api/v2/outcomes/definitions", { token: tokenB, body: definition });
+    assert.strictEqual(createdB.status, 201, `Tenant B may use the same local key independently: ${createdB.raw}`);
+    assert.strictEqual(createdB.body.tenantId, tenantBId);
+    assert.notStrictEqual(createdB.body.id, createdA.body.id);
+
+    const readOnlyPrototype = await expressCall(
+      "POST",
+      "/api/v2/outcomes/definitions/WORKLOAD_SUSTAINABILITY/approve",
+      { token: tokenA, body: {} }
+    );
+    assert.strictEqual(readOnlyPrototype.status, 403, "A shared prototype must not be approvable by a tenant");
   });
 
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);

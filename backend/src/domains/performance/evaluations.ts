@@ -53,8 +53,13 @@ export async function evaluateOutcome(
 
   // 2. Validate outcome definition exists and is APPROVED
   const dRes = await tx.q(
-    `SELECT * FROM outcome_definition WHERE outcome_id = $1 AND version = $2`,
-    [input.outcomeId, input.outcomeVersion]
+    `SELECT * FROM outcome_definition
+     WHERE outcome_id = $1
+       AND version = $2
+       AND ((tenant_id = $3 AND is_prototype = false) OR (tenant_id IS NULL AND is_prototype = true))
+     ORDER BY tenant_id NULLS LAST
+     LIMIT 1`,
+    [input.outcomeId, input.outcomeVersion, actor.tenantId]
   );
   if (!dRes.rowCount || dRes.rowCount === 0) {
     throw new AppError("NOT_FOUND", `Outcome definition '${input.outcomeId}' v${input.outcomeVersion} not found.`);
