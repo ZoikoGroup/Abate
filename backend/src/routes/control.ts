@@ -76,12 +76,24 @@ export function registerControlRoutes(app: Express): void {
     await writeAudit(tx, actor, { purpose, command, resourceType, resourceId, resourceVersion, result: "SUCCESS", evidenceRefs });
   }
 
+  // review_date is a Postgres DATE: node-pg parses it to a local-midnight Date, the memory DB keeps the string.
+  function toDateOnly(value: unknown): string | null {
+    if (value === null || value === undefined || value === "") return null;
+    if (value instanceof Date) {
+      const pad = (n: number) => String(n).padStart(2, "0");
+      return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+    }
+    return String(value).slice(0, 10);
+  }
+
   function toHazardView(hazard: any): any {
+    const reviewDate = toDateOnly(hazard.review_date);
     return {
       ...hazard,
+      review_date: reviewDate,
       dispositionRationale: hazard.disposition_rationale ?? null,
       residualRisk: hazard.residual_risk ?? null,
-      reviewDate: hazard.review_date ?? null
+      reviewDate
     };
   }
 
