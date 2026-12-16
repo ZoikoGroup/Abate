@@ -11,6 +11,9 @@ import {
   selectAuthTenant,
   fetchTenantSectorProfile,
   exchangeOidcAuth,
+  exchangeAdminOidcJwt,
+  fetchAdminMe,
+  refreshAuthSession,
   logoutSession,
   logoutAllSessions,
   createPkceAuthorizationParams,
@@ -30,6 +33,7 @@ import {
 } from "./api/client";
 import { Navbar } from "./components/Navbar";
 import { LoginScreen } from "./components/LoginScreen";
+import { AuthRecoveryScreen } from "./components/AuthRecoveryScreen";
 import { TenantSelectScreen } from "./components/TenantSelectScreen";
 import { AccessDeniedScreen } from "./components/AccessDeniedScreen";
 import { AcceptInviteScreen } from "./components/AcceptInviteScreen";
@@ -42,7 +46,36 @@ import { Sidebar } from "./components/Sidebar";
 import { OrganizationsTab } from "./components/Tabs/OrganizationsTab";
 import { isSectorPackActive } from "./utils/vocabulary";
 import { resolveUrlPath, applyDocumentMetadata } from "./routing/urlArchitecture";
+import type { TenantAdminSection } from "./components/Tabs/TenantAdminTab";
 import "./index.css";
+
+const TAB_TO_NAV_KEY: Record<string, string[]> = {
+  dashboard: ["DASHBOARD"],
+  organizations: ["ORGANIZATIONS"],
+  ingestion: ["INGESTION"],
+  analytics: ["COHORT_ANALYTICS"],
+  hazards: ["HAZARD_CONTROL"],
+  retention: ["RETENTION"],
+  ai: ["BOUNDED_AI"],
+  outcomes: ["OUTCOMES"],
+  sector: ["SECTOR_PACK", "LEGAL_PRACTICE"],
+  tenant_admin: ["TENANT_ADMIN"],
+  operations: ["OPS"],
+  isolation: ["ISOLATION"],
+  outbox: ["OUTBOX"],
+  audit: ["AUDIT"],
+  verifier: ["VERIFIER"],
+  constitutional: ["CONSTITUTIONAL"],
+  help: ["HELP_DOCS"]
+};
+
+function resolveTenantAdminSectionFromPath(pathname: string): TenantAdminSection | undefined {
+  const p = pathname.toLowerCase().replace(/\/+$/, "");
+  if (p === "/app/onboarding") return "onboarding";
+  if (p === "/app/account" || p === "/app/account/security" || p === "/app/account/notifications") return "account";
+  if (p === "/app/settings/users" || p === "/app/settings/roles") return "users";
+  return undefined;
+}
 
 const SuperAdminConsole = lazy(() => import("./components/SuperAdmin/SuperAdminConsole").then((m) => ({ default: m.SuperAdminConsole })));
 
@@ -94,7 +127,7 @@ function parseTabFromHash(): TabKey | null {
   return VALID_TAB_KEYS.includes(candidate) ? candidate : null;
 }
 
-type AuthViewMode = "workspace" | "select_tenant" | "access_denied" | "accept_invite" | "request_demo" | "request_access";
+type AuthViewMode = "workspace" | "select_tenant" | "access_denied" | "accept_invite" | "request_demo" | "request_access" | "auth_recovery" | "verify_email";
 
 function detectInitialAuthView(): { mode: AuthViewMode; inviteToken: string } {
   if (typeof window === "undefined") return { mode: "workspace", inviteToken: "" };
@@ -104,6 +137,12 @@ function detectInitialAuthView(): { mode: AuthViewMode; inviteToken: string } {
   const h = window.location.hash;
   if (p === "/accept-invite" || p === "/invite/accept" || h === "#accept-invite" || inviteParam) {
     return { mode: "accept_invite", inviteToken: inviteParam };
+  }
+  if (p === "/forgot-password" || p === "/reset-password") {
+    return { mode: "auth_recovery", inviteToken: "" };
+  }
+  if (p === "/auth/verify" || p === "/auth/confirm") {
+    return { mode: "verify_email", inviteToken: "" };
   }
   if (p === "/request-demo" || h === "#request-demo") {
     return { mode: "request_demo", inviteToken: "" };
@@ -169,6 +208,7 @@ export default function App() {
   const [superAdminToken, setSuperAdminToken] = useState<string | null>(null);
   const [superAdminOperator, setSuperAdminOperator] = useState<string | null>(null);
   const [oidcLoginError, setOidcLoginError] = useState<string | null>(null);
+  const [sessionExpiredMessage, setSessionExpiredMessage] = useState<string | null>(null);
   const [tenantInfo, setTenantInfo] = useState<TenantInfo | null>(null);
   const [availableTenants, setAvailableTenants] = useState<TenantWorkspaceItem[]>([]);
   const [sectorProfile, setSectorProfile] = useState<TenantSectorProfile | null>(null);
@@ -209,8 +249,17 @@ export default function App() {
     const nextRoute = resolveUrlPath(targetPath);
     setShowDemoConsole(nextRoute.kind === "demo_console");
     if (nextRoute.kind === "login") {
-      setAuthView("workspace");
-      setExplicitLoginScreen(true);
+      const normP = targetPath.toLowerCase().replace(/\/+$/, "");
+      if (normP === "/forgot-password" || normP === "/reset-password") {
+        setAuthView("auth_recovery");
+        setExplicitLoginScreen(false);
+      } else if (normP === "/auth/verify" || normP === "/auth/confirm") {
+        setAuthView("verify_email");
+        setExplicitLoginScreen(false);
+      } else {
+        setAuthView("workspace");
+        setExplicitLoginScreen(true);
+      }
     } else if (nextRoute.kind === "request_demo") {
       setAuthView("request_demo");
       setExplicitLoginScreen(false);
@@ -271,7 +320,9 @@ export default function App() {
       } else {
         setAuthView("workspace");
       }
-      setExplicitLoginScreen(nextResolved.kind === "login" || window.location.hash === "#login");
+      setExplicitLoginScreen(
+        (nextResolved.kind === "login" && next.mode === "workspace") || window.location.hash === "#login"
+      );
       if (nextResolved.tab) {
         setActiveTabState(nextResolved.tab);
       } else {
@@ -430,7 +481,29 @@ export default function App() {
     };
   }, [fetchSystemMetadata, fetchTenantData, activeTenantId, activeRole]);
 
+  // Proactive cookie session renewal every 15 minutes while authenticated via HttpOnly session cookie
+  useEffect(() => {
+    if (token !== COOKIE_SESSION_TOKEN) return;
+    const interval = window.setInterval(() => {
+      void refreshAuthSession().catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 401) {
+          cookieSessionActiveRef.current = false;
+          setToken(null);
+          setAuthenticatedSubject(null);
+          setRequiresOidcLogin(true);
+          setExplicitLoginScreen(true);
+          setSessionExpiredMessage("Your session expired due to inactivity or timeout. Please sign in again.");
+        }
+      });
+    }, 15 * 60 * 1000);
+    return () => window.clearInterval(interval);
+  }, [token]);
+
   const handleSelectTenant = (tenantId: string) => {
+    if (!devTokenEnabled) {
+      void handleChooseAuthTenant(tenantId);
+      return;
+    }
     cookieSessionActiveRef.current = false;
     setActiveTenantId(tenantId);
   };
@@ -591,13 +664,40 @@ export default function App() {
   };
 
   const handleExchangeSuperAdminJwt = async (jwt: string) => {
-    sessionStorage.removeItem("abate_logged_out");
-    setSuperAdminToken(jwt.trim());
-    setSuperAdminOperator("oidc-super-admin");
-    setToken(null);
-    setAuthenticatedSubject(null);
-    setAuthView("workspace");
-    setExplicitLoginScreen(false);
+    const raw = jwt.trim();
+    if (!raw) return;
+    setLoading(true);
+    setOidcLoginError(null);
+    try {
+      const exchanged = await exchangeAdminOidcJwt(raw);
+      sessionStorage.removeItem("abate_logged_out");
+      setSessionExpiredMessage(null);
+      setSuperAdminToken(COOKIE_SESSION_TOKEN);
+      setSuperAdminOperator(exchanged.operator);
+      setToken(null);
+      setAuthenticatedSubject(null);
+      setAuthView("workspace");
+      setExplicitLoginScreen(false);
+    } catch {
+      try {
+        const me = await fetchAdminMe(raw);
+        sessionStorage.removeItem("abate_logged_out");
+        setSessionExpiredMessage(null);
+        setSuperAdminToken(raw);
+        setSuperAdminOperator(me.operator);
+        setToken(null);
+        setAuthenticatedSubject(null);
+        setAuthView("workspace");
+        setExplicitLoginScreen(false);
+      } catch (err: unknown) {
+        const msg = err instanceof ApiError
+          ? `${err.message}${err.requestId ? ` (Request ID: ${err.requestId})` : ""}`
+          : "Super Admin JWT verification failed.";
+        setOidcLoginError(msg);
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   const clearProtectedClientState = () => {
@@ -683,6 +783,18 @@ export default function App() {
     );
   }
 
+  const isAuthPageMode =
+    authView !== "workspace" ||
+    explicitLoginScreen ||
+    (!devTokenEnabled && requiresOidcLogin);
+
+  const isTabAllowedByNav = (tab: TabKey): boolean => {
+    if (!allowedNav) return true;
+    const keys = TAB_TO_NAV_KEY[tab];
+    if (!keys) return true;
+    return keys.some((k) => allowedNav.includes(k));
+  };
+
   return (
     <div className="app-container">
       <Navbar
@@ -704,9 +816,22 @@ export default function App() {
         token={token}
         displayTimezone={tenantInfo?.display_timezone || null}
         onNavigatePath={handleNavigatePath}
+        authPageMode={isAuthPageMode}
       />
 
-      {authView === "request_demo" ? (
+      {authView === "auth_recovery" || authView === "verify_email" ? (
+        <AuthRecoveryScreen
+          mode={authView === "verify_email" ? "verify" : "recovery"}
+          oidcConfig={oidcConfig}
+          onBackToSignIn={() => {
+            setAuthView("workspace");
+            setExplicitLoginScreen(true);
+            setCurrentPathname("/login");
+            if (typeof window !== "undefined") window.history.replaceState(null, "", "/login");
+          }}
+          onNavigatePath={handleNavigatePath}
+        />
+      ) : authView === "request_demo" ? (
         <DemoRequestScreen
           onBackToSignIn={() => {
             setAuthView("workspace");
@@ -763,20 +888,24 @@ export default function App() {
           health={health}
           loading={loading}
           error={oidcLoginError}
-          onTenantSignIn={handleTenantSignIn}
-          onSuperAdminSignIn={handleSuperAdminSignIn}
+          sessionExpiredMessage={sessionExpiredMessage}
+          onTenantSignIn={async (tId, role, subj) => {
+            setSessionExpiredMessage(null);
+            await handleTenantSignIn(tId, role, subj);
+          }}
+          onSuperAdminSignIn={async (op) => {
+            setSessionExpiredMessage(null);
+            await handleSuperAdminSignIn(op);
+          }}
           onStartPkceLogin={handleStartPkceLogin}
           onExchangeOidcJwt={handleOidcJwtExchange}
           onExchangeSuperAdminJwt={handleExchangeSuperAdminJwt}
           onOpenDemo={devTokenEnabled ? () => handleToggleDemo(true) : undefined}
-          onOpenAcceptInvite={() => setAuthView("accept_invite")}
-          onOpenRequestDemo={() => setAuthView("request_demo")}
-          onOpenRequestAccess={() => {
-            setAuthView("request_access");
-            setExplicitLoginScreen(false);
-            setCurrentPathname("/request-access");
-            if (typeof window !== "undefined") window.history.pushState(null, "", "/request-access");
-          }}
+          onOpenAcceptInvite={() => handleNavigatePath("/invite/accept")}
+          onOpenRequestDemo={() => handleNavigatePath("/request-demo")}
+          onOpenRequestAccess={() => handleNavigatePath("/request-access")}
+          onOpenRecovery={() => handleNavigatePath("/forgot-password")}
+          onOpenVerifyEmail={() => handleNavigatePath("/auth/verify")}
         />
       ) : (
         <div className="workspace-shell">
@@ -799,6 +928,10 @@ export default function App() {
             )}
 
             <Suspense fallback={<StateView state={{ kind: "loading", message: "Loading workspace view..." }} />}>
+              {!isTabAllowedByNav(activeTab) ? (
+                <StateView state={{ kind: "unauthorized" }} />
+              ) : (
+                <>
               {activeTab === "dashboard" && (
                 <DashboardTab
                   health={health}
@@ -846,6 +979,8 @@ export default function App() {
                   organizations={organizations}
                   sectorProfile={sectorProfile}
                   allowedActions={allowedActions}
+                  displayTimezone={tenantInfo?.display_timezone}
+                  initialSection={resolveTenantAdminSectionFromPath(currentPathname)}
                   onSectorProfileChange={setSectorProfile}
                   onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
                 />
@@ -941,6 +1076,8 @@ export default function App() {
               )}
 
               {activeTab === "help" && <HelpDocsTab />}
+                </>
+              )}
             </Suspense>
           </main>
         </div>

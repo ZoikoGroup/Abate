@@ -78,6 +78,12 @@ registerConsumer("assurance.control.verified", {
   handler: async () => { }
 });
 
+registerConsumer("metric.recalculation.requested", {
+  consumerName: "metric-recalculation-coordinator",
+  mayIssue: ["metric.recalculate.ack"], // recalculation tracking only; never touches assurance disposition
+  handler: async () => { }
+});
+
 export class EventBus {
   private handlers: Map<string, EventHandler[]> = new Map();
 

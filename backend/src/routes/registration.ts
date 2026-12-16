@@ -142,6 +142,26 @@ const ConfirmEmailVerificationBody = z.object({
   token: z.string().trim().min(20).max(512)
 }).strict();
 
+const ResendEmailVerificationBody = z.object({
+  workEmail: z.string().trim().email().max(180),
+  website: z.string().max(200).optional()
+}).strict();
+
+const PublicInquiryBody = z.object({
+  sourcePath: z.string().trim().min(1).max(200),
+  category: z.enum(["CONTACT", "DATA_RIGHTS", "SECURITY_REVIEW", "SUPPORT", "CONSULTATION", "OTHER"]).default("CONTACT"),
+  email: z.string().trim().email().max(180).optional(),
+  organizationName: z.string().trim().min(2).max(160).optional(),
+  notes: z.string().trim().min(5).max(2000),
+  noEmployeeDataConfirmed: z.literal(true),
+  website: z.string().max(200).optional()
+}).strict();
+
+const UpdatePublicInquiryStatusBody = z.object({
+  status: z.enum(["REVIEWED", "CLOSED"]),
+  reason: z.string().trim().min(5).max(500)
+}).strict();
+
 const ApproveAccessRequestBody = z.object({
   reason: z.string().trim().min(5).max(500),
   region: z.string().trim().min(2).max(40).optional(),
@@ -458,6 +478,271 @@ export function registerRegistrationRoutes(app: Express): void {
         status: "VERIFIED",
         message: "Email verified. Our onboarding team will review your pilot access request."
       });
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // -------------------------------------------------------------
+  // 2b. POST /api/v2/public/email-verification/resend
+  // Rotates verification token for the latest unverified access request matching workEmail.
+  // Enforces IP + email rate limits, timing padding, and identical 202 response to prevent enumeration.
+  // -------------------------------------------------------------
+  app.post("/api/v2/public/email-verification/resend", async (req: Request, res: Response) => {
+    const startedAt = Date.now();
+    const minResponseMs = loadConfig().appEnv === "test" ? 15 : 40;
+    const padTiming = async () => {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < minResponseMs) {
+        await new Promise((r) => setTimeout(r, minResponseMs - elapsed));
+      }
+    };
+
+    try {
+      const cfg = loadConfig();
+      const input = ResendEmailVerificationBody.parse(req.body);
+
+      if (input.website && input.website.trim().length > 0) {
+        throw new AppError("VALIDATION", "Submission could not be accepted.");
+      }
+
+      const normalizedEmail = input.workEmail.trim().toLowerCase();
+      const emailHash = sha256Hex(`access_request:${cfg.pseudonymSecret}:${normalizedEmail}`);
+      const xff = getHeader(req, "x-forwarded-for");
+      const ip = (xff ? xff.split(",")[0].trim() : (req.ip || req.socket.remoteAddress || "unknown")).replace(/^::ffff:/, "");
+
+      const windowMs = intakeLimitOverride?.windowMs ?? 15 * 60 * 1000;
+      const ipLimit = intakeLimitOverride?.ipPerWindow ?? (cfg.appEnv === "test" ? 30 : 10);
+      const emailLimit = intakeLimitOverride?.emailPerWindow ?? (cfg.appEnv === "test" ? 10 : 3);
+      const nowMs = Date.now();
+
+      const ipCheck = consumeIntakeBucket(`resend:ip:${ip}`, ipLimit, windowMs, nowMs);
+      if (!ipCheck.allowed) {
+        res.setHeader("Retry-After", String(ipCheck.retryAfterSec));
+        res.status(429).json({
+          code: "RATE_LIMITED",
+          message: "Too many resend attempts from this network. Please wait and try again.",
+          retryAfterSeconds: ipCheck.retryAfterSec,
+          requestId: res.locals.requestId || null
+        });
+        return;
+      }
+      const emailCheck = consumeIntakeBucket(`resend:email:${emailHash}`, emailLimit, windowMs, nowMs);
+      if (!emailCheck.allowed) {
+        res.setHeader("Retry-After", String(emailCheck.retryAfterSec));
+        res.status(429).json({
+          code: "RATE_LIMITED",
+          message: "Too many resend attempts for this email address. Please wait and try again.",
+          retryAfterSeconds: emailCheck.retryAfterSec,
+          requestId: res.locals.requestId || null
+        });
+        return;
+      }
+
+      let issuedRawToken: string | null = null;
+      await withPlatformAdmin(async (tx) => {
+        const reqRes = await tx.q(
+          `SELECT id, full_name, organisation_name FROM access_request WHERE work_email_hash = $1 AND status = $2 ORDER BY created_at DESC LIMIT 1`,
+          [emailHash, "PENDING_VERIFICATION"]
+        );
+        if (!reqRes.rowCount || reqRes.rowCount === 0) return;
+
+        const target = reqRes.rows[0];
+        const rawVerifyToken = crypto.randomBytes(32).toString("base64url");
+        const verifyTokenHash = sha256Hex(rawVerifyToken);
+        const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+
+        await tx.q(
+          `UPDATE email_verification_token SET expires_at = now() WHERE access_request_id = $1 AND used_at IS NULL`,
+          [target.id]
+        );
+        await tx.q(
+          `INSERT INTO email_verification_token (id, access_request_id, token_hash, expires_at)
+           VALUES ($1, $2, $3, $4)`,
+          [crypto.randomUUID(), target.id, verifyTokenHash, expiresAt]
+        );
+
+        issuedRawToken = rawVerifyToken;
+        void sendAccessVerificationEmail({
+          to: normalizedEmail,
+          fullName: target.full_name,
+          organisationName: target.organisation_name,
+          verificationToken: rawVerifyToken,
+          expiresAt
+        });
+      });
+
+      await padTiming();
+
+      if (issuedRawToken && cfg.appEnv === "test" && isDevTokenEnabled(cfg) && getHeader(req, "x-abate-test-echo-token") === "1") {
+        res.setHeader("X-Abate-Dev-Verify-Token", issuedRawToken);
+      }
+
+      res.status(202).json({
+        accepted: true,
+        nextStep: "CHECK_EMAIL",
+        message: "If a pending pilot access request exists for that work email, a new verification code has been sent.",
+        requestId: res.locals.requestId || null
+      });
+    } catch (err) {
+      await padTiming();
+      toErrorResponse(err, res);
+    }
+  });
+
+  // -------------------------------------------------------------
+  // 2c. POST /api/v2/public/inquiries & GET /api/v2/admin/inquiries
+  // Public governance, contact, data-rights, security, support, and cohort consultation intake.
+  // Insert-only via `abate_public_intake`; strictly prohibits raw employee personal data.
+  // -------------------------------------------------------------
+  app.post("/api/v2/public/inquiries", async (req: Request, res: Response) => {
+    try {
+      const cfg = loadConfig();
+      const input = PublicInquiryBody.parse(req.body);
+
+      if (input.website && input.website.trim().length > 0) {
+        throw new AppError("VALIDATION", "Submission could not be accepted.");
+      }
+
+      const xff = getHeader(req, "x-forwarded-for");
+      const ip = (xff ? xff.split(",")[0].trim() : (req.ip || req.socket.remoteAddress || "unknown")).replace(/^::ffff:/, "");
+      const windowMs = intakeLimitOverride?.windowMs ?? 15 * 60 * 1000;
+      const ipLimit = intakeLimitOverride?.ipPerWindow ?? (cfg.appEnv === "test" ? 40 : 15);
+      const ipCheck = consumeIntakeBucket(`inquiry:ip:${ip}`, ipLimit, windowMs, Date.now());
+      if (!ipCheck.allowed) {
+        res.setHeader("Retry-After", String(ipCheck.retryAfterSec));
+        res.status(429).json({
+          code: "RATE_LIMITED",
+          message: "Too many submissions from this network. Please wait and try again.",
+          retryAfterSeconds: ipCheck.retryAfterSec,
+          requestId: res.locals.requestId || null
+        });
+        return;
+      }
+
+      const id = crypto.randomUUID();
+      const createdAt = new Date().toISOString();
+      const retainUntil = new Date(Date.now() + 90 * 24 * 3600 * 1000).toISOString();
+      const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key") || null;
+
+      try {
+        await withPublicIntake(async (tx) => {
+          await tx.q(
+            `INSERT INTO public_inquiry (
+               id, source_path, category, email, organization_name, notes,
+               no_employee_data_confirmed, idempotency_key, retain_until
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            [
+              id,
+              input.sourcePath,
+              input.category,
+              input.email ? input.email.toLowerCase() : null,
+              input.organizationName ?? null,
+              input.notes,
+              true,
+              idempotencyKey,
+              retainUntil
+            ]
+          );
+        });
+      } catch (dbErr: any) {
+        if (dbErr?.code !== "23505") throw dbErr;
+      }
+
+      res.status(202).json({
+        id,
+        status: "RECEIVED",
+        sourcePath: input.sourcePath,
+        category: input.category,
+        createdAt,
+        message: "Submission recorded safely without individual workforce data.",
+        requestId: res.locals.requestId || null
+      });
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  app.get("/api/v2/admin/inquiries", async (req: Request, res: Response) => {
+    try {
+      validateAllowedQueryParams(req, ["limit", "cursor", "status"]);
+      await authenticateSuperAdminRequest(req);
+      const limit = parseLimit(req, 100, 500);
+      const statusFilter = typeof req.query.status === "string" ? req.query.status.trim().toUpperCase() : "";
+      const allItems = await withPlatformAdmin(async (tx) => {
+        const qRes = statusFilter
+          ? await tx.q(`SELECT * FROM public_inquiry WHERE status = $1 ORDER BY created_at DESC, id DESC`, [statusFilter])
+          : await tx.q(`SELECT * FROM public_inquiry ORDER BY created_at DESC, id DESC`);
+        return qRes.rows.map((r: any) => ({
+          id: r.id,
+          sourcePath: r.source_path,
+          category: r.category,
+          maskedEmail: r.email ? maskSubjectIdentifier(r.email) : null,
+          organizationName: r.organization_name,
+          status: r.status,
+          retainUntil: r.retain_until,
+          createdAt: r.created_at
+        }));
+      });
+      const page = applyCursorPagination(allItems, {
+        cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
+        limit,
+        getKey: (r: any) => String(r.id)
+      });
+      setPaginationHeaders(res, page);
+      res.status(200).json({
+        items: page.items,
+        total: allItems.length,
+        nextCursor: page.nextCursor,
+        hasMore: page.hasMore
+      });
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  app.post("/api/v2/admin/inquiries/:id/status", async (req: Request, res: Response) => {
+    try {
+      const admin = await authenticateSuperAdminRequest(req);
+      const id = String(req.params.id);
+      if (!UUID_RE.test(id)) {
+        throw new AppError("NOT_FOUND", "Inquiry not found.");
+      }
+      const body = UpdatePublicInquiryStatusBody.parse(req.body);
+      const requestId = String(res.locals.requestId || "");
+
+      const updated = await withPlatformAdmin(async (tx) => {
+        const curRes = await tx.q(`SELECT * FROM public_inquiry WHERE id = $1`, [id]);
+        if (!curRes.rowCount || curRes.rowCount === 0) {
+          throw new AppError("NOT_FOUND", "Inquiry not found.");
+        }
+        await tx.q(`UPDATE public_inquiry SET status = $1 WHERE id = $2`, [body.status, id]);
+        await tx.q(
+          `INSERT INTO platform_audit_event (id, operator, role, action, target_type, target_id, reason, details, request_id, step_up_verified)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [
+            crypto.randomUUID(),
+            admin.operator,
+            admin.role,
+            "public_inquiry.status.update",
+            "public_inquiry",
+            id,
+            body.reason,
+            JSON.stringify({ status: body.status, category: curRes.rows[0].category }),
+            requestId || null,
+            false
+          ]
+        );
+        return {
+          id,
+          status: body.status,
+          category: curRes.rows[0].category,
+          reviewedBy: admin.operator,
+          reason: body.reason
+        };
+      });
+
+      res.status(200).json(updated);
     } catch (err) {
       toErrorResponse(err, res);
     }

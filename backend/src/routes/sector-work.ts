@@ -3,9 +3,11 @@
 //   /api/v2/sector/work-items/*  generic, driven by the tenant's active sector pack
 //   /api/v2/sector/legal/*       legal-named aliases kept for existing clients; legal tenants only
 import type { Express, Request, Response } from "express";
+import crypto from "node:crypto";
 import { z } from "zod";
 import { AppError, toErrorResponse } from "../platform/errors";
 import { withTenant } from "../platform/db/with-tenant";
+import { runCommand, computeRequestHash } from "../platform/command";
 import { authenticate, authorize, resolveActor } from "../domains/tenant/auth";
 import {
   assertTenantHasLegalPack,
@@ -48,6 +50,13 @@ const GenericFatigueBody = z.object({
 const LegalFatigueBody = z.object({
   matterId: z.string().min(1).max(128),
   intervals: IntervalsSchema
+}).strict();
+
+const RecordConsultationBody = z.object({
+  workItemRef: z.string().trim().min(1).max(128),
+  applicableGate: z.string().trim().min(2).max(160),
+  signerName: z.string().trim().min(2).max(120),
+  mitigationAction: z.string().trim().min(2).max(160)
 }).strict();
 
 /** Synthetic default when the caller sends no intervals: three consecutive evenings past 20:00 UTC. */
@@ -154,6 +163,118 @@ export function registerSectorWorkRoutes(app: Express, deps: SectorWorkRouteDeps
         forbiddenFields: mapping.forbidden,
         cannotOverride: mapping.cannotOverride
       });
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  app.get("/api/v2/sector/consultations", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const workItemRef = typeof req.query.workItemRef === "string" ? req.query.workItemRef.trim() : "";
+
+      const rows = await withTenant(who.tenantId, async (tx) => {
+        const qRes = workItemRef
+          ? await tx.q(
+              `SELECT * FROM sector_consultation_attestation WHERE work_item_ref = $1 ORDER BY recorded_at DESC`,
+              [workItemRef]
+            )
+          : await tx.q(`SELECT * FROM sector_consultation_attestation ORDER BY recorded_at DESC`);
+        return qRes.rows.map((r: any) => ({
+          id: r.id,
+          sectorKey: r.sector_key,
+          workItemRef: r.work_item_ref,
+          applicableGate: r.applicable_gate,
+          signerName: r.signer_name,
+          mitigationAction: r.mitigation_action,
+          recordedByPrincipalId: r.recorded_by_principal_id,
+          recordedAt: r.recorded_at
+        }));
+      });
+      res.status(200).json({ items: rows });
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  app.post("/api/v2/sector/consultations", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "org.create", { tenantId: who.tenantId }, who.purpose);
+      const { profile } = await requireActiveSector(who);
+
+      const input = RecordConsultationBody.parse(req.body);
+      const idempotencyKey =
+        getHeader(req, "idempotency-key") ||
+        getHeader(req, "x-idempotency-key") ||
+        `consult-${crypto.randomUUID()}`;
+      const requestHash = computeRequestHash({ ...input, sectorKey: profile.sectorKey });
+
+      const out = await runCommand({
+        tenantId: who.tenantId,
+        operation: "sector.consultation.record",
+        idempotencyKey,
+        requestHash,
+        actor,
+        body: async (tx) => {
+          const id = crypto.randomUUID();
+          const ins = await tx.q(
+            `INSERT INTO sector_consultation_attestation (
+               id, tenant_id, sector_key, work_item_ref, applicable_gate,
+               signer_name, mitigation_action, recorded_by_principal_id
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             RETURNING *`,
+            [
+              id,
+              who.tenantId,
+              profile.sectorKey,
+              input.workItemRef,
+              input.applicableGate,
+              input.signerName,
+              input.mitigationAction,
+              actor.principalId
+            ]
+          );
+          const row = ins.rows[0];
+          const result = {
+            id,
+            sectorKey: profile.sectorKey,
+            workItemRef: input.workItemRef,
+            applicableGate: input.applicableGate,
+            signerName: input.signerName,
+            mitigationAction: input.mitigationAction,
+            recordedByPrincipalId: actor.principalId,
+            recordedAt: row?.recorded_at || new Date().toISOString()
+          };
+          return {
+            result,
+            audit: {
+              purpose: who.purpose,
+              command: "sector.consultation.record",
+              resourceType: "sector_consultation_attestation",
+              resourceId: id,
+              resourceVersion: 1,
+              result: "SUCCESS",
+              evidenceRefs: [`sector:${profile.sectorKey}`, `work_item:${input.workItemRef}`, `gate:${input.applicableGate}`]
+            },
+            events: [
+              {
+                aggregate: "sector_consultation_attestation",
+                aggregateId: id,
+                aggregateVersion: 1,
+                eventType: "sector.consultation.recorded",
+                schemaVersion: "v1.0",
+                purpose: who.purpose,
+                refs: [`sector_consultation/${id}`, `work_item/${input.workItemRef}`]
+              }
+            ]
+          };
+        }
+      });
+
+      res.status(201).json(out.body);
     } catch (err) {
       toErrorResponse(err, res);
     }

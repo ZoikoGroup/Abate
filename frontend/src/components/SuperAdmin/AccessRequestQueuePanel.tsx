@@ -9,8 +9,11 @@ import {
   rejectAdminAccessRequest,
   requestInfoAdminAccessRequest,
   pruneExpiredAdminAccessRequests,
+  fetchAdminInquiries,
+  updateAdminInquiryStatus,
   ApiError,
-  type AdminAccessRequestRecord
+  type AdminAccessRequestRecord,
+  type AdminPublicInquiryRecord
 } from "../../api/client";
 import { StateView, type ViewState } from "../StateView";
 import { ConfirmWithReasonDialog } from "../Admin/AdminDialogs";
@@ -36,6 +39,62 @@ export function AccessRequestQueuePanel({
     mode: "approve" | "reject" | "request-info" | "prune";
     item: AdminAccessRequestRecord | null;
   } | null>(null);
+
+  // Public governance/contact/security/consultation inquiries (0103_public_inquiries)
+  const [inquiries, setInquiries] = useState<AdminPublicInquiryRecord[]>([]);
+  const [inquiryFilter, setInquiryFilter] = useState<string>("");
+  const [inquiryDialog, setInquiryDialog] = useState<{
+    item: AdminPublicInquiryRecord;
+    targetStatus: "REVIEWED" | "CLOSED";
+  } | null>(null);
+
+  const loadInquiries = useCallback(async () => {
+    try {
+      const res = await fetchAdminInquiries(adminToken, inquiryFilter || undefined);
+      setInquiries(res.items || []);
+    } catch {
+      /* keep existing rows on transient poll error */
+    }
+  }, [adminToken, inquiryFilter]);
+
+  useEffect(() => {
+    let active = true;
+    fetchAdminInquiries(adminToken, inquiryFilter || undefined)
+      .then((res) => {
+        if (!active) return;
+        setInquiries(res.items || []);
+      })
+      .catch(() => {
+        /* non-blocking for access-request queue */
+      });
+    return () => {
+      active = false;
+    };
+  }, [adminToken, inquiryFilter]);
+
+  const handleConfirmInquiryStatus = async (reason: string) => {
+    if (!inquiryDialog) return;
+    setFeedback(null);
+    try {
+      const res = await updateAdminInquiryStatus(
+        inquiryDialog.item.id,
+        inquiryDialog.targetStatus,
+        reason,
+        adminToken
+      );
+      setFeedback({
+        kind: "success",
+        text: `Public inquiry (${res.category}) marked ${res.status} and logged to platform audit.`
+      });
+      setInquiryDialog(null);
+      await loadInquiries();
+    } catch (err: unknown) {
+      setFeedback({
+        kind: "error",
+        text: err instanceof ApiError ? `${err.message} (Request ID: ${err.requestId})` : "Failed to update inquiry status."
+      });
+    }
+  };
 
   const load = useCallback(async (showSpinner = false) => {
     if (showSpinner) setViewState({ kind: "loading", message: "Loading access request queue..." });
@@ -261,6 +320,108 @@ export function AccessRequestQueuePanel({
             {selected.reviewReason && <div style={{ gridColumn: "1 / -1" }}><strong>Last Review Reason:</strong> {selected.reviewReason}</div>}
           </div>
         </div>
+      )}
+
+      <div className="card" role="region" aria-labelledby="public-inquiries-heading">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginBottom: "0.85rem" }}>
+          <div>
+            <h3 id="public-inquiries-heading" style={{ margin: 0, color: "#2B1B38" }}>
+              Public Governance, Security &amp; Consultation Inquiries
+            </h3>
+            <p style={{ margin: "0.2rem 0 0", fontSize: "0.84rem", color: "#475569" }}>
+              Intake submissions from public contact, data-rights, security-review, support, and cohort consultation forms (emails masked; zero workforce data).
+            </p>
+          </div>
+          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+            <label htmlFor="inquiry-status-filter" className="context-label">Status</label>
+            <select
+              id="inquiry-status-filter"
+              className="select-control"
+              value={inquiryFilter}
+              onChange={(e) => setInquiryFilter(e.target.value)}
+            >
+              <option value="">All</option>
+              <option value="RECEIVED">RECEIVED</option>
+              <option value="REVIEWED">REVIEWED</option>
+              <option value="CLOSED">CLOSED</option>
+            </select>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadInquiries()}>
+              Refresh Inquiries
+            </button>
+          </div>
+        </div>
+
+        {inquiries.length === 0 ? (
+          <StateView state={{ kind: "empty", reason: "No public inquiries match this filter." }} />
+        ) : (
+          <div style={{ overflowX: "auto" }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Category &amp; Source</th>
+                  <th>Organisation &amp; Contact</th>
+                  <th>Status</th>
+                  <th>Retain Until</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {inquiries.map((inq) => (
+                  <tr key={inq.id}>
+                    <td>
+                      <strong>{inq.category}</strong>
+                      <div className="monospace" style={{ fontSize: "0.78rem", color: "#475569" }}>{inq.sourcePath}</div>
+                    </td>
+                    <td>
+                      <div>{inq.organizationName || "Anonymous / Consultation"}</div>
+                      <div className="monospace" style={{ fontSize: "0.78rem", color: "#475569" }}>
+                        {inq.maskedEmail || "No email provided"}
+                      </div>
+                    </td>
+                    <td>
+                      <span className="badge badge-aubergine">{inq.status}</span>
+                    </td>
+                    <td style={{ fontSize: "0.78rem" }}>{inq.retainUntil.slice(0, 10)}</td>
+                    <td>
+                      <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                        {inq.status === "RECEIVED" && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => setInquiryDialog({ item: inq, targetStatus: "REVIEWED" })}
+                          >
+                            Mark Reviewed
+                          </button>
+                        )}
+                        {inq.status !== "CLOSED" && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setInquiryDialog({ item: inq, targetStatus: "CLOSED" })}
+                          >
+                            Close
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {inquiryDialog && (
+        <ConfirmWithReasonDialog
+          open={true}
+          title={`Update Public Inquiry (${inquiryDialog.item.category}) to ${inquiryDialog.targetStatus}`}
+          impactText="Updates the public inquiry workflow status and records the operator ID and rationale in the append-only platform audit trail."
+          confirmLabel={inquiryDialog.targetStatus === "CLOSED" ? "Close Inquiry" : "Mark Reviewed"}
+          destructive={false}
+          onConfirm={handleConfirmInquiryStatus}
+          onCancel={() => setInquiryDialog(null)}
+        />
       )}
 
       {dialog && (

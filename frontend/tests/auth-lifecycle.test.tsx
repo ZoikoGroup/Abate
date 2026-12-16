@@ -10,6 +10,7 @@ import { AccessDeniedScreen } from "../src/components/AccessDeniedScreen";
 import { AcceptInviteScreen } from "../src/components/AcceptInviteScreen";
 import { DemoRequestScreen } from "../src/components/DemoRequestScreen";
 import { LoginScreen } from "../src/components/LoginScreen";
+import { AuthRecoveryScreen } from "../src/components/AuthRecoveryScreen";
 import { Navbar } from "../src/components/Navbar";
 import { CorrectionBanner } from "../src/components/CorrectionBanner";
 import { PRESET_TENANTS } from "../src/api/client";
@@ -76,7 +77,7 @@ function run() {
   assert.ok(demoHtml.includes('id="demo-consent"') && demoHtml.includes('id="demo-no-emp"'));
   assert.ok(demoHtml.includes('for="demo-email"') && demoHtml.includes('for="demo-org"'));
 
-  // 5. LoginScreen keeps existing headings & renders invitation/demo entry actions
+  // 5. LoginScreen keeps existing headings, renders enterprise trust guarantees, show/hide toggle, session notice, and recovery/verify actions
   const loginOidcHtml = renderToStaticMarkup(
     React.createElement(LoginScreen, {
       devTokenEnabled: false,
@@ -84,17 +85,49 @@ function run() {
       health: null,
       loading: false,
       error: null,
+      sessionExpiredMessage: "Your session expired. Please sign in again.",
       onTenantSignIn: async () => {},
       onSuperAdminSignIn: async () => {},
       onStartPkceLogin: async () => {},
       onExchangeOidcJwt: async () => {},
       onOpenAcceptInvite: () => {},
-      onOpenRequestDemo: () => {}
+      onOpenRequestDemo: () => {},
+      onOpenRecovery: () => {},
+      onOpenVerifyEmail: () => {}
     })
   );
   assert.ok(loginOidcHtml.includes("Sign in with your Identity Provider"));
   assert.ok(loginOidcHtml.includes("Accept Invitation Link"));
   assert.ok(loginOidcHtml.includes("Request a Pilot Demo"));
+  assert.ok(loginOidcHtml.includes("Your session expired. Please sign in again."));
+  assert.ok(loginOidcHtml.includes("Show JWT token"));
+  assert.ok(loginOidcHtml.includes("Forgot password or MFA recovery?"));
+  assert.ok(loginOidcHtml.includes("Verify or resend email code"));
+
+  // 5b. AuthRecoveryScreen renders both federated recovery mode and standalone email verification + resend mode
+  const recoveryHtml = renderToStaticMarkup(
+    React.createElement(AuthRecoveryScreen, {
+      mode: "recovery",
+      oidcConfig: null,
+      onBackToSignIn: () => {},
+      onNavigatePath: () => {}
+    })
+  );
+  assert.ok(recoveryHtml.includes("Account Recovery"));
+  assert.ok(recoveryHtml.includes("Zero Local Passwords"));
+
+  const verifyHtml = renderToStaticMarkup(
+    React.createElement(AuthRecoveryScreen, {
+      mode: "verify",
+      oidcConfig: null,
+      onBackToSignIn: () => {},
+      onNavigatePath: () => {}
+    })
+  );
+  assert.ok(verifyHtml.includes("Verify Your Work Email"));
+  assert.ok(verifyHtml.includes("Resend Verification Code"));
+  assert.ok(verifyHtml.includes('id="standalone-verify-code"'));
+  assert.ok(verifyHtml.includes('id="resend-work-email"'));
 
   // 6. Navbar exposes Sign Out and Sign Out Everywhere when authenticated
   const navHtml = renderToStaticMarkup(

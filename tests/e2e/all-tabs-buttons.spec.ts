@@ -457,7 +457,7 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByText(/STAGE ADVANCED TO BASELINE/i)).toBeVisible();
   });
 
-  test("Legal Sector Pack (SRA 2023) tab: filter, refresh, fatigue check, Simulation sign & boundary gate", async ({ page }) => {
+  test("Legal Sector Pack (SRA 2023) tab: filter, refresh, fatigue check, persisted consultation sign & boundary gate", async ({ page }) => {
     await openTab(page, "Legal Sector Pack (SRA 2023)");
     await expect(page.getByRole("heading", { name: /UK Legal Practice & Workplace Culture/i })).toBeVisible();
 
@@ -472,11 +472,13 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await page.getByRole("button", { name: /SRA Fatigue Check/i }).first().click();
     expect((await fatRes).status()).toBe(200);
 
-    const signBtn = page.getByRole("button", { name: /Sign Supervisory Partner Consultation Gate \(Simulation\)/i });
+    const signBtn = page.getByRole("button", { name: /Sign & Record Supervisory Partner Consultation Gate/i });
     if (await signBtn.isVisible()) {
       await page.getByLabel(/^Supervisory Partner:/i).fill("E2E Reviewer");
+      const consultRes = page.waitForResponse(r => r.url().endsWith("/api/v2/sector/consultations") && r.request().method() === "POST");
       await signBtn.click();
-      await expect(page.getByText(/Simulation: Client-side Supervisory Partner consultation preview signed/i)).toBeVisible();
+      expect((await consultRes).status()).toBe(201);
+      await expect(page.getByText(/Supervisory Partner consultation attestation recorded/i)).toBeVisible();
     }
 
     // Decoy blocked with 400

@@ -118,6 +118,8 @@ class MemoryDatabase {
   public termsAcceptances: Map<string, any> = new Map();
   public tenantOnboardings: Map<string, any> = new Map();
   public tenantOffboardingRequests: Map<string, any> = new Map();
+  public publicInquiries: Map<string, any> = new Map();
+  public sectorConsultations: Map<string, any> = new Map();
 
   constructor() {
     this.seedDefaults();
@@ -379,6 +381,8 @@ class MemoryDatabase {
     this.termsAcceptances.clear();
     this.tenantOnboardings.clear();
     this.tenantOffboardingRequests.clear();
+    this.publicInquiries.clear();
+    this.sectorConsultations.clear();
     this.seedDefaults();
   }
 }
@@ -467,7 +471,9 @@ export class MemoryClient {
       emailVerificationTokens: Array.from(memDb.emailVerificationTokens.entries()),
       termsAcceptances: Array.from(memDb.termsAcceptances.entries()),
       tenantOnboardings: Array.from(memDb.tenantOnboardings.entries()),
-      tenantOffboardingRequests: Array.from(memDb.tenantOffboardingRequests.entries())
+      tenantOffboardingRequests: Array.from(memDb.tenantOffboardingRequests.entries()),
+      publicInquiries: Array.from(memDb.publicInquiries.entries()),
+      sectorConsultations: Array.from(memDb.sectorConsultations.entries())
       });
   }
 
@@ -554,6 +560,8 @@ export class MemoryClient {
         if (snap.termsAcceptances) memDb.termsAcceptances = new Map(snap.termsAcceptances);
         if (snap.tenantOnboardings) memDb.tenantOnboardings = new Map(snap.tenantOnboardings);
         if (snap.tenantOffboardingRequests) memDb.tenantOffboardingRequests = new Map(snap.tenantOffboardingRequests);
+        if (snap.publicInquiries) memDb.publicInquiries = new Map(snap.publicInquiries);
+        if (snap.sectorConsultations) memDb.sectorConsultations = new Map(snap.sectorConsultations);
       }
       this.tenantContext = null;
       this.snapshotState = null;
@@ -589,7 +597,7 @@ export class MemoryClient {
     }
 
     // Fail-Closed RLS Enforcement: If querying tenant-isolated tables without tenant context, return 0 rows
-    const isTenantTable = /FROM\s+(principal|organization|effective_membership|idempotency_record|audit_event|outbox_event|dead_letter_event|source_contract|connection|watermark|ingest_receipt|work_fact_revision|identity_map|metric_snapshot|privacy_decision|privacy_release|released_artifact|disclosure_ledger|hazard|cause|intervention|approval|implementation_receipt|evaluation|retention_class|legal_hold|retention_run|deletion_tombstone|tenant_policy_binding|tenant_sector_setting|decision_envelope|evidence_package|evidence_item|rights_request|ai_run|action_attempt|outcome_evaluation|ai_change_profile|ai_workdesign_assessment)/i.test(trimmed);
+    const isTenantTable = /FROM\s+(principal|organization|effective_membership|idempotency_record|audit_event|outbox_event|dead_letter_event|source_contract|connection|watermark|ingest_receipt|work_fact_revision|identity_map|metric_snapshot|privacy_decision|privacy_release|released_artifact|disclosure_ledger|hazard|cause|intervention|approval|implementation_receipt|evaluation|retention_class|legal_hold|retention_run|deletion_tombstone|tenant_policy_binding|tenant_sector_setting|sector_consultation_attestation|decision_envelope|evidence_package|evidence_item|rights_request|ai_run|action_attempt|outcome_evaluation|ai_change_profile|ai_workdesign_assessment)/i.test(trimmed);
     const workerTable = this.workerMode && /FROM\s+(outbox_event|inbox_event|dead_letter_event)\b/i.test(trimmed);
     const opsTable = this.opsMode && /FROM\s+(principal|organization|effective_membership|tenant_sector_setting|feature_flag)\b/i.test(trimmed);
     if (isTenantTable && !this.tenantContext && !workerTable && !opsTable) {
@@ -3758,7 +3766,11 @@ export class MemoryClient {
 
     if (upper.includes("FROM ACCESS_REQUEST")) {
       let rows = Array.from(memDb.accessRequests.values());
-      if (upper.includes("WHERE ID = $1") && params.length > 0) {
+      if (upper.includes("WHERE WORK_EMAIL_HASH = $1 AND STATUS = $2") && params.length >= 2) {
+        rows = rows.filter((r) => r.work_email_hash === params[0] && r.status === params[1]);
+      } else if (upper.includes("WHERE WORK_EMAIL_HASH = $1") && params.length > 0) {
+        rows = rows.filter((r) => r.work_email_hash === params[0]);
+      } else if (upper.includes("WHERE ID = $1") && params.length > 0) {
         rows = rows.filter((r) => r.id === params[0]);
       } else if (upper.includes("WHERE STATUS = $1") && params.length > 0) {
         rows = rows.filter((r) => r.status === params[0]);
@@ -3783,12 +3795,105 @@ export class MemoryClient {
       return { rows: [rec], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
     }
 
+    if (upper.includes("UPDATE EMAIL_VERIFICATION_TOKEN SET EXPIRES_AT")) {
+      const accessRequestId = params[0];
+      const nowIso = new Date().toISOString();
+      let updated = 0;
+      for (const tok of memDb.emailVerificationTokens.values()) {
+        if (tok.access_request_id === accessRequestId && !tok.used_at) {
+          tok.expires_at = nowIso;
+          updated++;
+        }
+      }
+      return { rows: [], rowCount: updated, command: "UPDATE", oid: 0, fields: [] };
+    }
+
     if (upper.includes("UPDATE EMAIL_VERIFICATION_TOKEN SET USED_AT")) {
       const id = params[0];
       const rec = memDb.emailVerificationTokens.get(id);
       if (!rec || rec.used_at) return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
       rec.used_at = new Date().toISOString();
       return { rows: [rec], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("INSERT INTO PUBLIC_INQUIRY")) {
+      const [id, sourcePath, category, email, organizationName, notes, noEmployeeDataConfirmed, idempotencyKey, retainUntil] = params;
+      if (idempotencyKey) {
+        const existing = Array.from(memDb.publicInquiries.values()).find((r) => r.idempotency_key === idempotencyKey);
+        if (existing) {
+          const err: any = new Error("duplicate key value violates unique constraint public_inquiry_idempotency_key_key");
+          err.code = "23505";
+          throw err;
+        }
+      }
+      const rec = {
+        id,
+        source_path: sourcePath,
+        category,
+        email: email ?? null,
+        organization_name: organizationName ?? null,
+        notes,
+        no_employee_data_confirmed: Boolean(noEmployeeDataConfirmed),
+        status: "RECEIVED",
+        idempotency_key: idempotencyKey ?? null,
+        retain_until: retainUntil || new Date(Date.now() + 90 * 24 * 3600 * 1000).toISOString(),
+        created_at: new Date().toISOString()
+      };
+      memDb.publicInquiries.set(id, rec);
+      return { rows: [rec], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("UPDATE PUBLIC_INQUIRY SET STATUS")) {
+      const [status, id] = params;
+      const rec = memDb.publicInquiries.get(id);
+      if (!rec) return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
+      rec.status = status;
+      return { rows: [rec], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("INSERT INTO SECTOR_CONSULTATION_ATTESTATION")) {
+      const [id, tId, sectorKey, workItemRef, applicableGate, signerName, mitigationAction, recordedByPrincipalId] = params;
+      if (this.tenantContext && tId !== this.tenantContext) {
+        throw new Error("RLS WITH CHECK violation: cross-tenant write rejected");
+      }
+      const rec = {
+        id,
+        tenant_id: tId,
+        sector_key: sectorKey,
+        work_item_ref: workItemRef,
+        applicable_gate: applicableGate,
+        signer_name: signerName,
+        mitigation_action: mitigationAction,
+        recorded_by_principal_id: recordedByPrincipalId,
+        recorded_at: new Date().toISOString()
+      };
+      memDb.sectorConsultations.set(id, rec);
+      return { rows: [rec], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("FROM SECTOR_CONSULTATION_ATTESTATION")) {
+      let rows = Array.from(memDb.sectorConsultations.values());
+      if (this.tenantContext) {
+        rows = rows.filter((r) => r.tenant_id === this.tenantContext);
+      } else {
+        rows = [];
+      }
+      if (upper.includes("WHERE WORK_ITEM_REF = $1") && params.length > 0) {
+        rows = rows.filter((r) => r.work_item_ref === params[0]);
+      }
+      rows.sort((a, b) => new Date(b.recorded_at).getTime() - new Date(a.recorded_at).getTime());
+      return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
+    }
+
+    if (upper.includes("FROM PUBLIC_INQUIRY")) {
+      let rows = Array.from(memDb.publicInquiries.values());
+      if (upper.includes("WHERE STATUS = $1") && params.length > 0) {
+        rows = rows.filter((r) => r.status === params[0]);
+      } else if (upper.includes("WHERE ID = $1") && params.length > 0) {
+        rows = rows.filter((r) => r.id === params[0]);
+      }
+      rows.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
     }
 
     if (upper.includes("FROM EMAIL_VERIFICATION_TOKEN")) {

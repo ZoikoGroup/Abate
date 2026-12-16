@@ -12,6 +12,7 @@ import { useState, useRef, type FormEvent } from "react";
 import {
   submitPublicAccessRequest,
   confirmEmailVerification,
+  resendEmailVerification,
   ApiError,
   type PublicAccessRequestReceipt
 } from "../api/client";
@@ -40,11 +41,14 @@ export function RequestAccessScreen({ onBackToSignIn }: RequestAccessScreenProps
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<PublicAccessRequestReceipt | null>(null);
 
-  // Email verification confirm step (token submitted in POST JSON body, never URL)
+  // Email verification confirm & resend step (token submitted in POST JSON body, never URL)
   const [verifyCode, setVerifyCode] = useState("");
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [verifiedMessage, setVerifiedMessage] = useState<string | null>(null);
+  const [resendBusy, setResendBusy] = useState(false);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const errorRef = useRef<HTMLDivElement>(null);
 
@@ -56,6 +60,19 @@ export function RequestAccessScreen({ onBackToSignIn }: RequestAccessScreenProps
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    const nextFieldErrors: Record<string, string> = {};
+
+    if (fullName.trim().length < 2) nextFieldErrors.fullName = "Full name is required (at least 2 characters).";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(workEmail.trim())) nextFieldErrors.workEmail = "Enter a valid organization work email address.";
+    if (organisationName.trim().length < 2) nextFieldErrors.organisationName = "Organisation name is required.";
+    if (jobTitle.trim().length < 2) nextFieldErrors.jobTitle = "Job title is required.";
+    if (country.trim().length < 2) nextFieldErrors.country = "Country is required.";
+
+    setFieldErrors(nextFieldErrors);
+    if (Object.keys(nextFieldErrors).length > 0) {
+      showError(Object.values(nextFieldErrors)[0]);
+      return;
+    }
 
     if (!consentPrivacy || !consentContact) {
       showError("Please confirm both privacy notice and pilot contact consent checkboxes before submitting.");
@@ -120,6 +137,25 @@ export function RequestAccessScreen({ onBackToSignIn }: RequestAccessScreenProps
       }
     } finally {
       setVerifyBusy(false);
+    }
+  };
+
+  const handleResendCode = async () => {
+    if (!workEmail.trim()) return;
+    setResendBusy(true);
+    setVerifyError(null);
+    setResendMessage(null);
+    try {
+      const res = await resendEmailVerification(workEmail.trim());
+      setResendMessage(res.message);
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setVerifyError(`${err.message} (Request ID: ${err.requestId})`);
+      } else {
+        setVerifyError(err instanceof Error ? err.message : "Could not resend verification code.");
+      }
+    } finally {
+      setResendBusy(false);
     }
   };
 
@@ -203,6 +239,11 @@ export function RequestAccessScreen({ onBackToSignIn }: RequestAccessScreenProps
                   <strong>Email Verified:</strong> {verifiedMessage}
                 </div>
               )}
+              {resendMessage && (
+                <div className="info-banner" role="status" style={{ background: "#F5F2F8", borderLeft: "4px solid #2B1B38", padding: "0.65rem 0.9rem" }}>
+                  {resendMessage}
+                </div>
+              )}
 
               <div>
                 <label htmlFor="ra-verify-code" className="context-label" style={{ display: "block", marginBottom: "0.3rem" }}>
@@ -228,11 +269,20 @@ export function RequestAccessScreen({ onBackToSignIn }: RequestAccessScreenProps
                 <button
                   type="button"
                   className="btn btn-secondary"
+                  disabled={resendBusy}
+                  onClick={() => void handleResendCode()}
+                >
+                  {resendBusy ? "Resending..." : "Resend Verification Code"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
                   onClick={() => {
                     setReceipt(null);
                     setVerifyCode("");
                     setVerifyError(null);
                     setVerifiedMessage(null);
+                    setResendMessage(null);
                   }}
                 >
                   Submit Another Request
@@ -269,8 +319,10 @@ export function RequestAccessScreen({ onBackToSignIn }: RequestAccessScreenProps
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   autoComplete="name"
+                  aria-invalid={Boolean(fieldErrors.fullName)}
                   required
                 />
+                {fieldErrors.fullName && <div className="auth-field-error">{fieldErrors.fullName}</div>}
               </div>
               <div>
                 <label htmlFor="ra-email" className="context-label" style={{ display: "block", marginBottom: "0.3rem" }}>
@@ -285,8 +337,10 @@ export function RequestAccessScreen({ onBackToSignIn }: RequestAccessScreenProps
                   onChange={(e) => setWorkEmail(e.target.value)}
                   autoComplete="email"
                   placeholder="name@organization.com"
+                  aria-invalid={Boolean(fieldErrors.workEmail)}
                   required
                 />
+                {fieldErrors.workEmail && <div className="auth-field-error">{fieldErrors.workEmail}</div>}
               </div>
             </div>
 

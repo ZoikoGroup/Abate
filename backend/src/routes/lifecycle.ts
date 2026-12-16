@@ -215,8 +215,20 @@ export function registerLifecycleRoutes(app: Express): void {
       const input = IssueEvidencePackageInput.parse(req.body ?? {});
 
       const out = await withTenant(who.tenantId, async (tx) => {
-        const hRes = await tx.q("SELECT * FROM hazard WHERE tenant_id = $1 LIMIT 1", [who.tenantId]);
-        const hazardId = input.hazardId || input.hazardIds?.[0] || (hRes.rows[0]?.id);
+        let hazardId = input.hazardId || input.hazardIds?.[0];
+        if (!hazardId) {
+          const hRes = await tx.q("SELECT * FROM hazard WHERE tenant_id = $1", [who.tenantId]);
+          const prRes = await tx.q("SELECT id, status FROM privacy_release WHERE tenant_id = $1", [who.tenantId]);
+          const releaseStatus = new Map<string, string>(
+            prRes.rows.map((r: any) => [String(r.id), String(r.status)])
+          );
+          const freshHazard = hRes.rows.find((h: any) => {
+            if (!h.originating_release_id) return true;
+            const st = releaseStatus.get(String(h.originating_release_id));
+            return !st || st === "RELEASED";
+          });
+          hazardId = freshHazard?.id || hRes.rows[0]?.id;
+        }
         if (!hazardId) {
           throw new AppError("NOT_FOUND", "No hazard available to generate evidence package.");
         }

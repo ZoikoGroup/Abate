@@ -7,6 +7,8 @@ import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { loadConfig } from "./config";
 import { recordRateLimitHit } from "./monitoring";
+import { readCookieFromHeader, SESSION_COOKIE_NAME } from "./oidc";
+import { appPool, checkPgHealth } from "./db/with-tenant";
 
 export type RateLimitTier = "default" | "ai" | "export" | "ingest";
 
@@ -76,8 +78,14 @@ export function classifyRateLimitTier(path: string): RateLimitTier {
 
 function extractActorHints(req: Request): { tenantId?: string; actorSubject?: string } {
   const auth = req.headers.authorization;
+  let rawToken: string | null = null;
   if (typeof auth === "string" && auth.startsWith("Bearer ")) {
-    const decoded = jwt.decode(auth.slice(7)) as Record<string, unknown> | null;
+    rawToken = auth.slice(7);
+  } else {
+    rawToken = readCookieFromHeader(req.headers.cookie, SESSION_COOKIE_NAME);
+  }
+  if (rawToken) {
+    const decoded = jwt.decode(rawToken) as Record<string, unknown> | null;
     if (decoded && typeof decoded === "object") {
       const tenantId = typeof decoded.tenant_id === "string" ? decoded.tenant_id : undefined;
       const actorSubject = typeof decoded.sub === "string" ? decoded.sub : undefined;
@@ -85,6 +93,42 @@ function extractActorHints(req: Request): { tenantId?: string; actorSubject?: st
     }
   }
   return {};
+}
+
+async function consumePgBucket(
+  key: string,
+  limit: number,
+  windowMs: number,
+  now: number
+): Promise<{ allowed: boolean; retryAfterSec: number } | null> {
+  if (limit <= 0 || !appPool) return null;
+  const usePg = await checkPgHealth().catch(() => false);
+  if (!usePg) return null;
+
+  const nowIso = new Date(now).toISOString();
+  const expiresIso = new Date(now + windowMs).toISOString();
+  try {
+    const res = await appPool.query(
+      `INSERT INTO rate_limit_bucket (bucket_key, window_start, hit_count, expires_at)
+       VALUES ($1, $2::timestamptz, 1, $3::timestamptz)
+       ON CONFLICT (bucket_key) DO UPDATE
+         SET window_start = CASE WHEN rate_limit_bucket.expires_at <= $2::timestamptz THEN $2::timestamptz ELSE rate_limit_bucket.window_start END,
+             hit_count = CASE WHEN rate_limit_bucket.expires_at <= $2::timestamptz THEN 1 ELSE rate_limit_bucket.hit_count + 1 END,
+             expires_at = CASE WHEN rate_limit_bucket.expires_at <= $2::timestamptz THEN $3::timestamptz ELSE rate_limit_bucket.expires_at END
+       RETURNING hit_count, expires_at`,
+      [key, nowIso, expiresIso]
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    const hitCount = Number(row.hit_count || 0);
+    if (hitCount > limit) {
+      const expMs = new Date(row.expires_at).getTime();
+      return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((expMs - now) / 1000)) };
+    }
+    return { allowed: true, retryAfterSec: 0 };
+  } catch {
+    return null;
+  }
 }
 
 function consumeBucket(key: string, limit: number, windowMs: number, now: number): { allowed: boolean; retryAfterSec: number } {
@@ -122,6 +166,32 @@ export function rateLimitMiddleware(req: Request, res: Response, next: NextFunct
   }
   if (!tenantId && !actorSubject && rl.ipDefaultPerMin > 0) {
     checks.push({ key: `ip:${req.ip || "unknown"}:${tier}`, limit: rl.ipDefaultPerMin });
+  }
+
+  const cfg = loadConfig();
+  const preferPgStore =
+    process.env.RATE_LIMIT_STORE === "pg" ||
+    (process.env.RATE_LIMIT_STORE !== "memory" && (cfg.appEnv === "staging" || cfg.appEnv === "production"));
+
+  if (preferPgStore) {
+    void (async () => {
+      for (const c of checks) {
+        const pgRes = await consumePgBucket(c.key, c.limit, rl.windowMs, now);
+        const resCheck = pgRes ?? consumeBucket(c.key, c.limit, rl.windowMs, now);
+        if (!resCheck.allowed) {
+          recordRateLimitHit();
+          res.setHeader("Retry-After", String(resCheck.retryAfterSec));
+          res.status(429).json({
+            code: "RATE_LIMITED",
+            message: "Too many requests. Slow down and retry.",
+            requestId: res.locals?.requestId
+          });
+          return;
+        }
+      }
+      next();
+    })();
+    return;
   }
 
   for (const c of checks) {

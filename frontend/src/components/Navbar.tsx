@@ -21,6 +21,7 @@ interface NavbarProps {
   token?: string | null;
   displayTimezone?: string | null;
   onNavigatePath?: (path: string) => void;
+  authPageMode?: boolean;
 }
 
 export function Navbar({
@@ -41,7 +42,8 @@ export function Navbar({
   activeTenantName = null,
   token = null,
   displayTimezone = null,
-  onNavigatePath
+  onNavigatePath,
+  authPageMode = false
 }: NavbarProps) {
   const currentTenant = PRESET_TENANTS.find(t => t.id === currentTenantId) || PRESET_TENANTS[0];
   const tenantOptions = availableTenants.length > 0
@@ -135,6 +137,7 @@ export function Navbar({
         </div>
       </div>
 
+      {!authPageMode && (
       <div className="header-context-bar">
         {devTokenEnabled ? (
           <>
@@ -207,6 +210,7 @@ export function Navbar({
           </>
         )}
       </div>
+      )}
     </header>
   );
 }

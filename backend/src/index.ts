@@ -834,37 +834,72 @@ app.get("/api/v2/releases/:id/export.csv", async (req: Request, res: Response) =
 
 
 
-// Trigger metric recomputation after correction (worker job)
+// Trigger metric recomputation after correction (transactional command with audit, outbox, and durable async_job)
 app.post("/api/v2/metrics/:id/recalculate", async (req: Request, res: Response) => {
   try {
     const who = await authenticate(getHeader(req, "authorization"));
     const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
     authorize(actor, "metric.recalculate", { tenantId: who.tenantId }, who.purpose);
 
-    const jobId = crypto.randomUUID();
-    let recalculatedCount = 0;
-    // In production, enqueued to worker; here marks the tenant's active releases of this metric SUPERSEDED
-    // and persists the job row durably in async_job (0087_async_jobs_and_role_policies.sql).
-    await withTenant(who.tenantId, async (tx) => {
-      const releases = (await tx.q("SELECT * FROM privacy_release")).rows
-        .filter((r: any) => r.metric_id === req.params.id && r.status === "RELEASED");
-      for (const r of releases) {
-        await tx.q("UPDATE privacy_release SET status = $1 WHERE id = $2", ["SUPERSEDED", r.id]);
-        recalculatedCount++;
+    const metricId = String(req.params.id);
+    const idempotencyKey =
+      getHeader(req, "idempotency-key") ||
+      getHeader(req, "x-idempotency-key") ||
+      `recalc-${metricId}-${crypto.randomUUID()}`;
+    const requestHash = computeRequestHash({ metricId, action: "metric.recalculate" });
+
+    const out = await runCommand({
+      tenantId: who.tenantId,
+      operation: "metric.recalculate",
+      idempotencyKey,
+      requestHash,
+      actor,
+      body: async (tx) => {
+        const jobId = crypto.randomUUID();
+        let recalculatedCount = 0;
+        const staleReleases = (await tx.q("SELECT * FROM privacy_release")).rows
+          .filter((r: any) => r.metric_id === metricId && r.status === "STALE");
+        for (const r of staleReleases) {
+          await tx.q("UPDATE privacy_release SET status = $1 WHERE id = $2", ["SUPERSEDED", r.id]);
+          recalculatedCount++;
+        }
+        await tx.q(
+          `INSERT INTO async_job (id, tenant_id, job_type, state, progress, result_summary, error_code)
+           VALUES ($1, $2, $3, 'COMPLETED', 100, $4, NULL)`,
+          [jobId, who.tenantId, "METRIC_RECALCULATION", JSON.stringify({ status: "SUCCESS", metricId, count: recalculatedCount })]
+        );
+        return {
+          result: {
+            jobId,
+            status: "QUEUED",
+            count: recalculatedCount,
+            message: "Recalculation job queued; stale snapshots and releases scheduled for supersession."
+          },
+          audit: {
+            purpose: who.purpose,
+            command: "metric.recalculate",
+            resourceType: "metric_definition",
+            resourceId: jobId,
+            resourceVersion: 1,
+            result: "SUCCESS",
+            evidenceRefs: [`metric/${metricId}`, `job/${jobId}`, `superseded:${recalculatedCount}`]
+          },
+          events: [
+            {
+              aggregate: "metric_recalculation",
+              aggregateId: jobId,
+              aggregateVersion: 1,
+              eventType: "metric.recalculation.requested",
+              schemaVersion: "v1.0",
+              purpose: who.purpose,
+              refs: [`metric/${metricId}`, `job/${jobId}`]
+            }
+          ]
+        };
       }
-      await tx.q(
-        `INSERT INTO async_job (id, tenant_id, job_type, state, progress, result_summary, error_code)
-         VALUES ($1, $2, $3, 'COMPLETED', 100, $4, NULL)`,
-        [jobId, who.tenantId, "METRIC_RECALCULATION", JSON.stringify({ status: "SUCCESS", count: recalculatedCount })]
-      );
     });
 
-    res.status(202).json({
-      jobId,
-      status: "QUEUED",
-      count: recalculatedCount,
-      message: "Recalculation job queued; affected snapshots and releases marked superseded."
-    });
+    res.status(202).json(out.body);
   } catch (err) {
     toErrorResponse(err, res);
   }

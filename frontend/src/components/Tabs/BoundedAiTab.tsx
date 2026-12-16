@@ -166,6 +166,14 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true }: B
   // Toggle kill switch
   const handleToggleKillSwitch = async (scope: string, currentActive: boolean) => {
     if (!token) return;
+    if (!devTokenEnabled) {
+      setFeedback({
+        type: "warning",
+        title: "Operations / Super Admin Required",
+        details: "Kill switches are controlled from the Super Admin or Operations Console in OIDC environments."
+      });
+      return;
+    }
     try {
       setLoading(true);
       setFeedback(null);

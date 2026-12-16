@@ -192,6 +192,7 @@ async function runDemoCycle() {
   console.log("  ✔ Control drafted in state PROPOSED and approved by authorized Risk Owner (v1, state: APPROVED)");
 
   console.log("Step 10. Attributable Implementation Evidence & Verification Plan (Phase 4)...");
+  let evalId = "";
   await withTenant(whoA.tenantId, async (tx) => {
     // Implementation receipt
     const receiptId = crypto.randomUUID();
@@ -202,7 +203,7 @@ async function runDemoCycle() {
     await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["IMPLEMENTED", controlId]);
 
     // Pin verification plan
-    const evalId = crypto.randomUUID();
+    evalId = crypto.randomUUID();
     await tx.q(
       "INSERT INTO evaluation (id, tenant_id, intervention_id, plan, baseline_release_id, post_release_id, adjacent_release_ids, series_break) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
       [evalId, whoA.tenantId, controlId, v1Plan, originatingReleaseId, null, [], false]
@@ -224,8 +225,8 @@ async function runDemoCycle() {
   await withTenant(whoA.tenantId, async (tx) => {
     // Conclude evaluation
     await tx.q(
-      "UPDATE evaluation SET outcome = $1, reviewer_id = $2, residual_risk = $3, concluded_at = $4 WHERE intervention_id = $5",
-      ["EFFECTIVE", actorA.principalId, "Residual boundary intrusion within acceptable threshold", new Date().toISOString(), controlId]
+      "UPDATE evaluation SET outcome = $1, reviewer_id = $2, residual_risk = $3, concluded_at = $4 WHERE id = $5",
+      ["EFFECTIVE", actorA.principalId, "Residual boundary intrusion within acceptable threshold", new Date().toISOString(), evalId]
     );
     await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["CLOSED", controlId]);
 
@@ -289,13 +290,26 @@ async function runDemoCycle() {
   console.log(`  ✔ Total audit events recorded in append-only log: ${memDb.auditEvents.length}\n`);
 
   console.log("Step 16. Bounded AI & Safe Action Execution (Phase 6)...");
+  const aiReleaseRes = await compileRelease(
+    whoA.tenantId,
+    {
+      metricId: "BOUNDARY_INTRUSION_SHARE",
+      metricVersion: 1,
+      cohortRef: "org:cohort-corporate-litigation",
+      periodStart: "2026-04-06T00:00:00.000Z",
+      periodEnd: "2026-05-04T00:00:00.000Z",
+      releaseClass: "CLASS_B" as const
+    },
+    members
+  );
+  const aiTargetReleaseId = aiReleaseRes.releaseId || originatingReleaseId;
   await withTenant(whoA.tenantId, async (tx) => {
-    // 16.1 Explain Release
+    // 16.1 Explain Release (grounded to a fresh RELEASED artifact after outbox drain)
     const aiRun = await runAiUseCase(tx, actorA, "explain_release", {
-      contextRefs: [{ type: "RELEASE", id: "00000000-0000-4000-a003-000000000001" }],
+      contextRefs: [{ type: "RELEASE", id: aiTargetReleaseId }],
       question: "Explain the boundary intrusion measurement."
     });
-    console.log(`  ✔ AI Explanation Generated: Run ID ${aiRun.id.slice(0, 8)}... | Status: ${aiRun.status}`);
+    console.log(`  ✔ AI Explanation Generated: Run ID ${aiRun.id.slice(0, 8)}... | Status: ${aiRun.status}${aiRun.validatorReport && !aiRun.validatorReport.ok ? ` (${aiRun.validatorReport.failureCode}: ${aiRun.validatorReport.details})` : ""}`);
     console.log(`  ✔ Grounded Claims: ${aiRun.output?.claims.length} claim(s), all cited to released IDs (no hallucinations)`);
 
     // 16.2 Accept AI Draft into Workflow
@@ -336,7 +350,7 @@ async function runDemoCycle() {
     return await evaluateOutcome(tx, actorA, {
       outcomeId: "WORKLOAD_SUSTAINABILITY",
       outcomeVersion: 1,
-      releaseId: originatingReleaseId,
+      releaseId: aiTargetReleaseId,
       interventionId: controlId,
       comparisonBasis: {
         method: "PRE_POST_INTERVENTION",
@@ -378,7 +392,7 @@ async function runDemoCycle() {
     const atBase = await advanceAssessment(tx, actorA, assm.id, "BASELINE", 1);
     const atDetect = await advanceAssessment(tx, actorA, assm.id, "DETECT", atBase.version, {
       to: "DETECT",
-      baselineReleaseIds: [originatingReleaseId]
+      baselineReleaseIds: [aiTargetReleaseId]
     });
     const atAttr = await advanceAssessment(tx, actorA, assm.id, "ATTRIBUTE", atDetect.version, {
       to: "ATTRIBUTE",

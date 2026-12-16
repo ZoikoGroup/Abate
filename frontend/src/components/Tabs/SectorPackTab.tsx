@@ -9,9 +9,12 @@ import {
   fetchSectorWorkItems,
   checkSectorFatigue,
   mapSectorWorkItem,
+  fetchSectorConsultations,
+  recordSectorConsultation,
   PRESET_TENANTS,
   type SectorWorkItemView,
   type SectorFatigueAssessmentView,
+  type SectorConsultationRecord,
   type TenantSectorProfile
 } from "../../api/client";
 import { getSectorUi, getSectorVocabulary, labelFor } from "../../utils/vocabulary";
@@ -60,8 +63,10 @@ export function SectorPackTab({ currentTenant, token, sectorProfile }: SectorPac
   // Unit filter
   const [filterUnit, setFilterUnit] = useState<string>("ALL");
 
-  // Accountable reviewer consultation gate (simulation, client-side only)
+  // Accountable reviewer consultation gate (persisted via /api/v2/sector/consultations with Forced RLS & audit)
   const [consultationSigned, setConsultationSigned] = useState<boolean>(false);
+  const [consultationSaving, setConsultationSaving] = useState<boolean>(false);
+  const [consultations, setConsultations] = useState<SectorConsultationRecord[]>([]);
   const [consultationSigner, setConsultationSigner] = useState<string>(ui.consultationSignerDefault);
   const [mitigationAction, setMitigationAction] = useState<string>(ui.consultationActions[0]?.value ?? "");
 
@@ -94,10 +99,14 @@ export function SectorPackTab({ currentTenant, token, sectorProfile }: SectorPac
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
-    void fetchSectorWorkItems(token)
-      .then((loaded) => {
+    void Promise.all([
+      fetchSectorWorkItems(token),
+      fetchSectorConsultations(token).catch(() => ({ items: [] }))
+    ])
+      .then(([loaded, consultRes]) => {
         if (cancelled) return;
         setItems(loaded);
+        setConsultations(consultRes.items || []);
         if (loaded.length > 0) {
           setSelected((prev) => prev || loaded[0]);
         }
@@ -180,13 +189,32 @@ export function SectorPackTab({ currentTenant, token, sectorProfile }: SectorPac
     }
   };
 
-  // Sign the consultation gate (simulation preview, client-side state only)
-  const handleSignConsultation = () => {
-    setConsultationSigned(true);
+  // Sign and persist the consultation gate attestation to backend (Forced RLS + append-only audit + outbox)
+  const handleSignConsultation = async () => {
+    if (!token || !selected || !fatigueAssessment || !consultationSigner.trim()) return;
+    setConsultationSaving(true);
     setErrorMsg(null);
-    setSuccessMsg(
-      `Simulation: Client-side ${ui.consultationSignerLabel} consultation preview signed by ${consultationSigner.trim()} (Action: ${mitigationAction}). Backend consultation persistence is not enabled in this preview.`
-    );
+    try {
+      const saved = await recordSectorConsultation(
+        {
+          workItemRef: selected.externalRef,
+          applicableGate: fatigueAssessment.applicableGate || "CONSULTATION_GATE",
+          signerName: consultationSigner.trim(),
+          mitigationAction
+        },
+        `consult-${selected.externalRef}-${crypto.randomUUID()}`,
+        token
+      );
+      setConsultationSigned(true);
+      setConsultations((prev) => [saved, ...prev]);
+      setSuccessMsg(
+        `${ui.consultationSignerLabel} consultation attestation recorded (${saved.id.slice(0, 8)}...) by ${saved.signerName} for action '${saved.mitigationAction}' and logged to the append-only audit trail.`
+      );
+    } catch (err: unknown) {
+      setErrorMsg(`Failed to persist consultation attestation: ${fmtSectorErr(err)}`);
+    } finally {
+      setConsultationSaving(false);
+    }
   };
 
   // Test neutral work-item translation, optionally with forbidden decoy fields injected
@@ -543,10 +571,10 @@ export function SectorPackTab({ currentTenant, token, sectorProfile }: SectorPac
                     <div style={{ borderTop: "1px solid #E2E8F0", paddingTop: "1rem", marginTop: "1rem" }}>
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", margin: "0 0 0.5rem 0" }}>
                         <h4 style={{ margin: 0, fontSize: "0.95rem" }}>{ui.consultationTitle}</h4>
-                        <span className="badge badge-secondary">Simulation</span>
+                        <span className="badge badge-success">Audited &amp; Persisted</span>
                       </div>
                       <p style={{ fontSize: "0.82rem", color: "#4A5568" }}>
-                        Simulation preview: demonstrates the formal sign-off workflow for the {ui.consultationSignerLabel.toLowerCase()} (client-side state only).
+                        Record formal workload mitigation sign-off by the {ui.consultationSignerLabel.toLowerCase()}. Persisted under tenant Forced RLS with append-only audit logging.
                       </p>
 
                       <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginBottom: "0.75rem" }}>
@@ -577,11 +605,28 @@ export function SectorPackTab({ currentTenant, token, sectorProfile }: SectorPac
                         type="button"
                         className="btn btn-primary"
                         style={{ width: "100%" }}
-                        disabled={consultationSigned || consultationSigner.trim().length === 0}
-                        onClick={handleSignConsultation}
+                        disabled={consultationSaving || consultationSigned || consultationSigner.trim().length === 0}
+                        onClick={() => void handleSignConsultation()}
                       >
-                        {consultationSigned ? "✔ Simulation Consultation Preview Signed" : `✍ Sign ${ui.consultationSignerLabel} Consultation Gate (Simulation)`}
+                        {consultationSaving
+                          ? "Recording Attestation..."
+                          : consultationSigned
+                            ? "✔ Consultation Attestation Recorded"
+                            : `✍ Sign & Record ${ui.consultationSignerLabel} Consultation Gate`}
                       </button>
+
+                      {consultations.length > 0 && (
+                        <div style={{ marginTop: "0.85rem", fontSize: "0.8rem" }}>
+                          <strong>Recorded Consultations ({consultations.length}):</strong>
+                          <ul style={{ margin: "0.35rem 0 0", paddingLeft: "1.1rem", display: "grid", gap: "0.25rem" }}>
+                            {consultations.slice(0, 5).map((c) => (
+                              <li key={c.id}>
+                                <code>{c.workItemRef}</code> — {c.signerName} ({c.mitigationAction})
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

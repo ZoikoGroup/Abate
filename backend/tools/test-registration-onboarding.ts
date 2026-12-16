@@ -890,6 +890,113 @@ async function main() {
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // TEST 16: Resend email verification rotates code, invalidates prior token, and stays non-enumerating
+  // ---------------------------------------------------------------------------
+  await runTest("Test 16: POST /api/v2/public/email-verification/resend rotates code and prevents email enumeration", async () => {
+    const resendEmail = `resend-${uniq}@enterprise-law.example`;
+    const reqRes = await expressCall("POST", "/api/v2/public/access-requests", {
+      idempotencyKey: `resend-init-${uniq}`,
+      headers: { "x-abate-test-echo-token": "1" },
+      body: {
+        fullName: "Resend Tester",
+        workEmail: resendEmail,
+        organisationName: "Resend Legal LLP",
+        jobTitle: "Risk Lead",
+        sizeBand: "50-249",
+        sectorInterest: "LEGAL",
+        country: "United Kingdom",
+        regionInterest: "eu-west-2",
+        consentPrivacy: true,
+        consentContact: true,
+        noEmployeeDataConfirmed: true
+      }
+    });
+    assert.strictEqual(reqRes.status, 202);
+    const firstTok = String(reqRes.headers["x-abate-dev-verify-token"] || "");
+    assert.ok(firstTok.length >= 20, "Initial verification token should be issued in test mode");
+
+    // Resend for known pending request -> 202 + rotated token
+    const resendKnown = await expressCall("POST", "/api/v2/public/email-verification/resend", {
+      headers: { "x-abate-test-echo-token": "1" },
+      body: { workEmail: resendEmail }
+    });
+    assert.strictEqual(resendKnown.status, 202);
+    const secondTok = String(resendKnown.headers["x-abate-dev-verify-token"] || "");
+    assert.ok(secondTok.length >= 20 && secondTok !== firstTok, "Resend must issue a fresh rotated verification token");
+
+    // Resend for unknown email -> identical 202 message (non-enumerating)
+    const resendUnknown = await expressCall("POST", "/api/v2/public/email-verification/resend", {
+      body: { workEmail: `unknown-${uniq}@nowhere.example` }
+    });
+    assert.strictEqual(resendUnknown.status, 202);
+    assert.strictEqual(resendUnknown.body.message, resendKnown.body.message);
+
+    // Prior token is now expired/invalidated -> 409 CONFLICT
+    const useOld = await expressCall("POST", "/api/v2/public/email-verification/confirm", {
+      body: { token: firstTok }
+    });
+    assert.strictEqual(useOld.status, 409, "Rotated-out prior verification token must be refused");
+
+    // Fresh rotated token succeeds -> 200 VERIFIED
+    const useNew = await expressCall("POST", "/api/v2/public/email-verification/confirm", {
+      body: { token: secondTok }
+    });
+    assert.strictEqual(useNew.status, 200);
+    assert.strictEqual(useNew.body.verified, true);
+  });
+
+  // ---------------------------------------------------------------------------
+  // TEST 17: Public inquiry intake & Platform Admin listing (no raw email exposure)
+  // ---------------------------------------------------------------------------
+  await runTest("Test 17: POST /api/v2/public/inquiries persists via public intake and GET /api/v2/admin/inquiries masks email", async () => {
+    const rawEmail = `counsel-${uniq}@firm.example`;
+    const badRes = await expressCall("POST", "/api/v2/public/inquiries", {
+      body: {
+        sourcePath: "/contact",
+        category: "CONTACT",
+        email: rawEmail,
+        notes: "Short",
+        noEmployeeDataConfirmed: false
+      }
+    });
+    assert.strictEqual(badRes.status, 400, "Inquiry without noEmployeeDataConfirmed=true must fail validation");
+
+    const okRes = await expressCall("POST", "/api/v2/public/inquiries", {
+      idempotencyKey: `inq-${uniq}`,
+      body: {
+        sourcePath: "/security/review-request",
+        category: "SECURITY_REVIEW",
+        email: rawEmail,
+        organizationName: "Audit Firm LLP",
+        notes: "Requesting architecture security dossier review for procurement.",
+        noEmployeeDataConfirmed: true
+      }
+    });
+    assert.strictEqual(okRes.status, 202);
+    assert.strictEqual(okRes.body.status, "RECEIVED");
+    assert.strictEqual(okRes.body.category, "SECURITY_REVIEW");
+
+    const adminTokRes = await expressCall("POST", "/api/v2/auth/super-admin-token", {
+      body: { operator: "superadmin@zoikoabate.dev", stepUp: true }
+    });
+    assert.strictEqual(adminTokRes.status, 200);
+    const listRes = await expressCall("GET", "/api/v2/admin/inquiries", {
+      token: adminTokRes.body.token
+    });
+    assert.strictEqual(listRes.status, 200);
+    const found = (listRes.body.items || []).find((i: any) => i.id === okRes.body.id);
+    assert.ok(found, "Persisted inquiry must be visible to Platform Admin");
+    assert.ok(found.maskedEmail && !String(found.maskedEmail).includes(rawEmail), "Admin listing must mask inquiry email");
+
+    const reviewRes = await expressCall("POST", `/api/v2/admin/inquiries/${okRes.body.id}/status`, {
+      token: adminTokRes.body.token,
+      body: { status: "REVIEWED", reason: "Security team reviewed procurement dossier request" }
+    });
+    assert.strictEqual(reviewRes.status, 200);
+    assert.strictEqual(reviewRes.body.status, "REVIEWED");
+  });
+
   assert.strictEqual(passed, total);
   console.log(`\n\x1b[32m[SUCCESS] All ${passed}/${total} Registration & Onboarding Security tests PASSED.\x1b[0m\n`);
 }

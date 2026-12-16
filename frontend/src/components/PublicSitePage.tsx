@@ -2,8 +2,18 @@
 // Accessible public architecture & consultation portal covering ZAB-WEB-URL-001 Sections 01–13 & /participate.
 import React, { useState, type FormEvent } from "react";
 import { PUBLIC_PAGE_CATALOG, type PublicPageEntry } from "../routing/urlArchitecture";
+import { submitPublicInquiry, ApiError, type PublicInquiryPayload } from "../api/client";
 import { PlaneBadge } from "./PlaneBadge";
 import { CookieConsentModal } from "./CookieConsentModal";
+
+function resolveInquiryCategory(path: string, kind?: string): PublicInquiryPayload["category"] {
+  if (kind === "participate" || path.startsWith("/participate")) return "CONSULTATION";
+  if (path.includes("data-rights")) return "DATA_RIGHTS";
+  if (path.includes("security")) return "SECURITY_REVIEW";
+  if (path.includes("support")) return "SUPPORT";
+  if (path.includes("contact") || path.includes("pilot")) return "CONTACT";
+  return "OTHER";
+}
 
 export interface PublicSitePageProps {
   page: PublicPageEntry;
@@ -42,6 +52,7 @@ export function PublicSitePage({ page, onNavigate }: PublicSitePageProps) {
   const [notes, setNotes] = useState("");
   const [noEmployeeData, setNoEmployeeData] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [lastPath, setLastPath] = useState(page.path);
 
   if (lastPath !== page.path) {
@@ -51,6 +62,7 @@ export function PublicSitePage({ page, onNavigate }: PublicSitePageProps) {
     setNotes("");
     setNoEmployeeData(false);
     setFormError(null);
+    setSubmitting(false);
   }
 
   const handleNavClick = (e: React.MouseEvent<HTMLAnchorElement>, target: string) => {
@@ -58,14 +70,41 @@ export function PublicSitePage({ page, onNavigate }: PublicSitePageProps) {
     onNavigate(target);
   };
 
-  const handleFormSubmit = (e: FormEvent) => {
+  const handleFormSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!noEmployeeData) {
       setFormError("Please confirm that no raw employee personal data or confidential client material is included.");
       return;
     }
+    if (notes.trim().length < 5) {
+      setFormError("Please provide at least 5 characters of safe metadata details.");
+      return;
+    }
     setFormError(null);
-    onNavigate(page.confirmationTarget || "/contact/confirmation");
+    setSubmitting(true);
+    try {
+      const idempotencyKey = `inquiry-${crypto.randomUUID()}`;
+      await submitPublicInquiry(
+        {
+          sourcePath: page.path,
+          category: resolveInquiryCategory(page.path, page.kind),
+          ...(page.kind === "form" && email.trim() ? { email: email.trim() } : {}),
+          ...(page.kind === "form" && orgName.trim() ? { organizationName: orgName.trim() } : {}),
+          notes: notes.trim(),
+          noEmployeeDataConfirmed: true
+        },
+        idempotencyKey
+      );
+      onNavigate(page.confirmationTarget || "/contact/confirmation");
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setFormError(`${err.message}${err.requestId ? ` (Request ID: ${err.requestId})` : ""}`);
+      } else {
+        setFormError(err instanceof Error ? err.message : "Could not submit form. Please try again.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const groupedSitemap = page.kind === "sitemap"
@@ -185,7 +224,7 @@ export function PublicSitePage({ page, onNavigate }: PublicSitePageProps) {
           )}
 
           {(page.kind === "form" || page.kind === "participate") && (
-            <form onSubmit={handleFormSubmit} style={{ marginTop: "1.5rem", display: "grid", gap: "0.85rem", maxWidth: "560px" }}>
+            <form onSubmit={(e) => void handleFormSubmit(e)} style={{ marginTop: "1.5rem", display: "grid", gap: "0.85rem", maxWidth: "560px" }}>
               {page.kind === "form" && (
                 <>
                   <div>
@@ -251,8 +290,8 @@ export function PublicSitePage({ page, onNavigate }: PublicSitePageProps) {
               )}
 
               <div>
-                <button type="submit" className="btn btn-primary">
-                  Submit
+                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                  {submitting ? "Submitting..." : "Submit"}
                 </button>
               </div>
             </form>
