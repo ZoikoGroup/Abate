@@ -228,7 +228,7 @@ function assertEnableableSectorPack(sectorKey: string) {
   return pack;
 }
 
-async function recordPlatformAudit(
+export async function recordPlatformAudit(
   tx: { q: (sql: string, params?: any[]) => Promise<any> },
   args: {
     operator: string;

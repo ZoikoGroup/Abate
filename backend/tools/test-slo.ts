@@ -6,6 +6,9 @@ import crypto from "node:crypto";
 import { AddressInfo } from "node:net";
 import { app } from "../src/index";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
+import { createSuperAdminToken } from "../src/domains/support";
+import { revokeAdminSession } from "../src/platform/session-store";
+import { withPlatformAdmin } from "../src/platform/db/with-tenant";
 
 console.log("\x1b[36m=== Abate Task Runner: test-slo (B8 SLO & Support Gates) ===\x1b[0m");
 
@@ -154,14 +157,39 @@ async function run() {
   });
 
   await check("Kill switches: only a support operator can read or flip them; tenants get a read-only view", async () => {
-    const flip = (token?: string) => call("/api/v2/ops/kill-switches", { method: "POST", ...(token ? { token } : {}), body: JSON.stringify({ scope: "use_case:explain_release", active: false }) });
+    const reason = `SLO gate re-enable check ${crypto.randomUUID()}`;
+    const flip = (token?: string, body: Record<string, unknown> = { scope: "use_case:explain_release", active: false, reason }) =>
+      call("/api/v2/ops/kill-switches", { method: "POST", ...(token ? { token } : {}), body: JSON.stringify(body) });
     assert.strictEqual((await flip()).status, 401, "Unauthenticated callers must not change global AI state");
     assert.strictEqual((await flip(tenantToken)).status, 401, "Tenant tokens must not change global AI state");
+    const noReason = await flip(supportToken, { scope: "use_case:explain_release", active: false });
+    assert.strictEqual(noReason.status, 400, "The ops plane must refuse a kill-switch change without a reason");
     const bySupport = await flip(supportToken);
     assert.strictEqual(bySupport.status, 200);
     assert.strictEqual((await readJson(bySupport)).changed_by, "ops.slo-gate", "The operator is recorded");
+    const audited = await withPlatformAdmin(async (tx) =>
+      (await tx.q("SELECT operator, action, target_id, reason FROM platform_audit_event WHERE reason = $1", [reason])).rows
+    ).then(rows => rows.filter((r: any) => r.reason === reason)); // the memory store ignores the WHERE clause
+    assert.strictEqual(audited.length, 1, "Every ops kill-switch change must be written to the platform audit log");
+    assert.strictEqual(audited[0].operator, "ops.slo-gate");
+    assert.strictEqual(audited[0].action, "ops.kill_switch.deactivate");
+    assert.strictEqual(audited[0].target_id, "use_case:explain_release");
     assert.strictEqual((await call("/api/v2/ops/kill-switches")).status, 401);
     assert.strictEqual((await call("/api/v2/ai/kill-switches", { token: tenantToken })).status, 200);
+  });
+
+  await check("Revocation: a logged-out platform operator session is refused on the ops plane, not only /admin", async () => {
+    const sessionId = crypto.randomUUID();
+    const adminToken = createSuperAdminToken({ operator: "ops.revoked-admin", sessionId, stepUpAt: Math.floor(Date.now() / 1000) });
+    assert.strictEqual((await call("/api/v2/ops/kill-switches", { token: adminToken })).status, 200, "A live session works before logout");
+    await revokeAdminSession(sessionId, "ADMIN_LOGOUT");
+    assert.strictEqual((await call("/api/v2/ops/kill-switches", { token: adminToken })).status, 401);
+    const flipAfterLogout = await call("/api/v2/ops/kill-switches", {
+      method: "POST",
+      token: adminToken,
+      body: JSON.stringify({ scope: "all_ai", active: false, reason: "Attempt after logout" })
+    });
+    assert.strictEqual(flipAfterLogout.status, 401, "A revoked session must not change global AI state");
   });
 
   await check("Membership: a valid token for a subject with no membership is refused on every Phase 6 route", async () => {

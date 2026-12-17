@@ -227,6 +227,23 @@ async function run() {
     const rs256SupportJwt = jwt.sign(
       {
         sub: "ops.pilot-oncall",
+        scope: "platform-support",
+        amr: ["mfa"]
+      },
+      key1.privateKey,
+      {
+        algorithm: "RS256",
+        keyid: key1.kid,
+        issuer: pilotCfg.authIssuer,
+        audience: `${pilotCfg.authAudience}:support`,
+        expiresIn: "15m"
+      }
+    );
+
+    // Same operator, but the IdP did not assert MFA: must be refused on the ops plane.
+    const rs256SupportNoMfaJwt = jwt.sign(
+      {
+        sub: "ops.pilot-oncall",
         scope: "platform-support"
       },
       key1.privateKey,
@@ -426,6 +443,10 @@ async function run() {
         }
         assert.ok(typeof alert.oncallRoute === "string" && alert.oncallRoute.startsWith("oncall-"));
       }
+
+      // Support OIDC token without an MFA assertion is refused on the ops plane
+      const opsNoMfa = await callApp("GET", "/api/v2/ops/alerts", { token: rs256SupportNoMfaJwt });
+      assert.strictEqual(opsNoMfa.status, 401, "OIDC support access must require IdP-asserted MFA");
 
       // Support OIDC token still cannot access tenant routes (B8)
       const supTenantAttempt = await callApp("GET", "/api/v2/organizations", { token: rs256SupportJwt });

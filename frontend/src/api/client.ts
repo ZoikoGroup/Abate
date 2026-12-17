@@ -2411,10 +2411,13 @@ export interface AiQuotaUseCaseStatus {
   modelRef: string;
   enabled: boolean;
   monthlyBudgetMinor: number;
-  spentMinor: number;
-  remainingMinor: number;
+  /** null on the ops plane, which never reads tenant spend (spendVisibility: "TENANT_ONLY"). */
+  spentMinor: number | null;
+  remainingMinor: number | null;
   estimatedRunCostMinor: number;
-  remainingRunsEst: number;
+  remainingRunsEst: number | null;
+  spendVisibility?: "TENANT_ONLY";
+  maxRunsPerWindowEst?: number;
   windowStart: string;
   resetAt: string;
   killSwitchActive: boolean;
