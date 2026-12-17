@@ -307,6 +307,11 @@ export function CohortAnalyticsTab({
           title="Deterministic Cohort Measurement & Privacy Release"
           description="Compile privacy-gated cohort indicators, inspect immutable metric definitions, and look up released artifacts without ever reading protected tables."
           badge={<Badge tone="aubergine">S04 / S06</Badge>}
+          actions={
+            <span className="ds-badge ds-badge--neutral" data-testid="sector-vocab-pill">
+              Scope: {vocab.unit} &bull; {vocab.demandWindow}
+            </span>
+          }
         />
       </Card>
 

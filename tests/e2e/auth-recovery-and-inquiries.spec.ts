@@ -39,7 +39,7 @@ test.describe("Enterprise Auth Recovery, Email Verification & Public Inquiry Wor
     // Test non-enumerating resend verification code (202 Accepted)
     await page.locator("#resend-work-email").fill("governance-lead@enterprise-firm.example");
     await page.getByRole("button", { name: /Resend Verification Code/i }).click();
-    await expect(page.getByRole("status")).toContainText(/If a pending pilot access request exists/i);
+    await expect(page.getByRole("status").filter({ hasText: /If a pending pilot access request exists/i })).toBeVisible();
   });
 
   test("public security review inquiry persists to backend and can be reviewed in Super Admin Console", async ({ page }) => {

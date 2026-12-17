@@ -70,6 +70,7 @@ export function IngestionTab({
   const [workFacts, setWorkFacts] = useState<WorkFact[]>([]);
   const [corrections, setCorrections] = useState<LateCorrectionRecord[]>([]);
   const [lastSentBatch, setLastSentBatch] = useState<ZoikoTimeBatchPayload | null>(null);
+  const [prevTenantId, setPrevTenantId] = useState(currentTenant.id);
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [confirmDisconnectConn, setConfirmDisconnectConn] = useState<Connection | null>(null);
@@ -108,12 +109,16 @@ export function IngestionTab({
     }
   }, [token]);
 
+  if (prevTenantId !== currentTenant.id) {
+    setPrevTenantId(currentTenant.id);
+    setLastSentBatch(null);
+  }
+
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
     void (async () => {
       if (!cancelled) {
-        setLastSentBatch(null);
         await loadData();
       }
     })();
@@ -299,6 +304,48 @@ export function IngestionTab({
     }
   };
 
+  const handleSendRevisionCorrection = async () => {
+    if (!token || !activeZoikoConn) {
+      setFeedback({ type: "warning", title: "No Active ZoikoTime Connection", message: "Ensure an ACTIVE ZoikoTime connection exists before appending Revision 2." });
+      return;
+    }
+    const targetRecordId = lastSentBatch?.items[0]?.recordId || workFacts[0]?.source_record_id || `rec-rev-${crypto.randomUUID().slice(0, 8)}`;
+    const batchId = `batch-rev2-${crypto.randomUUID().slice(0, 8)}`;
+    setActionLoading("batch-rev2");
+    setFeedback(null);
+    try {
+      const receipt = await submitZoikoBatch(
+        {
+          connectionId: activeZoikoConn.id,
+          batchId,
+          items: [
+            {
+              recordId: targetRecordId,
+              revision: 2,
+              subjectRef: `synth-${vocab.unit.toLowerCase().replace(/\s+/g, "-")}-01`,
+              startUtc: "2026-03-10T09:00:00Z",
+              endUtc: "2026-03-10T18:00:00Z",
+              workTz: "Europe/London",
+              kind: "WORK"
+            }
+          ]
+        },
+        token
+      );
+      setFeedback({
+        type: "success",
+        title: "Revision 2 Appended to Ledger",
+        message: `Batch ${receipt.batch_id || batchId}: appended revision 2 for ${targetRecordId} without mutating revision 1.`
+      });
+      await loadData();
+      onRefresh();
+    } catch (err: unknown) {
+      setFeedback({ type: "error", title: "Revision 2 Failed", message: withReqId(err, "Unable to append revision 2 correction.") });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   const staleCount = connections.filter((c) => c.health === "STALE" || c.health === "DELAYED").length;
   const staleCorrCount = corrections.filter((c) => c.status === "STALE_MARKED").length;
 
@@ -398,6 +445,14 @@ export function IngestionTab({
                   onClick={() => void handleSendDecoyBatch()}
                 >
                   {actionLoading === "decoy-batch" ? "Testing..." : "Send Surveillance Decoy"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={!activeZoikoConn || actionLoading !== null}
+                  onClick={() => void handleSendRevisionCorrection()}
+                >
+                  {actionLoading === "batch-rev2" ? "Appending..." : "Send Revision 2"}
                 </button>
               </div>
             </Card>

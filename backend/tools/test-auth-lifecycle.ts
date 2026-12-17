@@ -608,7 +608,8 @@ async function main() {
       // 4. Cannot extend past absolute_expires_at (and normal refresh keeps absolute_expires_at unchanged)
       const absAfterRefresh = await withTenant(newTenantId, async (tx) => {
         const r = await tx.q(`SELECT absolute_expires_at FROM auth_session WHERE id = $1`, [sessionId]);
-        return String(r.rows[0]?.absolute_expires_at || "");
+        const raw = r.rows[0]?.absolute_expires_at;
+        return raw instanceof Date ? raw.toISOString() : String(raw || "");
       });
       assert.strictEqual(new Date(absAfterRefresh).getTime(), new Date(origAbs).getTime(), "Refresh must not extend absolute_expires_at");
 
