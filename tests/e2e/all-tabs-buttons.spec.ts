@@ -110,38 +110,43 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
 
     const regRes = page.waitForResponse(r => r.url().includes("/api/v2/connections") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Register Connection/i }).click();
-    expect([200, 201]).toContain((await regRes).status());
+    const regHttpRes = await regRes;
+    expect([200, 201]).toContain(regHttpRes.status());
+    const createdConn = (await regHttpRes.json()) as { id: string };
     await expect(page.getByText(/Source Connection Registered/i)).toBeVisible();
 
+    const targetRow = page.locator("table tbody tr", { hasText: createdConn.id.slice(0, 8) });
+    await expect(targetRow).toBeVisible();
+
     const pauseRes = page.waitForResponse(r => r.url().includes("/pause") && r.request().method() === "POST");
-    await page.getByRole("button", { name: "Pause", exact: true }).last().click();
+    await targetRow.getByRole("button", { name: "Pause", exact: true }).click();
     expect((await pauseRes).status()).toBe(200);
     await expect(page.getByText(/Connection PAUSED/i)).toBeVisible();
 
     const resumeRes = page.waitForResponse(r => r.url().includes("/resume") && r.request().method() === "POST");
-    await page.getByRole("button", { name: "Resume", exact: true }).last().click();
+    await targetRow.getByRole("button", { name: "Resume", exact: true }).click();
     expect((await resumeRes).status()).toBe(200);
     await expect(page.getByText(/Connection RESUMED/i)).toBeVisible();
 
     const suspendRes = page.waitForResponse(r => r.url().includes("/suspend") && r.request().method() === "POST");
-    await page.getByRole("button", { name: "Suspend", exact: true }).last().click();
+    await targetRow.getByRole("button", { name: "Suspend", exact: true }).click();
     expect((await suspendRes).status()).toBe(200);
     await expect(page.getByText(/Connection SUSPENDED/i)).toBeVisible();
-    await expect(page.locator("table tbody tr").last().getByText("Suspended", { exact: true })).toBeVisible();
+    await expect(targetRow.getByText("Suspended", { exact: true })).toBeVisible();
 
     // Reversible Suspend -> Resume
     const resumeAfterSuspend = page.waitForResponse(r => r.url().includes("/resume") && r.request().method() === "POST");
-    await page.getByRole("button", { name: "Resume", exact: true }).last().click();
+    await targetRow.getByRole("button", { name: "Resume", exact: true }).click();
     expect((await resumeAfterSuspend).status()).toBe(200);
-    await expect(page.locator("table tbody tr").last().getByText(/^(Resumed|Active)$/)).toBeVisible();
+    await expect(targetRow.getByText(/^(Resumed|Active)$/)).toBeVisible();
 
     // Terminal Disconnect permanently with confirmation dialog
-    await page.getByRole("button", { name: "Disconnect", exact: true }).last().click();
+    await targetRow.getByRole("button", { name: "Disconnect", exact: true }).click();
     const disconnectRes = page.waitForResponse(r => r.url().includes("/disconnect") && r.request().method() === "POST");
     await page.getByRole("button", { name: "Confirm Permanent Disconnect", exact: true }).click();
     expect((await disconnectRes).status()).toBe(200);
     await expect(page.getByText(/Connection DISCONNECTED/i)).toBeVisible();
-    await expect(page.locator("table tbody tr").last().getByText("Disconnected", { exact: true })).toBeVisible();
+    await expect(targetRow.getByText("Disconnected", { exact: true })).toBeVisible();
   });
 
   test("Cohort Analytics & Privacy (Phase 3) tab: every reconstruction attack, query, CSV & recalc works", async ({ page }) => {
@@ -440,7 +445,7 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     }
 
     // Register AI Profile
-    const regAi =page.waitForResponse(r => r.url().endsWith("/api/v2/ai-changes") && r.request().method() === "POST");
+    const regAi = page.waitForResponse(r => r.url().endsWith("/api/v2/ai-changes") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Register AI Profile/i }).click();
     expect((await regAi).status()).toBe(201);
     await expect(page.getByText(/AI CHANGE PROFILE & ASSESSMENT REGISTERED/i)).toBeVisible();

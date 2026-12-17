@@ -77,7 +77,7 @@ export async function listConnections(args: {
   authorize(args.actor, "connection.read");
 
   return withTenant(args.who.tenantId, async (tx) => {
-    const res = await tx.q(`SELECT * FROM connection`);
+    const res = await tx.q(`SELECT * FROM connection ORDER BY id ASC`);
     const now = new Date();
 
     return res.rows.map(row => enrichConnectionRow(row, now));
