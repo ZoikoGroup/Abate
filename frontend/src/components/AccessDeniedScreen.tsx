@@ -1,5 +1,7 @@
 // frontend/src/components/AccessDeniedScreen.tsx
 // Uniform safe access-denied view that never reveals whether a tenant or resource exists.
+import { Badge } from "./ui";
+
 interface AccessDeniedScreenProps {
   reason?: string | null;
   requestId?: string | null;
@@ -14,51 +16,65 @@ export function AccessDeniedScreen({
   onRequestDemo
 }: AccessDeniedScreenProps) {
   return (
-    <main className="main-content" style={{ maxWidth: 640, margin: "2.5rem auto" }}>
-      <section className="card" aria-labelledby="access-denied-heading" role="region">
-        <div style={{ marginBottom: "1rem" }}>
-          <span className="badge badge-coral">ACCESS DENIED</span>
-          <h1 id="access-denied-heading" style={{ color: "#2B1B38", margin: "0.5rem 0 0.35rem" }}>
-            Workspace Access Unavailable
-          </h1>
-          <p style={{ margin: 0, color: "#2F343A", lineHeight: 1.6 }}>
-            {reason ||
-              "Access to the requested workspace cannot be granted. Your account may not have an active membership or may require an invitation from your Tenant Administrator."}
-          </p>
-          {requestId && (
-            <p className="monospace" style={{ marginTop: "0.5rem", fontSize: "0.8rem", color: "#475569" }}>
-              Support Reference (X-Request-Id): {requestId}
+    <main className="auth-page-wrapper" id="content">
+      <div className="auth-split-grid">
+        <aside className="auth-brand-aside" aria-label="Access Control Policy">
+          <div>
+            <span className="auth-aside-eyebrow">ACCESS CONTROL</span>
+            <h2 className="auth-aside-title">Uniform, non-enumerating responses</h2>
+            <p className="auth-aside-lead">
+              For tenant isolation and security, Zoiko Abate returns the same safe response whether a membership is missing, expired, or outside your authorized scope.
             </p>
-          )}
-        </div>
+          </div>
+          <ul className="auth-pillar-list">
+            <li className="auth-pillar-item">
+              <strong>Fail-Closed Authorization</strong>
+              <span>Every route and navigation item requires an explicit active grant from the server.</span>
+            </li>
+            <li className="auth-pillar-item">
+              <strong>Invitation-Only Onboarding</strong>
+              <span>Contact your Tenant Administrator to request a role grant or workspace invitation.</span>
+            </li>
+          </ul>
+          <div className="auth-aside-footer">
+            <span>Zoiko Abate Identity Perimeter</span>
+          </div>
+        </aside>
 
-        <div
-          role="note"
-          style={{
-            background: "#F5F2F8",
-            borderLeft: "4px solid #2B1B38",
-            padding: "0.75rem 1rem",
-            borderRadius: 4,
-            fontSize: "0.875rem",
-            color: "#2F343A",
-            marginBottom: "1.25rem"
-          }}
-        >
-          For tenant isolation and security, Zoiko Abate returns a uniform message whenever a workspace membership is missing,
-          expired, or outside your authorized scope.
-        </div>
+        <section className="auth-card-panel" aria-labelledby="access-denied-heading" role="region">
+          <div>
+            <Badge tone="coral" className="badge-coral">ACCESS DENIED</Badge>
+            <h1 id="access-denied-heading" className="ds-auth-heading" style={{ marginTop: "0.65rem" }}>
+              Workspace Access Unavailable
+            </h1>
+            <p className="ds-auth-lead">
+              {reason ||
+                "Access to the requested workspace cannot be granted. Your account may not have an active membership or may require an invitation from your Tenant Administrator."}
+            </p>
+            {requestId && (
+              <p className="monospace" style={{ marginTop: "0.6rem", fontSize: "0.8rem", color: "var(--ds-ink-600)" }}>
+                Support Reference (X-Request-Id): {requestId}
+              </p>
+            )}
+          </div>
 
-        <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
-          <button type="button" className="btn btn-primary" onClick={onReturnToSignIn}>
-            Return to Sign In
-          </button>
-          {onRequestDemo && (
-            <button type="button" className="btn btn-secondary" onClick={onRequestDemo}>
-              Request a Pilot Demo
+          <div role="note" className="ds-auth-callout">
+            For tenant isolation and security, Zoiko Abate returns a uniform message whenever a workspace membership is missing,
+            expired, or outside your authorized scope.
+          </div>
+
+          <div className="ds-auth-actions">
+            <button type="button" className="btn btn-primary" onClick={onReturnToSignIn}>
+              Return to Sign In
             </button>
-          )}
-        </div>
-      </section>
+            {onRequestDemo && (
+              <button type="button" className="btn btn-secondary" onClick={onRequestDemo}>
+                Request a Pilot Demo
+              </button>
+            )}
+          </div>
+        </section>
+      </div>
     </main>
   );
 }

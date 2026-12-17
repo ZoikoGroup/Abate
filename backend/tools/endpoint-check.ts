@@ -434,7 +434,10 @@ async function runEndpointChecks() {
   {
     // A job exists only if something created it: recalculate returns a real job id, and unknown ids are 404
     // (this endpoint used to answer 200 COMPLETED/SUCCESS for any string)
-    const resRecalc = await callApp("POST", "/api/v2/metrics/BOUNDARY_INTRUSION_SHARE/recalculate", { token: tokenA });
+    const resRecalc = await callApp("POST", "/api/v2/metrics/BOUNDARY_INTRUSION_SHARE/recalculate", {
+      token: tokenA,
+      headers: { "idempotency-key": `endpoint-check-recalc-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` }
+    });
     const jobId = resRecalc.body?.jobId;
     const resJob = await callApp("GET", `/api/v2/jobs/${jobId}`, { token: tokenA });
     addResult(

@@ -34,6 +34,7 @@ import {
 import { getSectorUi, getSectorVocabulary, isSectorPackActive, labelFor } from "../../utils/vocabulary";
 import { StateView } from "../StateView";
 import { CorrectionBanner } from "../CorrectionBanner";
+import { Badge, Card, PageHeader } from "../ui";
 import { HazardWorkspaceCard } from "./hazards/HazardWorkspaceCard";
 import { HazardCausesCard } from "./hazards/HazardCausesCard";
 import { HazardControlLifecycleCard } from "./hazards/HazardControlLifecycleCard";
@@ -48,13 +49,26 @@ function fmtHazardErr(err: unknown): string {
   return err instanceof Error ? err.message : "Operation failed.";
 }
 
+export type HazardFocusStage = "all" | "hazards" | "causes" | "controls" | "verification" | "evidence";
+
 interface HazardControlTabProps {
   currentTenant: typeof PRESET_TENANTS[0];
   token: string | null;
   sectorProfile?: TenantSectorProfile | null;
+  tenantName?: string | null;
+  devTokenEnabled?: boolean;
+  initialStage?: HazardFocusStage;
 }
 
-export function HazardControlTab({ currentTenant, token, sectorProfile }: HazardControlTabProps) {
+export function HazardControlTab({
+  currentTenant,
+  token,
+  sectorProfile,
+  tenantName,
+  devTokenEnabled = true,
+  initialStage = "all"
+}: HazardControlTabProps) {
+  const [focusStage, setFocusStage] = useState<HazardFocusStage>(initialStage);
   const sectorPackActive = isSectorPackActive(sectorProfile);
   const sectorUi = getSectorUi(sectorProfile);
   const sectorWorkItemsUpper = getSectorVocabulary(sectorProfile).workItems.toUpperCase();
@@ -65,15 +79,15 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
   const [evidencePackage, setEvidencePackage] = useState<EvidencePackage | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // Form states
-  const [newHazardTitle, setNewHazardTitle] = useState("Chronic After-Hours Boundary Intrusion");
-  const [newOriginatingReleaseId, setNewOriginatingReleaseId] = useState(BASELINE_RELEASE_ID);
-  const [newCauseStatement, setNewCauseStatement] = useState("Unbuffered late-evening escalations during high-demand periods");
-  const [newControlScope, setNewControlScope] = useState("Affected Delivery Unit / Cohort");
-  const [newControlObjective, setNewControlObjective] = useState("Enforce scheduled delivery windows and silent night servers");
-  const [newControlDueDate, setNewControlDueDate] = useState("2026-05-15");
+  // Form states (pre-filled examples only in sandbox/dev mode)
+  const [newHazardTitle, setNewHazardTitle] = useState(devTokenEnabled ? "Chronic After-Hours Boundary Intrusion" : "");
+  const [newOriginatingReleaseId, setNewOriginatingReleaseId] = useState(devTokenEnabled ? BASELINE_RELEASE_ID : "");
+  const [newCauseStatement, setNewCauseStatement] = useState(devTokenEnabled ? "Unbuffered late-evening escalations during high-demand periods" : "");
+  const [newControlScope, setNewControlScope] = useState(devTokenEnabled ? "Affected Delivery Unit / Cohort" : "");
+  const [newControlObjective, setNewControlObjective] = useState(devTokenEnabled ? "Enforce scheduled delivery windows and silent night servers" : "");
+  const [newControlDueDate, setNewControlDueDate] = useState(devTokenEnabled ? "2026-05-15" : "");
   const [newImplementationKind, setNewImplementationKind] = useState("MANUAL");
-  const [newEvidenceRef, setNewEvidenceRef] = useState("doc:policy-scheduled-delivery-v1");
+  const [newEvidenceRef, setNewEvidenceRef] = useState(devTokenEnabled ? "doc:policy-scheduled-delivery-v1" : "");
   // INCONCLUSIVE until a post-period release is attached: the server refuses any other outcome without one
   const [concludeOutcome, setConcludeOutcome] = useState<VerificationOutcome>("INCONCLUSIVE");
   const [concludePostReleaseId, setConcludePostReleaseId] = useState("");
@@ -798,25 +812,51 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
   const acceptedCauses = hazardDetail?.causes.filter(c => c.status === "REVIEWED_ACCEPTED") || [];
   const vocab = getSectorVocabulary(sectorProfile);
 
+  const displayTenantName = tenantName || currentTenant.name;
+  const showHazards = focusStage === "all" || focusStage === "hazards";
+  const showCauses = focusStage === "all" || focusStage === "causes";
+  const showControls = focusStage === "all" || focusStage === "controls";
+  const showVerification = focusStage === "all" || focusStage === "verification";
+  const showEvidence = focusStage === "all" || focusStage === "evidence";
+
   return (
-    <div className="tab-container">
-      {/* Title Banner */}
-      <div className="card-header" style={{ marginBottom: "1.5rem" }}>
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", marginBottom: "0.5rem" }}>
-            <span className="badge badge-coral">PHASE 4 CERTIFIED</span>
-            <span className="badge badge-aubergine">DOMAIN S05 / S07: RISK CONTROL</span>
-            <span style={{ fontSize: "0.85rem", color: "var(--muted-text)" }}>
-              Tenant: {currentTenant.name}
-            </span>
-          </div>
-          <h2>Hazard, Control, Approval &amp; Verification Workflow</h2>
-          <p className="card-desc">
-            Plane A chain of accountability: Hazard &rarr; Cause &rarr; Control &rarr; Owner &rarr; Action &rarr; Outcome &rarr; Review.
-            An implemented task is <strong>NOT</strong> an effective control until independently verified.
-            {" "}Active vocabulary: <strong>{vocab.workItem}</strong> &bull; <strong>{vocab.unit}</strong> &bull; <strong>{vocab.supervisor}</strong>.
-          </p>
-        </div>
+    <div className="tab-container ds-stack">
+      <Card>
+        <PageHeader
+          headingLevel="h2"
+          title="Hazard, Control, Approval & Verification Workflow"
+          description={`Plane A chain of accountability for ${displayTenantName}: Hazard → Cause → Control → Owner → Action → Outcome → Review. An implemented task is not an effective control until independently verified. Active vocabulary: ${vocab.workItem} · ${vocab.unit} · ${vocab.supervisor}.`}
+          badge={
+            <div className="ds-toolbar-row">
+              <Badge tone="aubergine">DOMAIN S05 / S07</Badge>
+              <Badge tone="coral">PLANE A · AI-INDEPENDENT</Badge>
+            </div>
+          }
+        />
+      </Card>
+
+      <div className="ds-subtabs" role="tablist" aria-label="Hazard workflow stage filter">
+        {(
+          [
+            ["all", "All Stages"],
+            ["hazards", "1. Hazards"],
+            ["causes", "2. Causes"],
+            ["controls", "3. Controls & Approval"],
+            ["verification", "4. Verification"],
+            ["evidence", "5. Evidence Export"]
+          ] as Array<[HazardFocusStage, string]>
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={focusStage === key}
+            className={`ds-subtab-btn${focusStage === key ? " ds-subtab-btn--active" : ""}`}
+            onClick={() => setFocusStage(key)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {loading && hazards.length === 0 && <StateView state={{ kind: "loading" }} />}
@@ -968,11 +1008,13 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
       )}
 
       {/* Grid: Left Column (Hazard & Causes) / Right Column (Controls & Verification) */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1.5rem", marginBottom: "1.5rem" }}>
+      <div style={{ display: "grid", gridTemplateColumns: focusStage === "all" ? "repeat(auto-fit, minmax(min(420px, 100%), 1fr))" : "1fr", gap: "1.5rem", marginBottom: "1.5rem" }}>
 
         {/* LEFT COLUMN: Hazard & Causes */}
+        {(showHazards || showCauses) && (
         <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
 
+          {showHazards && (
           <HazardWorkspaceCard
             hazards={hazards}
             selectedHazardId={selectedHazardId}
@@ -999,6 +1041,7 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
               }
             }}
           />
+          )}
 
           {hazardDetail?.originatingRelease?.status === "STALE" && (
             <CorrectionBanner
@@ -1009,6 +1052,7 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
             />
           )}
 
+          {showCauses && (
           <HazardCausesCard
             causes={hazardDetail?.causes || []}
             selectedHazardId={selectedHazardId}
@@ -1025,6 +1069,7 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
             onDraftControl={handleDraftControl}
             onProposeCause={handleProposeCause}
           />
+          )}
 
           {/* Hazard Disposition Selector */}
           <div className="card">
@@ -1094,10 +1139,13 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
           </div>
 
         </div>
+        )}
 
         {/* RIGHT COLUMN: Controls, Version-Bound Approval & Verification */}
+        {(showControls || showVerification || showEvidence) && (
         <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
 
+          {showControls && (
           <HazardControlLifecycleCard
             selectedControl={selectedControl}
             loading={loading}
@@ -1116,7 +1164,9 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
             onReopenControl={handleReopenControl}
             onMaterialEdit={handleMaterialEdit}
           />
+          )}
 
+          {showVerification && (
           <HazardVerificationCard
             selectedControl={selectedControl}
             loading={loading}
@@ -1130,7 +1180,9 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
             onChangeNextEvidenceAction={setNextEvidenceAction}
             onConcludeVerification={handleConcludeVerification}
           />
+          )}
 
+          {showEvidence && (
           <HazardEvidenceExportCard
             loading={loading}
             selectedHazardId={selectedHazardId}
@@ -1138,15 +1190,19 @@ export function HazardControlTab({ currentTenant, token, sectorProfile }: Hazard
             onExportEvidence={handleExportEvidence}
             onDownloadPackageJson={handleDownloadPackageJson}
           />
+          )}
 
         </div>
+        )}
       </div>
 
+      {devTokenEnabled && (
       <HazardRefusalLabCard
         onTestStateRejection={handleTestStateRejection}
         onTestVersionBoundRejection={handleTestVersionBoundRejection}
         onTestTransferOfRisk={handleTestTransferOfRisk}
       />
+      )}
     </div>
   );
 }

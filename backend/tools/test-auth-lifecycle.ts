@@ -13,7 +13,7 @@ import { createDevToken } from "../src/domains/tenant/auth";
 import { createSuperAdminToken } from "../src/domains/support";
 import { loadConfig, resetConfigCache } from "../src/platform/config";
 import { resetOidcKeyCache } from "../src/platform/oidc";
-import { signInviteToken, hashInviteEmail } from "../src/platform/session-store";
+import { signInviteToken, hashInviteEmail, validateAndTouchAuthSession } from "../src/platform/session-store";
 import { isPostgresRequired, withTenant } from "../src/platform/db/with-tenant";
 
 let passed = 0;
@@ -512,6 +512,122 @@ async function main() {
       assert.ok(cmds.has("auth.logout"), "Audit must record auth.logout");
       assert.ok(cmds.has("auth.logout_all"), "Audit must record auth.logout_all");
       assert.ok(cmds.has("tenant.user.revoke_sessions"), "Audit must record tenant.user.revoke_sessions");
+    });
+
+    await check("Session Refresh Security: blocks Super Admin cookies, preserves auth_time/step-up, enforces absolute timeout, and stops after logout", async () => {
+      // 1. Fresh tenant OIDC session with an older auth_time (e.g., 1800s ago)
+      const oldAuthTime = Math.floor(Date.now() / 1000) - 1800;
+      const oldAuthJwt = signIdpJwt({
+        sub: firstAdminEmail,
+        tenant_id: newTenantId,
+        role: "EMPLOYER_ADMIN",
+        amr: ["pwd", "mfa"],
+        auth_time: oldAuthTime
+      });
+      const loginRes = await expressCall("POST", "/api/v2/auth/oidc/exchange", { body: { idToken: oldAuthJwt } });
+      assert.strictEqual(loginRes.status, 200, `Expected 200 on OIDC exchange, got ${loginRes.status}`);
+      const cookies = extractCookies(loginRes.headers);
+      const sessionId = String(loginRes.body.sessionId);
+      const origAbs = String(loginRes.body.absoluteExpiresAt);
+
+      // Refresh preserves original auth_time (cannot reset auth_time to bypass step-up) and never mints admin cookie
+      const refRes = await expressCall("POST", "/api/v2/auth/session/refresh", {
+        headers: { cookie: cookies.cookieHeader, "x-csrf-token": cookies.csrfToken },
+        body: {}
+      });
+      assert.strictEqual(refRes.status, 200);
+      const rawSetCookie = Array.isArray(refRes.headers["set-cookie"])
+        ? refRes.headers["set-cookie"].join("; ")
+        : String(refRes.headers["set-cookie"] || "");
+      assert.ok(!rawSetCookie.includes("abate_admin_session="), "Tenant session refresh must never set abate_admin_session");
+      const rotated = extractCookies(refRes.headers);
+      const rotatedToken = decodeURIComponent(rotated.sessionCookie.slice("abate_session=".length));
+      const decodedRotated = jwt.decode(rotatedToken) as Record<string, any>;
+      assert.strictEqual(decodedRotated?.auth_time, oldAuthTime, "Session refresh must preserve original auth_time without bumping it");
+
+      // Refreshed tenant cookie cannot access Super Admin or four-eyes routes
+      const adminProbe = await expressCall("GET", "/api/v2/admin/me", {
+        headers: { cookie: rotated.sessionCookie }
+      });
+      assert.strictEqual(adminProbe.status, 401, "Refreshed tenant cookie must be rejected on /api/v2/admin/me");
+
+      // 2. Super Admin token/cookie cannot be refreshed or extended via /api/v2/auth/session/refresh
+      const adminAsAdminCookie = await expressCall("POST", "/api/v2/auth/session/refresh", {
+        headers: { cookie: `abate_admin_session=${encodeURIComponent(admin1Token)}` },
+        body: {}
+      });
+      assert.strictEqual(adminAsAdminCookie.status, 401, "abate_admin_session must not be accepted by /auth/session/refresh");
+
+      // Missing abate_csrf cookie (even with valid abate_session) must be refused (403)
+      const refreshMissingCsrfCookie = await expressCall("POST", "/api/v2/auth/session/refresh", {
+        headers: { cookie: rotated.sessionCookie },
+        body: {}
+      });
+      assert.strictEqual(refreshMissingCsrfCookie.status, 403, "Session refresh without abate_csrf cookie must be rejected (403)");
+
+      // Super Admin JWT passed as abate_session (even with matching CSRF) must be rejected (401)
+      const dummyCsrf = "csrf-probe-token";
+      const adminAsTenantCookie = await expressCall("POST", "/api/v2/auth/session/refresh", {
+        headers: {
+          cookie: `abate_session=${encodeURIComponent(admin1Token)}; abate_csrf=${dummyCsrf}`,
+          "x-csrf-token": dummyCsrf
+        },
+        body: {}
+      });
+      assert.strictEqual(adminAsTenantCookie.status, 401, "Super Admin JWT passed as abate_session must be rejected (401)");
+
+      const noAdminRefresh = await expressCall("POST", "/api/v2/admin/session/refresh", {
+        headers: { authorization: `Bearer ${admin1Token}` },
+        body: {}
+      });
+      // Note: expressCall invokes app(req, res, done) where unmatched routes return body=null, raw="" (Node ServerResponse defaults statusCode=200)
+      assert.ok(
+        noAdminRefresh.status === 404 || (noAdminRefresh.body === null && noAdminRefresh.raw === ""),
+        `No separate /api/v2/admin/session/refresh route may exist (got status=${noAdminRefresh.status}, raw=${noAdminRefresh.raw})`
+      );
+
+      // Refreshed tenant cookie cannot invoke Super Admin step-up or destructive/four-eyes tenant suspension
+      const stepUpProbe = await expressCall("POST", "/api/v2/admin/session/step-up", {
+        headers: { cookie: rotated.cookieHeader, "x-csrf-token": rotated.csrfToken },
+        body: {}
+      });
+      assert.strictEqual(stepUpProbe.status, 401, "Refreshed tenant cookie must not satisfy /api/v2/admin/session/step-up");
+
+      // 3. After user sign-out (/api/v2/auth/logout), replaying the previous cookie against /session/refresh returns 401
+      const logoutRes = await expressCall("POST", "/api/v2/auth/logout", {
+        headers: { cookie: rotated.cookieHeader, "x-csrf-token": rotated.csrfToken },
+        body: {}
+      });
+      assert.ok(logoutRes.status === 200 || logoutRes.status === 204, `Expected 200/204 on logout, got ${logoutRes.status}`);
+      const refAfterLogout = await expressCall("POST", "/api/v2/auth/session/refresh", {
+        headers: { cookie: rotated.cookieHeader, "x-csrf-token": rotated.csrfToken },
+        body: {}
+      });
+      assert.strictEqual(refAfterLogout.status, 401, "Session refresh must return 401 after sign-out");
+
+      // 4. Cannot extend past absolute_expires_at (and normal refresh keeps absolute_expires_at unchanged)
+      const absAfterRefresh = await withTenant(newTenantId, async (tx) => {
+        const r = await tx.q(`SELECT absolute_expires_at FROM auth_session WHERE id = $1`, [sessionId]);
+        return String(r.rows[0]?.absolute_expires_at || "");
+      });
+      assert.strictEqual(new Date(absAfterRefresh).getTime(), new Date(origAbs).getTime(), "Refresh must not extend absolute_expires_at");
+
+      const login2 = await expressCall("POST", "/api/v2/auth/oidc/exchange", { body: { idToken: oldAuthJwt } });
+      assert.strictEqual(login2.status, 200);
+      const cookies2 = extractCookies(login2.headers);
+      const sessionId2 = String(login2.body.sessionId);
+      assert.notStrictEqual(sessionId2, sessionId);
+      const pastAbsDate = new Date(Date.parse(String(login2.body.absoluteExpiresAt)) + 1000);
+      await assert.rejects(
+        () => validateAndTouchAuthSession(newTenantId, sessionId2, pastAbsDate, loadConfig()),
+        (err: any) => err?.code === "UNAUTHENTICATED",
+        "validateAndTouchAuthSession must reject and revoke sessions past absolute_expires_at"
+      );
+      const refPastAbs = await expressCall("POST", "/api/v2/auth/session/refresh", {
+        headers: { cookie: cookies2.cookieHeader, "x-csrf-token": cookies2.csrfToken },
+        body: {}
+      });
+      assert.strictEqual(refPastAbs.status, 401, "Session refresh must refuse sessions revoked by absolute_expires_at");
     });
 
     console.log(`\n\x1b[32m✔ Auth, Registration, Invite, Logout & Offboarding Suite PASSED (${passed} checks).\x1b[0m\n`);

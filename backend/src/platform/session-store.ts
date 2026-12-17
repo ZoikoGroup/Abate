@@ -178,12 +178,12 @@ export async function validateAndTouchAuthSession(
   sessionId: string,
   now: Date = new Date(),
   cfg: AppConfig = loadConfig()
-): Promise<void> {
+): Promise<{ idleExpiresAt: string; absoluteExpiresAt: string }> {
   if (!UUID_RE.test(sessionId)) {
     throw new AppError("UNAUTHENTICATED", "Invalid session identifier.");
   }
 
-  await withTenant(tenantId, async (tx) => {
+  return withTenant(tenantId, async (tx) => {
     const res = await tx.q(
       `SELECT id, revoked_at, idle_expires_at, absolute_expires_at FROM auth_session WHERE id = $1`,
       [sessionId]
@@ -196,7 +196,8 @@ export async function validateAndTouchAuthSession(
       throw new AppError("UNAUTHENTICATED", "Session has been revoked.");
     }
     const nowMs = now.getTime();
-    if (new Date(row.absolute_expires_at).getTime() <= nowMs) {
+    const absMs = new Date(row.absolute_expires_at).getTime();
+    if (absMs <= nowMs) {
       await tx.q(
         `UPDATE auth_session SET revoked_at = $1, revoked_reason = $2, refresh_token_hash = NULL WHERE id = $3`,
         [now.toISOString(), "ABSOLUTE_TIMEOUT", sessionId]
@@ -214,13 +215,14 @@ export async function validateAndTouchAuthSession(
     const nextIdle = new Date(
       Math.min(
         nowMs + cfg.sessionIdleTimeoutSeconds * 1000,
-        new Date(row.absolute_expires_at).getTime()
+        absMs
       )
     ).toISOString();
     await tx.q(
       `UPDATE auth_session SET last_seen_at = $1, idle_expires_at = $2 WHERE id = $3`,
       [now.toISOString(), nextIdle, sessionId]
     );
+    return { idleExpiresAt: nextIdle, absoluteExpiresAt: new Date(absMs).toISOString() };
   });
 }
 

@@ -13,6 +13,7 @@ import {
   downloadSignedExportBundle
 } from "../../api/client";
 import { StateView } from "../StateView";
+import { Badge, PageHeader } from "../ui";
 
 function fmtVerifierErr(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
@@ -495,19 +496,16 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
   const selectedLeaf = report?.itemResults[selectedLeafIdx] || null;
 
   return (
-    <div className="tab-pane">
+    <div className="tab-pane ds-stack">
       <div className="card">
-        <div className="card-header">
-          <div>
-            <h3>Cryptographic Evidence Verifier &amp; Merkle Tree Explorer</h3>
-            <p className="card-desc">
-              Independently recomputes canonical SHA-256 artifact digests, Merkle inclusion proofs, and manifest hashes directly inside your browser via WebCrypto.
-            </p>
-          </div>
-          <span className="badge badge-aubergine">ZERO-TRUST BROWSER VERIFIER</span>
-        </div>
+        <PageHeader
+          headingLevel="h2"
+          title="Cryptographic Evidence Verifier & Merkle Tree Explorer"
+          description="Independently recomputes canonical SHA-256 artifact digests, Merkle inclusion proofs, and manifest hashes directly inside your browser via WebCrypto."
+          badge={<Badge tone="aubergine">ZERO-TRUST BROWSER VERIFIER</Badge>}
+        />
 
-        <div className="callout-info" style={{ borderLeft: "4px solid #E26D5A" }}>
+        <div className="ds-mfa-box" style={{ marginTop: "1rem" }} role="note">
           <strong>Epistemic Boundary Notice:</strong>{" "}
           <span>
             Cryptographic hashes and Merkle proofs prove files are unchanged since export, NOT that the underlying claims are true.

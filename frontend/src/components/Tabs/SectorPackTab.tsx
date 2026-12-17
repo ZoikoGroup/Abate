@@ -17,8 +17,9 @@ import {
   type SectorConsultationRecord,
   type TenantSectorProfile
 } from "../../api/client";
-import { getSectorUi, getSectorVocabulary, labelFor } from "../../utils/vocabulary";
+import { CONSULTATION_DISCLAIMER, getSectorUi, getSectorVocabulary, labelFor } from "../../utils/vocabulary";
 import { StateView } from "../StateView";
+import { Badge, Card, PageHeader } from "../ui";
 
 function fmtSectorErr(err: unknown): string {
   if (err instanceof ApiError) {
@@ -255,18 +256,21 @@ export function SectorPackTab({ currentTenant, token, sectorProfile }: SectorPac
   const filteredItems = filterUnit === "ALL" ? items : items.filter(i => i.unit === filterUnit);
 
   return (
-    <div className="tab-pane active" id="sector-pack-tab">
-      <div className="pane-header">
-        <div>
-          <h2 className="pane-title">{ui.heading}</h2>
-          <p className="pane-subtitle">{ui.subtitle}</p>
-        </div>
-        <div className="pane-actions">
-          {ui.badges.map((b, i) => (
-            <span key={b} className={`badge ${["badge-primary", "badge-secondary", "badge-success"][i % 3]}`}>{b}</span>
-          ))}
-        </div>
-      </div>
+    <div className="tab-pane active ds-stack" id="sector-pack-tab">
+      <Card>
+        <PageHeader
+          headingLevel="h2"
+          title={ui.heading}
+          description={ui.subtitle}
+          badge={
+            <div className="ds-toolbar-row">
+              {ui.badges.map((b, i) => (
+                <Badge key={b} tone={(["aubergine", "neutral", "success"] as const)[i % 3]}>{b}</Badge>
+              ))}
+            </div>
+          }
+        />
+      </Card>
 
       {!token && <StateView state={{ kind: "unauthorized" }} />}
       {loading && items.length === 0 && <StateView state={{ kind: "loading" }} />}
@@ -574,7 +578,10 @@ export function SectorPackTab({ currentTenant, token, sectorProfile }: SectorPac
                         <span className="badge badge-success">Audited &amp; Persisted</span>
                       </div>
                       <p style={{ fontSize: "0.82rem", color: "#4A5568" }}>
-                        Record formal workload mitigation sign-off by the {ui.consultationSignerLabel.toLowerCase()}. Persisted under tenant Forced RLS with append-only audit logging.
+                        Record workload mitigation sign-off by the {ui.consultationSignerLabel.toLowerCase()}. Persisted under tenant Forced RLS with append-only audit logging.
+                      </p>
+                      <p role="note" style={{ fontSize: "0.78rem", color: "#2F343A", backgroundColor: "#F6F4EF", borderLeft: "3px solid #2B1B38", padding: "0.4rem 0.6rem", margin: "0 0 0.65rem 0" }}>
+                        <strong>Not professional advice:</strong> {CONSULTATION_DISCLAIMER}
                       </p>
 
                       <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginBottom: "0.75rem" }}>

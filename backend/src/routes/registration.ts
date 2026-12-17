@@ -260,14 +260,15 @@ export function registerRegistrationRoutes(app: Express): void {
       const normalizedEmail = input.workEmail.trim().toLowerCase();
       const emailHash = sha256Hex(`access_request:${cfg.pseudonymSecret}:${normalizedEmail}`);
       const ip = (req.ip || req.socket.remoteAddress || "unknown").replace(/^::ffff:/, "");
+      const ipHash = sha256Hex(`intake_ip:${cfg.pseudonymSecret}:${ip}`);
 
-      // Rate limit by IP and hashed email
+      // Rate limit by hashed IP and hashed email
       const windowMs = intakeLimitOverride?.windowMs ?? 15 * 60 * 1000;
       const ipLimit = intakeLimitOverride?.ipPerWindow ?? (cfg.appEnv === "test" ? 30 : 10);
       const emailLimit = intakeLimitOverride?.emailPerWindow ?? (cfg.appEnv === "test" ? 10 : 3);
       const nowMs = Date.now();
 
-      const ipCheck = consumeIntakeBucket(`intake:ip:${ip}`, ipLimit, windowMs, nowMs);
+      const ipCheck = consumeIntakeBucket(`intake:ip:${ipHash}`, ipLimit, windowMs, nowMs);
       if (!ipCheck.allowed) {
         res.setHeader("Retry-After", String(ipCheck.retryAfterSec));
         res.status(429).json({
@@ -389,14 +390,14 @@ export function registerRegistrationRoutes(app: Express): void {
   app.post("/api/v2/public/email-verification/confirm", async (req: Request, res: Response) => {
     try {
       const cfg = loadConfig();
-      const xff = getHeader(req, "x-forwarded-for");
-      const ip = (xff ? xff.split(",")[0].trim() : (req.ip || req.socket.remoteAddress || "unknown")).replace(/^::ffff:/, "");
+      const ip = (req.ip || req.socket.remoteAddress || "unknown").replace(/^::ffff:/, "");
+      const ipHash = sha256Hex(`verify_ip:${cfg.pseudonymSecret}:${ip}`);
       const nowMs = Date.now();
       const windowMs = verifyLimitOverride?.windowMs ?? 15 * 60 * 1000;
       const ipLimit = verifyLimitOverride?.ipPerWindow ?? (cfg.appEnv === "test" ? 25 : 10);
       const perReqLimit = verifyLimitOverride?.perRequest ?? 5;
 
-      const ipCheck = consumeIntakeBucket(`verify:ip:${ip}`, ipLimit, windowMs, nowMs);
+      const ipCheck = consumeIntakeBucket(`verify:ip:${ipHash}`, ipLimit, windowMs, nowMs);
       if (!ipCheck.allowed) {
         res.setHeader("Retry-After", String(ipCheck.retryAfterSec));
         res.status(429).json({
@@ -508,15 +509,15 @@ export function registerRegistrationRoutes(app: Express): void {
 
       const normalizedEmail = input.workEmail.trim().toLowerCase();
       const emailHash = sha256Hex(`access_request:${cfg.pseudonymSecret}:${normalizedEmail}`);
-      const xff = getHeader(req, "x-forwarded-for");
-      const ip = (xff ? xff.split(",")[0].trim() : (req.ip || req.socket.remoteAddress || "unknown")).replace(/^::ffff:/, "");
+      const ip = (req.ip || req.socket.remoteAddress || "unknown").replace(/^::ffff:/, "");
+      const ipHash = sha256Hex(`resend_ip:${cfg.pseudonymSecret}:${ip}`);
 
       const windowMs = intakeLimitOverride?.windowMs ?? 15 * 60 * 1000;
       const ipLimit = intakeLimitOverride?.ipPerWindow ?? (cfg.appEnv === "test" ? 30 : 10);
       const emailLimit = intakeLimitOverride?.emailPerWindow ?? (cfg.appEnv === "test" ? 10 : 3);
       const nowMs = Date.now();
 
-      const ipCheck = consumeIntakeBucket(`resend:ip:${ip}`, ipLimit, windowMs, nowMs);
+      const ipCheck = consumeIntakeBucket(`resend:ip:${ipHash}`, ipLimit, windowMs, nowMs);
       if (!ipCheck.allowed) {
         res.setHeader("Retry-After", String(ipCheck.retryAfterSec));
         res.status(429).json({
@@ -604,11 +605,14 @@ export function registerRegistrationRoutes(app: Express): void {
         throw new AppError("VALIDATION", "Submission could not be accepted.");
       }
 
-      const xff = getHeader(req, "x-forwarded-for");
-      const ip = (xff ? xff.split(",")[0].trim() : (req.ip || req.socket.remoteAddress || "unknown")).replace(/^::ffff:/, "");
+      // Match registration intake limits (10/15min per hashed IP, 3/15min per hashed email when supplied)
+      const ip = (req.ip || req.socket.remoteAddress || "unknown").replace(/^::ffff:/, "");
+      const ipHash = sha256Hex(`inquiry_ip:${cfg.pseudonymSecret}:${ip}`);
       const windowMs = intakeLimitOverride?.windowMs ?? 15 * 60 * 1000;
-      const ipLimit = intakeLimitOverride?.ipPerWindow ?? (cfg.appEnv === "test" ? 40 : 15);
-      const ipCheck = consumeIntakeBucket(`inquiry:ip:${ip}`, ipLimit, windowMs, Date.now());
+      const ipLimit = intakeLimitOverride?.ipPerWindow ?? (cfg.appEnv === "test" ? 30 : 10);
+      const emailLimit = intakeLimitOverride?.emailPerWindow ?? (cfg.appEnv === "test" ? 10 : 3);
+      const nowMs = Date.now();
+      const ipCheck = consumeIntakeBucket(`inquiry:ip:${ipHash}`, ipLimit, windowMs, nowMs);
       if (!ipCheck.allowed) {
         res.setHeader("Retry-After", String(ipCheck.retryAfterSec));
         res.status(429).json({
@@ -618,6 +622,20 @@ export function registerRegistrationRoutes(app: Express): void {
           requestId: res.locals.requestId || null
         });
         return;
+      }
+      if (input.email) {
+        const emailHash = sha256Hex(`inquiry_email:${cfg.pseudonymSecret}:${input.email.trim().toLowerCase()}`);
+        const emailCheck = consumeIntakeBucket(`inquiry:email:${emailHash}`, emailLimit, windowMs, nowMs);
+        if (!emailCheck.allowed) {
+          res.setHeader("Retry-After", String(emailCheck.retryAfterSec));
+          res.status(429).json({
+            code: "RATE_LIMITED",
+            message: "Too many submissions for this email address. Please wait and try again.",
+            retryAfterSeconds: emailCheck.retryAfterSec,
+            requestId: res.locals.requestId || null
+          });
+          return;
+        }
       }
 
       const id = crypto.randomUUID();

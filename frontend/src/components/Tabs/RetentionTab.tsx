@@ -31,6 +31,7 @@ import {
 } from "../../api/client";
 import { StateView } from "../StateView";
 import { CorrectionBanner } from "../CorrectionBanner";
+import { Badge, Card, PageHeader } from "../ui";
 
 function formatRetentionError(err: unknown): string {
   if (err instanceof ApiError) {
@@ -42,6 +43,7 @@ function formatRetentionError(err: unknown): string {
 interface RetentionTabProps {
   currentTenant: typeof PRESET_TENANTS[0];
   token: string | null;
+  tenantName?: string | null;
 }
 
 type Feedback = { kind: "success" | "error"; title: string; message: string } | null;
@@ -56,7 +58,7 @@ const STATUS_BADGE: Record<RetentionRunStatus, string> = {
   BLOCKED: "badge badge-warning"
 };
 
-export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
+export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabProps) {
   const [state, setState] = useState<RetentionState | null>(null);
   const [versions, setVersions] = useState<JurisdictionPack[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
@@ -265,9 +267,67 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
   const bounds = coverage?.status === "COVERED" ? coverage.pack.retention?.WORK_FACT : undefined;
   const isSynthetic = coverage?.status === "COVERED" && JSON.stringify(coverage.pack.retention ?? {}).includes("SYNTHETIC");
   const activeHolds = state?.holds.filter(h => !h.released_at) ?? [];
+  const staleCorrections = corrections.filter(c => c.status === "STALE_MARKED").length;
+  const displayTenantName = tenantName || currentTenant.name;
+  const scrollToSection = (id: string) => {
+    if (typeof document !== "undefined") {
+      document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   return (
-    <div className="tab-pane">
+    <div className="tab-pane ds-stack">
+      <Card>
+        <PageHeader
+          headingLevel="h2"
+          title="Governance, Retention & Data Lifecycle"
+          description={`Effective-dated jurisdiction packs, tenant retention bounds, legal holds, subject rights requests, and verified erasure tombstones for ${displayTenantName}.`}
+          badge={
+            <div className="ds-toolbar-row">
+              <Badge tone="aubergine">DOMAIN S10–S12</Badge>
+              {coverage && (
+                <Badge tone={coverage.status === "COVERED" ? "success" : "coral"}>{coverage.status}</Badge>
+              )}
+              {isSynthetic && <Badge tone="warning">Placeholder Durations</Badge>}
+            </div>
+          }
+        />
+        <div className="ds-kpi-grid" style={{ marginTop: "0.85rem" }}>
+          <div className="ds-kpi-card">
+            <span className="ds-kpi-label">Active Retention</span>
+            <span className="ds-kpi-value">{activeClass ? `${activeClass.retention_days}d` : "Unconfigured"}</span>
+            <span className="ds-kpi-meta">WORK_FACT category</span>
+          </div>
+          <div className={`ds-kpi-card${activeHolds.length > 0 ? " ds-kpi-card--warn" : ""}`}>
+            <span className="ds-kpi-label">Active Legal Holds</span>
+            <span className="ds-kpi-value">{activeHolds.length}</span>
+            <span className="ds-kpi-meta">Blocks purge while active</span>
+          </div>
+          <div className="ds-kpi-card">
+            <span className="ds-kpi-label">Verified Tombstones</span>
+            <span className="ds-kpi-value">{state ? `${state.tombstones.verified} / ${state.tombstones.total}` : "0 / 0"}</span>
+            <span className="ds-kpi-meta">Prevents restore resurrection</span>
+          </div>
+          <div className={`ds-kpi-card${staleCorrections > 0 ? " ds-kpi-card--coral" : ""}`}>
+            <span className="ds-kpi-label">Pending Corrections</span>
+            <span className="ds-kpi-value">{staleCorrections}</span>
+            <span className="ds-kpi-meta">STALE_MARKED downstream</span>
+          </div>
+        </div>
+      </Card>
+
+      <nav className="ds-subtabs" aria-label="Governance sections">
+        <button type="button" className="ds-subtab-btn" onClick={() => scrollToSection("ret-jurisdiction")}>Jurisdiction Pack</button>
+        <button type="button" className="ds-subtab-btn" onClick={() => scrollToSection("ret-schedule")}>Retention Schedule</button>
+        <button type="button" className="ds-subtab-btn" onClick={() => scrollToSection("ret-holds")}>
+          Legal Holds <Badge tone="neutral">{activeHolds.length}</Badge>
+        </button>
+        <button type="button" className="ds-subtab-btn" onClick={() => scrollToSection("ret-runs")}>Runs &amp; Tombstones</button>
+        <button type="button" className="ds-subtab-btn" onClick={() => scrollToSection("ret-rights")}>Rights Requests</button>
+        <button type="button" className="ds-subtab-btn" onClick={() => scrollToSection("ret-corrections")}>
+          Late Corrections <Badge tone={staleCorrections > 0 ? "coral" : "neutral"}>{staleCorrections}</Badge>
+        </button>
+      </nav>
       {feedback && (
         <div
           className={`feedback-alert ${feedback.kind === "success" ? "alert-success" : "alert-error"}`}
@@ -283,7 +343,7 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
       <div className="card">
         <div className="card-header">
           <div>
-            <h3>Jurisdiction Pack in Effect</h3>
+            <h3 id="ret-jurisdiction">Jurisdiction Pack in Effect</h3>
             <p className="card-desc">
               The tenant&apos;s pack is resolved by date over <code>[effective_from, effective_to)</code>. Packs are authored by the Legal &amp; Policy Lead and are read-only here. Without a pack in effect, retention cannot be configured and purges are blocked.
             </p>
@@ -347,7 +407,7 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
       <div className="card">
         <div className="card-header">
           <div>
-            <h3>Retention Schedule (Tenant-Configured)</h3>
+            <h3 id="ret-schedule">Retention Schedule (Tenant-Configured)</h3>
             <p className="card-desc">
               There is no built-in default duration. Until a class is set, retention runs delete nothing. A new class supersedes the old one, and the old one is kept.
             </p>
@@ -393,7 +453,7 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
       <div className="card">
         <div className="card-header">
           <div>
-            <h3>Legal Holds</h3>
+            <h3 id="ret-holds">Legal Holds</h3>
             <p className="card-desc">
               An active hold overrides retention. Held facts are never purged, and the database refuses the delete even if application code tries it.
             </p>
@@ -472,7 +532,7 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
       <div className="card">
         <div className="card-header">
           <div>
-            <h3>Retention Run &amp; Verified Tombstones</h3>
+            <h3 id="ret-runs">Retention Run &amp; Verified Tombstones</h3>
             <p className="card-desc">
               Each purged fact gets a tombstone first, then the row is deleted and re-read to confirm it&apos;s gone. Tombstones keep only digests, never a pseudonym or source record ID. If the source re-sends a purged record, it is counted as a duplicate and not stored again.
             </p>
@@ -632,7 +692,7 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
       <div className="card" data-testid="rights-request-card">
         <div className="card-header">
           <div>
-            <h3>Subject Rights Request (GDPR Art 17 Erasure)</h3>
+            <h3 id="ret-rights">Subject Rights Request (GDPR Art 17 Erasure)</h3>
             <p className="card-desc">
               Hard-deletes unheld facts for one person via tombstone verification. Enter the ID the source system uses for them (for example their employee ID); the server derives the pseudonym. Facts under an active legal hold are retained and reported explicitly as held exceptions.
             </p>
@@ -680,7 +740,7 @@ export function RetentionTab({ currentTenant, token }: RetentionTabProps) {
       <div className="card" data-testid="late-corrections-card">
         <div className="card-header">
           <div>
-            <h3>Late Corrections &amp; Evidence Supersession</h3>
+            <h3 id="ret-corrections">Late Corrections &amp; Evidence Supersession</h3>
             <p className="card-desc">
               Post-closure source revisions mark overlapping releases STALE and supersede affected evidence packages without rewriting original cutoffs or history.
             </p>

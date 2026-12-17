@@ -83,7 +83,7 @@ async function withTenantSeedTx<T>(
     await client.query("COMMIT");
     return out;
   } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
+    await client.query("ROLLBACK").catch(() => { });
     throw err;
   } finally {
     client.release();
@@ -97,21 +97,21 @@ async function ensureCalendarConnectionPg(
   defaultConnId: string
 ): Promise<string> {
   return withTenantSeedTx(pool, tenantId, async (q) => {
-    const existing = await q(
-      `SELECT id FROM connection WHERE tenant_id = $1 AND source = 'CalendarCadence' AND state = 'ACTIVE' LIMIT 1`,
-      [tenantId]
-    );
-    if (existing.rowCount > 0) {
-      return existing.rows[0].id as string;
-    }
-    await q(
-      `INSERT INTO connection (id, tenant_id, source, contract_id, state, last_success_at, expected_cadence_seconds)
+  const existing = await q(
+    `SELECT id FROM connection WHERE tenant_id = $1 AND source = 'CalendarCadence' AND state = 'ACTIVE' LIMIT 1`,
+    [tenantId]
+  );
+  if (existing.rowCount > 0) {
+    return existing.rows[0].id as string;
+  }
+  await q(
+    `INSERT INTO connection (id, tenant_id, source, contract_id, state, last_success_at, expected_cadence_seconds)
        VALUES ($1, $2, 'CalendarCadence', $3, 'ACTIVE', now(), 3600)
        ON CONFLICT (id) DO NOTHING`,
-      [defaultConnId, tenantId, contractId]
-    );
-    return defaultConnId;
-  });
+    [defaultConnId, tenantId, contractId]
+  );
+  return defaultConnId;
+});
 }
 
 function ensureCalendarConnectionMemory(tenantId: string, contractId: string, defaultConnId: string): string {
@@ -746,12 +746,12 @@ async function runLoadTests() {
       noisyTenantBurstReads: 60,
       payloadSizeBytes: HTTP_MODE
         ? {
-            count: payloadByteSizes.length,
-            p50Bytes: payloadP50Bytes,
-            p95Bytes: payloadP95Bytes,
-            p50Kb: Math.round((payloadP50Bytes / 1024) * 10) / 10,
-            p95Kb: Math.round((payloadP95Bytes / 1024) * 10) / 10
-          }
+          count: payloadByteSizes.length,
+          p50Bytes: payloadP50Bytes,
+          p95Bytes: payloadP95Bytes,
+          p50Kb: Math.round((payloadP50Bytes / 1024) * 10) / 10,
+          p95Kb: Math.round((payloadP95Bytes / 1024) * 10) / 10
+        }
         : null
     },
     worker: {

@@ -773,6 +773,70 @@ async function runTests() {
     assert.ok(httpMissing.some((p) => p.includes("ABATE_EMAIL_PROVIDER=http requires EMAIL_API_URL and EMAIL_API_KEY")));
   });
 
+  await it("Hardening: hashed rate-limit keys, HttpActionProvider allow-list/redirect/DNS/size limits, and consultation attestation RBAC", async () => {
+    const { hashRateLimitKey, pruneExpiredRateLimitBuckets } = await import("../src/platform/rate-limit.js");
+    const ipHash = hashRateLimitKey("203.0.113.42", "test-secret");
+    assert.strictEqual(ipHash.length, 32);
+    assert.ok(!ipHash.includes("203.0.113.42"), "Rate-limit key hash must never contain plaintext IP");
+    assert.strictEqual(ipHash, hashRateLimitKey("203.0.113.42", "test-secret"), "Rate-limit key hash must be deterministic");
+    const pruned = await pruneExpiredRateLimitBuckets();
+    assert.ok(typeof pruned.prunedMemory === "number" && typeof pruned.prunedPg === "number");
+
+    const { HttpActionProvider, isLiveActionProviderEnabled } = await import("../src/domains/actions/providers/http-action-provider.js");
+    assert.strictEqual(isLiveActionProviderEnabled({}), false, "HttpActionProvider must be off by default");
+
+    // Host allow-list refusal
+    const blockedHost = new HttpActionProvider({
+      tool: "ticket_notification",
+      endpointUrl: "https://evil.example.com/hook",
+      allowedHosts: ["hooks.approved.example"],
+      fetchImpl: (async () => new Response(JSON.stringify({ messageId: "m1" }), { status: 200 })) as any
+    });
+    await assert.rejects(() => blockedHost.send({}, { idempotencyKey: "k1", timeoutMs: 1000 }), /allow-list/i);
+
+    // DNS rebinding refusal
+    const dnsRebind = new HttpActionProvider({
+      tool: "ticket_notification",
+      endpointUrl: "https://hooks.approved.example/hook",
+      allowedHosts: ["hooks.approved.example"],
+      allowLocalInDev: false,
+      dnsLookup: async () => [{ address: "127.0.0.1" }],
+      fetchImpl: (async () => new Response(JSON.stringify({ messageId: "m1" }), { status: 200 })) as any
+    });
+    await assert.rejects(() => dnsRebind.send({}, { idempotencyKey: "k2", timeoutMs: 1000 }), /private or reserved/i);
+
+    // Redirect refusal + redirect:'error' option passed
+    let seenRedirect: string | undefined;
+    const redirectProvider = new HttpActionProvider({
+      tool: "ticket_notification",
+      endpointUrl: "https://hooks.approved.example/hook",
+      allowedHosts: ["hooks.approved.example"],
+      fetchImpl: (async (_url: any, init: any) => {
+        seenRedirect = init?.redirect;
+        return new Response(null, { status: 302, headers: { location: "http://169.254.169.254/" } });
+      }) as any
+    });
+    await assert.rejects(() => redirectProvider.send({}, { idempotencyKey: "k3", timeoutMs: 1000 }), /redirect/i);
+    assert.strictEqual(seenRedirect, "error", "HttpActionProvider must pass redirect: 'error'");
+
+    // Response size cap
+    const hugeResp = new HttpActionProvider({
+      tool: "ticket_notification",
+      endpointUrl: "https://hooks.approved.example/hook",
+      allowedHosts: ["hooks.approved.example"],
+      maxResponseBytes: 32,
+      fetchImpl: (async () => new Response(JSON.stringify({ messageId: "x".repeat(200) }), { status: 200 })) as any
+    });
+    await assert.rejects(() => hugeResp.send({}, { idempotencyKey: "k4", timeoutMs: 1000 }), /maximum allowed size/i);
+
+    // Dedicated consultation attestation permission excludes EMPLOYER_ADMIN
+    const { PERMISSION_REGISTRY } = await import("../src/domains/tenant/auth.js");
+    const rule = PERMISSION_REGISTRY["sector.consultation.attest"];
+    assert.ok(rule, "sector.consultation.attest permission must be registered");
+    assert.ok(rule.allowedRoles.includes("RISK_OWNER"));
+    assert.ok(!rule.allowedRoles.includes("EMPLOYER_ADMIN"), "EMPLOYER_ADMIN must not hold workflow consultation attestation right");
+  });
+
   console.log(`\x1b[32m[SUCCESS] ${passed} fast unit and policy tests passed.\x1b[0m`);
 }
 

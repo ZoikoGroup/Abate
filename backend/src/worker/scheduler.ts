@@ -9,11 +9,13 @@ import { deriveConnectionHealth } from "../domains/ingest/freshness";
 import { setStaleConnectorCount } from "../platform/monitoring";
 import { runScheduledRetentionPass } from "./retention-executor";
 import { prunePublishedOutbox } from "./outbox-publisher";
+import { pruneExpiredRateLimitBuckets } from "../platform/rate-limit";
 
 export type ScheduledJobKey =
   | "retention_sweep"
   | "outbox_prune"
-  | "connector_freshness_check";
+  | "connector_freshness_check"
+  | "rate_limit_prune";
 
 export interface ScheduledJobView {
   jobKey: string;
@@ -103,6 +105,25 @@ const memJobs = new Map<string, ScheduledJobView>([
       errorCode: null,
       requestId: null
     }
+  ],
+  [
+    "rate_limit_prune",
+    {
+      jobKey: "rate_limit_prune",
+      description: "Delete expired rate_limit_bucket rows to bound table growth",
+      intervalSeconds: 3600,
+      enabled: true,
+      state: "IDLE",
+      lockedBy: null,
+      leaseExpiresAt: null,
+      lastRunAt: null,
+      nextRunAt: new Date().toISOString(),
+      lastStatus: null,
+      lastDurationMs: null,
+      lastSummary: {},
+      errorCode: null,
+      requestId: null
+    }
   ]
 ]);
 
@@ -148,6 +169,9 @@ async function executeScheduledJobHandler(
     }
     case "connector_freshness_check": {
       return await runConnectorFreshnessCheck();
+    }
+    case "rate_limit_prune": {
+      return await pruneExpiredRateLimitBuckets();
     }
   }
 }
@@ -303,7 +327,8 @@ export async function runDueScheduledJobs(opts: {
   const keys: ScheduledJobKey[] = opts.jobKeys ?? [
     "retention_sweep",
     "outbox_prune",
-    "connector_freshness_check"
+    "connector_freshness_check",
+    "rate_limit_prune"
   ];
   const executed: ScheduledJobTickResult["executed"] = [];
 
