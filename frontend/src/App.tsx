@@ -36,6 +36,7 @@ import { LoginScreen } from "./components/LoginScreen";
 import { AuthRecoveryScreen } from "./components/AuthRecoveryScreen";
 import { TenantSelectScreen } from "./components/TenantSelectScreen";
 import { AccessDeniedScreen } from "./components/AccessDeniedScreen";
+import { SessionExpiredScreen } from "./components/SessionExpiredScreen";
 import { AcceptInviteScreen } from "./components/AcceptInviteScreen";
 import { DemoRequestScreen } from "./components/DemoRequestScreen";
 import { RequestAccessScreen } from "./components/RequestAccessScreen";
@@ -43,8 +44,9 @@ import { PublicSitePage } from "./components/PublicSitePage";
 import { NotFoundScreen } from "./components/NotFoundScreen";
 import { StateView } from "./components/StateView";
 import { Sidebar } from "./components/Sidebar";
+import { WorkspaceStrip } from "./components/ui";
 import { OrganizationsTab } from "./components/Tabs/OrganizationsTab";
-import { isSectorPackActive } from "./utils/vocabulary";
+import { getSectorUi, isSectorPackActive } from "./utils/vocabulary";
 import { resolveUrlPath, applyDocumentMetadata } from "./routing/urlArchitecture";
 import type { TenantAdminSection } from "./components/Tabs/TenantAdminTab";
 import "./index.css";
@@ -85,6 +87,9 @@ const IsolationTab = lazy(() => import("./components/Tabs/IsolationTab").then((m
 const IngestionTab = lazy(() => import("./components/Tabs/IngestionTab").then((m) => ({ default: m.IngestionTab })));
 const CohortAnalyticsTab = lazy(() => import("./components/Tabs/CohortAnalyticsTab").then((m) => ({ default: m.CohortAnalyticsTab })));
 const HazardControlTab = lazy(() => import("./components/Tabs/HazardControlTab").then((m) => ({ default: m.HazardControlTab })));
+declare const __APP_COMMIT_SHA__: string | undefined;
+const APP_COMMIT_SHA = typeof __APP_COMMIT_SHA__ !== "undefined" ? __APP_COMMIT_SHA__ : "dev";
+
 const RetentionTab = lazy(() => import("./components/Tabs/RetentionTab").then((m) => ({ default: m.RetentionTab })));
 const BoundedAiTab = lazy(() => import("./components/Tabs/BoundedAiTab").then((m) => ({ default: m.BoundedAiTab })));
 const OutcomesAiChangeTab = lazy(() => import("./components/Tabs/OutcomesAiChangeTab").then((m) => ({ default: m.OutcomesAiChangeTab })));
@@ -127,7 +132,7 @@ function parseTabFromHash(): TabKey | null {
   return VALID_TAB_KEYS.includes(candidate) ? candidate : null;
 }
 
-type AuthViewMode = "workspace" | "select_tenant" | "access_denied" | "accept_invite" | "request_demo" | "request_access" | "auth_recovery" | "verify_email";
+type AuthViewMode = "workspace" | "select_tenant" | "access_denied" | "session_expired" | "accept_invite" | "request_demo" | "request_access" | "auth_recovery" | "verify_email";
 
 function detectInitialAuthView(): { mode: AuthViewMode; inviteToken: string } {
   if (typeof window === "undefined") return { mode: "workspace", inviteToken: "" };
@@ -152,6 +157,9 @@ function detectInitialAuthView(): { mode: AuthViewMode; inviteToken: string } {
   }
   if (p === "/access-denied" || h === "#access-denied") {
     return { mode: "access_denied", inviteToken: "" };
+  }
+  if (p === "/auth/session-expired" || p === "/session-expired" || h === "#session-expired") {
+    return { mode: "session_expired", inviteToken: "" };
   }
   if (p === "/select-tenant" || p === "/app/select-organization" || h === "#select-tenant") {
     return { mode: "select_tenant", inviteToken: "" };
@@ -209,6 +217,7 @@ export default function App() {
   const [superAdminOperator, setSuperAdminOperator] = useState<string | null>(null);
   const [oidcLoginError, setOidcLoginError] = useState<string | null>(null);
   const [sessionExpiredMessage, setSessionExpiredMessage] = useState<string | null>(null);
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
   const [tenantInfo, setTenantInfo] = useState<TenantInfo | null>(null);
   const [availableTenants, setAvailableTenants] = useState<TenantWorkspaceItem[]>([]);
   const [sectorProfile, setSectorProfile] = useState<TenantSectorProfile | null>(null);
@@ -485,13 +494,20 @@ export default function App() {
   useEffect(() => {
     if (token !== COOKIE_SESSION_TOKEN) return;
     const interval = window.setInterval(() => {
-      void refreshAuthSession().catch((err: unknown) => {
-        if (err instanceof ApiError && err.status === 401) {
-          cookieSessionActiveRef.current = false;
-          setToken(null);
+      void refreshAuthSession()
+        .then((res) => {
+          if (res?.idleExpiresAt || res?.absoluteExpiresAt) {
+            setSessionExpiresAt(res.idleExpiresAt ?? res.absoluteExpiresAt ?? null);
+          }
+        })
+        .catch((err: unknown) => {
+          if (err instanceof ApiError && err.status === 401) {
+            cookieSessionActiveRef.current = false;
+            setToken(null);
+            setSessionExpiresAt(null);
           setAuthenticatedSubject(null);
           setRequiresOidcLogin(true);
-          setExplicitLoginScreen(true);
+          setAuthView("session_expired");
           setSessionExpiredMessage("Your session expired due to inactivity or timeout. Please sign in again.");
         }
       });
@@ -797,6 +813,7 @@ export default function App() {
 
   return (
     <div className="app-container">
+      <a href="#content" className="skip-link">Skip to main content</a>
       <Navbar
         currentTenantId={activeTenantId}
         onSelectTenant={handleSelectTenant}
@@ -817,6 +834,9 @@ export default function App() {
         displayTimezone={tenantInfo?.display_timezone || null}
         onNavigatePath={handleNavigatePath}
         authPageMode={isAuthPageMode}
+        environmentLabel={devTokenEnabled ? "DEMO" : oidcConfig?.appEnv === "staging" ? "STAGING" : null}
+        sessionExpiresAt={token === COOKIE_SESSION_TOKEN ? sessionExpiresAt : null}
+        sessionExpiredMessage={sessionExpiredMessage}
       />
 
       {authView === "auth_recovery" || authView === "verify_email" ? (
@@ -871,6 +891,35 @@ export default function App() {
           }}
           onRequestDemo={() => setAuthView("request_demo")}
         />
+      ) : authView === "session_expired" ? (
+        <SessionExpiredScreen
+          message={sessionExpiredMessage}
+          onTryRefresh={async () => {
+            try {
+              const res = await refreshAuthSession();
+              if (res?.idleExpiresAt || res?.absoluteExpiresAt) {
+                setSessionExpiresAt(res.idleExpiresAt ?? res.absoluteExpiresAt ?? null);
+              }
+              setSessionExpiredMessage(null);
+              setRequiresOidcLogin(false);
+              setAuthView("workspace");
+              setToken(COOKIE_SESSION_TOKEN);
+              return true;
+            } catch {
+              return false;
+            }
+          }}
+          onReturnToSignIn={() => {
+            setAuthView("workspace");
+            setExplicitLoginScreen(true);
+            handleNavigatePath("/login");
+          }}
+          onSignOutEverywhere={async () => {
+            await handleSignOutEverywhere();
+            setAuthView("workspace");
+            setExplicitLoginScreen(true);
+          }}
+        />
       ) : authView === "select_tenant" ? (
         <TenantSelectScreen
           subject={authenticatedSubject}
@@ -920,6 +969,15 @@ export default function App() {
           />
 
           <main className="app-main" id="content">
+            <WorkspaceStrip
+              activeTab={activeTab}
+              allowedNav={allowedNav}
+              devTokenEnabled={devTokenEnabled}
+              sectorPackActive={isSectorPackActive(sectorProfile)}
+              sectorLabel={sectorProfile ? getSectorUi(sectorProfile).navLabel : undefined}
+              tenantName={tenantInfo?.name || currentTenant?.name}
+              onSelectTab={(nextTab) => setActiveTab(nextTab)}
+            />
             {errorMsg && (
               <div className="feedback-alert alert-error" role="alert">
                 <div className="feedback-title">Notice</div>
@@ -944,6 +1002,9 @@ export default function App() {
                   loading={loading}
                   errorMsg={errorMsg}
                   devTokenEnabled={devTokenEnabled}
+                  token={token}
+                  auditEvents={auditEvents}
+                  displayTimezone={tenantInfo?.display_timezone}
                   onNavigate={(next) => setActiveTab(next as TabKey)}
                 />
               )}
@@ -967,6 +1028,8 @@ export default function App() {
                   token={token}
                   organizations={organizations}
                   sectorProfile={sectorProfile}
+                  tenantName={tenantInfo?.name || null}
+                  canViewMemberships={Boolean(allowedNav && allowedNav.includes("TENANT_ADMIN"))}
                   onSectorProfileChange={setSectorProfile}
                   onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
                 />
@@ -991,6 +1054,8 @@ export default function App() {
                   currentTenant={currentTenant}
                   token={token}
                   sectorProfile={sectorProfile}
+                  displayTimezone={tenantInfo?.display_timezone}
+                  devTokenEnabled={devTokenEnabled}
                   onRefresh={() => fetchTenantData(activeTenantId, activeRole)}
                 />
               )}
@@ -1000,6 +1065,8 @@ export default function App() {
                   currentTenant={currentTenant}
                   token={token}
                   sectorProfile={sectorProfile}
+                  organizations={organizations}
+                  devTokenEnabled={devTokenEnabled}
                 />
               )}
 
@@ -1008,6 +1075,8 @@ export default function App() {
                   currentTenant={currentTenant}
                   token={token}
                   sectorProfile={sectorProfile}
+                  tenantName={tenantInfo?.name || null}
+                  devTokenEnabled={devTokenEnabled}
                 />
               )}
 
@@ -1015,6 +1084,7 @@ export default function App() {
                 <RetentionTab
                   currentTenant={currentTenant}
                   token={token}
+                  tenantName={tenantInfo?.name || null}
                 />
               )}
 
@@ -1023,6 +1093,7 @@ export default function App() {
                   currentTenant={currentTenant}
                   token={token}
                   devTokenEnabled={devTokenEnabled}
+                  actionProviderMode={oidcConfig?.actionProviderMode ?? "simulation"}
                 />
               )}
 
@@ -1085,7 +1156,7 @@ export default function App() {
 
       <footer className="app-footer">
         <p>
-          Zoiko Abate &copy; 2026 &bull; Architecture Specification ZAB-ENG-001 v1.0 &bull; Two-Plane Separation Verified &bull; Synthetic Baseline ABATE-GOLDEN-01
+          Zoiko Abate v{health?.version || "1.0.0"} &copy; 2026 &bull; Architecture Specification ZAB-ENG-001 v1.0 &bull; Commit: <code>{APP_COMMIT_SHA}</code> &bull; Two-Plane Separation Verified &bull; Synthetic Baseline ABATE-GOLDEN-01
           {" · "}
           <a href="/privacy" onClick={(e) => { e.preventDefault(); handleNavigatePath("/privacy"); }}>Privacy</a>
           {" · "}

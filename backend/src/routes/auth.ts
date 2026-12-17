@@ -44,6 +44,22 @@ import { getTenant } from "../domains/tenant/commands";
 import { withTenant, withPlatformAdmin, withPublicIntake } from "../platform/db/with-tenant";
 import { resolveTenantSectorProfile } from "../domains/lifecycle";
 import { getHeader } from "./helpers";
+import { isLiveActionProviderEnabled } from "../domains/actions/providers/http-action-provider";
+import { hashRateLimitKey } from "../platform/rate-limit";
+
+const demoIntakeBuckets = new Map<string, { start: number; count: number }>();
+function consumeDemoBucket(key: string, limit: number, windowMs: number, now: number): { allowed: boolean; retryAfterSec: number } {
+  let b = demoIntakeBuckets.get(key);
+  if (!b || now - b.start >= windowMs) {
+    b = { start: now, count: 0 };
+    demoIntakeBuckets.set(key, b);
+  }
+  b.count++;
+  if (b.count > limit) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((b.start + windowMs - now) / 1000)) };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
 
 const DemoRequestBody = z.object({
   email: z.string().trim().email().max(180),
@@ -52,7 +68,9 @@ const DemoRequestBody = z.object({
   region: z.string().trim().min(2).max(40),
   areaOfInterest: z.string().trim().min(2).max(200),
   consentGiven: z.literal(true),
-  noEmployeeDataConfirmed: z.literal(true)
+  noEmployeeDataConfirmed: z.literal(true),
+  // Honeypot field: must remain empty for legitimate human submissions
+  website: z.string().max(200).optional()
 }).strict();
 
 const AcceptInviteBody = z.object({
@@ -163,7 +181,41 @@ export function registerAuthRoutes(app: Express): void {
   // -------------------------------------------------------------
   app.post("/api/v2/public/demo-requests", async (req: Request, res: Response) => {
     try {
+      const cfg = loadConfig();
       const input = DemoRequestBody.parse(req.body);
+
+      if (input.website && input.website.trim().length > 0) {
+        throw new AppError("VALIDATION", "Submission could not be accepted.");
+      }
+
+      const ip = String(req.ip || req.socket.remoteAddress || "unknown").replace(/^::ffff:/, "");
+      const ipHash = hashRateLimitKey(`demo_ip:${ip}`, cfg.pseudonymSecret);
+      const emailHash = hashRateLimitKey(`demo_email:${input.email.toLowerCase()}`, cfg.pseudonymSecret);
+      const windowMs = 15 * 60 * 1000;
+      const nowMs = Date.now();
+      const ipCheck = consumeDemoBucket(`demo:ip:${ipHash}`, cfg.appEnv === "test" ? 30 : 10, windowMs, nowMs);
+      if (!ipCheck.allowed) {
+        res.setHeader("Retry-After", String(ipCheck.retryAfterSec));
+        res.status(429).json({
+          code: "RATE_LIMITED",
+          message: "Too many demo requests from this network. Please wait and try again.",
+          retryAfterSeconds: ipCheck.retryAfterSec,
+          requestId: res.locals.requestId || null
+        });
+        return;
+      }
+      const emailCheck = consumeDemoBucket(`demo:email:${emailHash}`, cfg.appEnv === "test" ? 10 : 3, windowMs, nowMs);
+      if (!emailCheck.allowed) {
+        res.setHeader("Retry-After", String(emailCheck.retryAfterSec));
+        res.status(429).json({
+          code: "RATE_LIMITED",
+          message: "Too many demo requests for this email address. Please wait and try again.",
+          retryAfterSeconds: emailCheck.retryAfterSec,
+          requestId: res.locals.requestId || null
+        });
+        return;
+      }
+
       const id = crypto.randomUUID();
       const createdAt = new Date().toISOString();
 
@@ -542,16 +594,24 @@ export function registerAuthRoutes(app: Express): void {
       if (!cookieToken) {
         throw new AppError("UNAUTHENTICATED", "Active session cookie required to refresh session.");
       }
+      // Require double-submit CSRF cookie + header on session refresh (never skip when abate_csrf cookie is omitted)
+      const csrfCookie = readCookieFromHeader(req.headers.cookie, CSRF_COOKIE_NAME);
+      const csrfHeader = getHeader(req, "x-csrf-token");
+      if (!csrfCookie || !csrfHeader || csrfHeader !== csrfCookie) {
+        throw new AppError("FORBIDDEN", "CSRF check failed: missing or mismatched X-Csrf-Token header.");
+      }
       const session = verifySessionCookieToken(cookieToken, cfg);
       if (!session.sessionId) {
         throw new AppError("UNAUTHENTICATED", "Server-side session identifier missing.");
       }
 
       const now = new Date();
-      await validateAndTouchAuthSession(session.tenantId, session.sessionId, now, cfg);
+      const bounds = await validateAndTouchAuthSession(session.tenantId, session.sessionId, now, cfg);
       await resolveActor(session.tenantId, session.subject, now, session.role);
 
-      const ttlSec = 3600;
+      // Clamp rotated cookie JWT TTL to remaining absolute_expires_at (never extend past server absolute limit)
+      const remainingAbsSec = Math.max(1, Math.floor((Date.parse(bounds.absoluteExpiresAt) - now.getTime()) / 1000));
+      const ttlSec = Math.min(3600, remainingAbsSec);
       const refreshedJwt = createSessionCookieToken(
         {
           tenantId: session.tenantId,
@@ -577,6 +637,8 @@ export function registerAuthRoutes(app: Express): void {
         role: session.role,
         sessionId: session.sessionId,
         expiresIn: `${ttlSec}s`,
+        idleExpiresAt: bounds.idleExpiresAt,
+        absoluteExpiresAt: bounds.absoluteExpiresAt,
         csrfToken
       });
     } catch (err) {
@@ -600,7 +662,9 @@ export function registerAuthRoutes(app: Express): void {
       pkceMethod: "S256",
       mfaPolicy: runtimeCfg.oidcMfaPolicy,
       idleTimeoutSeconds: runtimeCfg.sessionIdleTimeoutSeconds,
-      absoluteTimeoutSeconds: runtimeCfg.sessionAbsoluteTimeoutSeconds
+      absoluteTimeoutSeconds: runtimeCfg.sessionAbsoluteTimeoutSeconds,
+      appEnv: runtimeCfg.appEnv,
+      actionProviderMode: isLiveActionProviderEnabled() ? "live" : "simulation"
     });
   });
 

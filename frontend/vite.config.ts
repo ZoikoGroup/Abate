@@ -73,9 +73,20 @@ function autoStartBackendPlugin() {
   }
 }
 
+function resolveCommitSha(): string {
+  try {
+    return execSync('git rev-parse --short HEAD', { cwd: __dirname, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || 'dev'
+  } catch {
+    return 'dev'
+  }
+}
+
 // https://vite.dev/config/
 // All /api/* requests proxy directly to the live Express backend (no static API mocks).
 export default defineConfig({
+  define: {
+    __APP_COMMIT_SHA__: JSON.stringify(process.env.VITE_COMMIT_SHA || resolveCommitSha()),
+  },
   plugins: [react(), autoStartBackendPlugin()],
   server: {
     port: Number(process.env.VITE_PORT || 5173),

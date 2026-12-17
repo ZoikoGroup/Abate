@@ -1,4 +1,5 @@
 // frontend/src/components/Navbar.tsx
+import { useEffect, useState } from "react";
 import { PRESET_TENANTS, type SystemHealth, type TenantWorkspaceItem } from "../api/client";
 import { NotificationCenter } from "./NotificationCenter";
 
@@ -22,6 +23,9 @@ interface NavbarProps {
   displayTimezone?: string | null;
   onNavigatePath?: (path: string) => void;
   authPageMode?: boolean;
+  environmentLabel?: "DEMO" | "STAGING" | null;
+  sessionExpiresAt?: string | null;
+  sessionExpiredMessage?: string | null;
 }
 
 export function Navbar({
@@ -43,8 +47,21 @@ export function Navbar({
   token = null,
   displayTimezone = null,
   onNavigatePath,
-  authPageMode = false
+  authPageMode = false,
+  environmentLabel = null,
+  sessionExpiresAt = null,
+  sessionExpiredMessage = null
 }: NavbarProps) {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (!sessionExpiresAt) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [sessionExpiresAt]);
+
+  const remainingMin = sessionExpiresAt
+    ? Math.max(0, Math.floor((Date.parse(sessionExpiresAt) - nowMs) / 60_000))
+    : null;
   const currentTenant = PRESET_TENANTS.find(t => t.id === currentTenantId) || PRESET_TENANTS[0];
   const tenantOptions = availableTenants.length > 0
     ? availableTenants.map((t) => ({ id: t.id, name: t.name, region: t.region }))
@@ -59,6 +76,21 @@ export function Navbar({
 
   return (
     <header className="app-header">
+      {environmentLabel === "DEMO" && (
+        <div className="env-ribbon env-ribbon-demo" role="status">
+          <strong>DEMO</strong> — Synthetic demo data. Not customer data.
+        </div>
+      )}
+      {environmentLabel === "STAGING" && (
+        <div className="env-ribbon env-ribbon-staging" role="status">
+          <strong>STAGING</strong> — Pre-release verification environment.
+        </div>
+      )}
+      {sessionExpiredMessage && (
+        <div className="env-ribbon env-ribbon-alert" role="alert">
+          {sessionExpiredMessage}
+        </div>
+      )}
       <div className="header-top">
         <div className="brand-group">
           <div className="brand-logo">
@@ -115,6 +147,11 @@ export function Navbar({
             >
               End All Sessions
             </button>
+          )}
+          {remainingMin !== null && authenticatedSubject && (
+            <span className="monospace-badge" title={`Session expires at ${sessionExpiresAt}`} aria-label={`Session expires in ${remainingMin} minutes`}>
+              Session: {remainingMin}m
+            </span>
           )}
           <NotificationCenter
             token={token}

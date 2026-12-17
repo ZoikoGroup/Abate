@@ -8,6 +8,7 @@ import assert from "node:assert";
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import { expressCall } from "./simulate-30d-http";
+import { app } from "../src/index";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
 import { seedTwoTenants } from "../src/fixtures/seed";
 import { checkPgHealth, withPublicIntake, withPlatformAdmin, withTenant } from "../src/platform/db/with-tenant";
@@ -838,7 +839,9 @@ async function main() {
       capturedLogs.push(args.map(String).join(" "));
     };
 
+    const prevTrustProxy = app.get("trust proxy");
     try {
+      app.set("trust proxy", true);
       setVerifyAttemptLimitsForTest({ ipPerWindow: 3, perRequest: 2, windowMs: 60_000 });
 
       // (a) Per-IP brute-force limit: 4th guess from same IP returns 429 + Retry-After
@@ -884,6 +887,7 @@ async function main() {
         "Verification code must never appear in stdout/stderr logs"
       );
     } finally {
+      app.set("trust proxy", prevTrustProxy);
       console.log = origLog;
       console.error = origErr;
       resetPublicIntakeRateLimits();

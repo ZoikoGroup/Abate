@@ -4,15 +4,56 @@
 // and enabled explicitly via ACTION_PROVIDER_MODE=live when outbound endpoints are approved.
 
 import { AppError } from "../../../platform/errors";
-import { assertSafeOutboundUrl } from "../../../platform/ssrf";
+import { assertSafeOutboundDns, assertSafeOutboundUrl } from "../../../platform/ssrf";
+import { isHardenedEnv, loadConfig } from "../../../platform/config";
 import type { ToolSender } from "../dispatch";
+
+export const DEFAULT_MAX_ACTION_RESPONSE_BYTES = 64 * 1024; // 64 KiB
+export const DEFAULT_MAX_ACTION_REQUEST_BYTES = 64 * 1024; // 64 KiB
 
 export interface HttpActionProviderConfig {
   tool: string;
   endpointUrl: string;
   receiptEndpointUrl?: string;
   bearerToken?: string;
+  allowedHosts?: string[];
+  maxResponseBytes?: number;
+  maxRequestBytes?: number;
+  allowLocalInDev?: boolean;
+  dnsLookup?: (hostname: string) => Promise<Array<{ address: string }>>;
   fetchImpl?: typeof fetch;
+}
+
+async function readBoundedJson(res: Response, maxBytes: number, label: string): Promise<any> {
+  const contentLength = res.headers?.get?.("content-length");
+  if (contentLength) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new AppError("VALIDATION", `${label} response exceeded maximum allowed size (${maxBytes} bytes).`);
+    }
+  }
+
+  if (typeof res.text === "function") {
+    const raw = await res.text();
+    if (Buffer.byteLength(raw, "utf8") > maxBytes) {
+      throw new AppError("VALIDATION", `${label} response exceeded maximum allowed size (${maxBytes} bytes).`);
+    }
+    if (!raw.trim()) return {};
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return {};
+    }
+  }
+
+  if (typeof res.json === "function") {
+    const parsed = await res.json();
+    if (Buffer.byteLength(JSON.stringify(parsed ?? {}), "utf8") > maxBytes) {
+      throw new AppError("VALIDATION", `${label} response exceeded maximum allowed size (${maxBytes} bytes).`);
+    }
+    return parsed ?? {};
+  }
+  return {};
 }
 
 export class HttpActionProvider implements ToolSender {
@@ -20,24 +61,54 @@ export class HttpActionProvider implements ToolSender {
   private readonly endpointUrl: string;
   private readonly receiptEndpointUrl?: string;
   private readonly bearerToken?: string;
+  private readonly allowedHosts?: string[];
+  private readonly maxResponseBytes: number;
+  private readonly maxRequestBytes: number;
+  private readonly allowLocalInDev: boolean;
+  private readonly dnsLookup?: (hostname: string) => Promise<Array<{ address: string }>>;
   private readonly fetchImpl: typeof fetch;
+  private readonly usesDefaultFetch: boolean;
 
   constructor(config: HttpActionProviderConfig) {
     this.tool = config.tool;
     this.endpointUrl = config.endpointUrl;
     this.receiptEndpointUrl = config.receiptEndpointUrl;
     this.bearerToken = config.bearerToken;
+    this.allowedHosts = config.allowedHosts;
+    this.maxResponseBytes = config.maxResponseBytes ?? DEFAULT_MAX_ACTION_RESPONSE_BYTES;
+    this.maxRequestBytes = config.maxRequestBytes ?? DEFAULT_MAX_ACTION_REQUEST_BYTES;
+    this.allowLocalInDev = config.allowLocalInDev ?? true;
+    this.dnsLookup = config.dnsLookup;
     this.fetchImpl = config.fetchImpl ?? fetch;
+    this.usesDefaultFetch = !config.fetchImpl;
   }
 
   async send(
     params: Record<string, any>,
     options: { idempotencyKey: string; timeoutMs: number }
   ): Promise<{ messageId: string; status: string }> {
+    const label = `Action provider endpoint (${this.tool})`;
     const safeUrl = assertSafeOutboundUrl(this.endpointUrl, {
-      label: `Action provider endpoint (${this.tool})`,
-      allowLocalInDev: true
+      label,
+      allowLocalInDev: this.allowLocalInDev,
+      allowedHosts: this.allowedHosts
     });
+    if (this.usesDefaultFetch || this.dnsLookup) {
+      await assertSafeOutboundDns(safeUrl, {
+        label,
+        allowLocalInDev: this.allowLocalInDev,
+        dnsLookup: this.dnsLookup
+      });
+    }
+
+    const bodyStr = JSON.stringify({
+      tool: this.tool,
+      idempotencyKey: options.idempotencyKey,
+      params
+    });
+    if (Buffer.byteLength(bodyStr, "utf8") > this.maxRequestBytes) {
+      throw new AppError("VALIDATION", `${label} request payload exceeded maximum allowed size (${this.maxRequestBytes} bytes).`);
+    }
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
@@ -51,13 +122,14 @@ export class HttpActionProvider implements ToolSender {
     const res = await this.fetchImpl(safeUrl.toString(), {
       method: "POST",
       headers,
-      body: JSON.stringify({
-        tool: this.tool,
-        idempotencyKey: options.idempotencyKey,
-        params
-      }),
+      body: bodyStr,
+      redirect: "error",
       signal: AbortSignal.timeout(options.timeoutMs)
     });
+
+    if (res.status >= 300 && res.status < 400) {
+      throw new AppError("FORBIDDEN", `${label} attempted an HTTP redirect (${res.status}), which is prohibited.`);
+    }
 
     if (!res.ok) {
       if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
@@ -66,12 +138,7 @@ export class HttpActionProvider implements ToolSender {
       throw new Error(`HTTP_${res.status}: External tool '${this.tool}' returned transient status ${res.status}`);
     }
 
-    let data: any = {};
-    try {
-      data = await res.json();
-    } catch {
-      data = {};
-    }
+    const data = await readBoundedJson(res, this.maxResponseBytes, label);
 
     const messageId =
       typeof data?.messageId === "string" && data.messageId
@@ -95,10 +162,19 @@ export class HttpActionProvider implements ToolSender {
       return null;
     }
 
+    const label = `Action receipt lookup endpoint (${this.tool})`;
     const baseUrl = assertSafeOutboundUrl(this.receiptEndpointUrl, {
-      label: `Action receipt lookup endpoint (${this.tool})`,
-      allowLocalInDev: true
+      label,
+      allowLocalInDev: this.allowLocalInDev,
+      allowedHosts: this.allowedHosts
     });
+    if (this.usesDefaultFetch || this.dnsLookup) {
+      await assertSafeOutboundDns(baseUrl, {
+        label,
+        allowLocalInDev: this.allowLocalInDev,
+        dnsLookup: this.dnsLookup
+      });
+    }
     const lookupUrl = new URL(baseUrl.toString());
     lookupUrl.searchParams.set("idempotencyKey", idempotencyKey);
 
@@ -114,15 +190,19 @@ export class HttpActionProvider implements ToolSender {
       const res = await this.fetchImpl(lookupUrl.toString(), {
         method: "GET",
         headers,
+        redirect: "error",
         signal: AbortSignal.timeout(5000)
       });
+      if (res.status >= 300 && res.status < 400) {
+        return null;
+      }
       if (res.status === 404) {
         return { messageId: "", status: "NOT_FOUND" };
       }
       if (!res.ok) {
         return null;
       }
-      const data: any = await res.json();
+      const data: any = await readBoundedJson(res, this.maxResponseBytes, label);
       if (data?.status === "NOT_FOUND" || data?.found === false) {
         return { messageId: "", status: "NOT_FOUND" };
       }
@@ -137,16 +217,32 @@ export class HttpActionProvider implements ToolSender {
   }
 }
 
+export function isLiveActionProviderEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.ACTION_PROVIDER_MODE || "").toLowerCase() === "live";
+}
+
 export function registerConfiguredHttpActionProviders(
   env: NodeJS.ProcessEnv = process.env,
   registry: Record<string, ToolSender> = {}
 ): string[] {
-  if ((env.ACTION_PROVIDER_MODE || "").toLowerCase() !== "live") {
+  if (!isLiveActionProviderEnabled(env)) {
+    return [];
+  }
+
+  const allowedHosts = (env.ACTION_ALLOWED_HOSTS || "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+
+  // Fail closed in staging/production: live outbound actions require an explicit ACTION_ALLOWED_HOSTS allow-list.
+  const cfg = loadConfig();
+  if (isHardenedEnv(cfg.appEnv) && allowedHosts.length === 0) {
     return [];
   }
 
   const registered: string[] = [];
   const token = (env.ACTION_PROVIDER_TOKEN || "").trim() || undefined;
+  const maxResponseBytes = Number(env.ACTION_MAX_RESPONSE_BYTES || 0) || DEFAULT_MAX_ACTION_RESPONSE_BYTES;
 
   const ticketUrl = (env.ACTION_TICKET_ENDPOINT || "").trim();
   if (ticketUrl) {
@@ -154,7 +250,9 @@ export function registerConfiguredHttpActionProviders(
       tool: "ticket_notification",
       endpointUrl: ticketUrl,
       receiptEndpointUrl: (env.ACTION_TICKET_RECEIPT_ENDPOINT || "").trim() || undefined,
-      bearerToken: token
+      bearerToken: token,
+      allowedHosts: allowedHosts.length > 0 ? allowedHosts : undefined,
+      maxResponseBytes
     });
     registered.push("ticket_notification");
   }
@@ -165,7 +263,9 @@ export function registerConfiguredHttpActionProviders(
       tool: "calendar_window",
       endpointUrl: calendarUrl,
       receiptEndpointUrl: (env.ACTION_CALENDAR_RECEIPT_ENDPOINT || "").trim() || undefined,
-      bearerToken: token
+      bearerToken: token,
+      allowedHosts: allowedHosts.length > 0 ? allowedHosts : undefined,
+      maxResponseBytes
     });
     registered.push("calendar_window");
   }

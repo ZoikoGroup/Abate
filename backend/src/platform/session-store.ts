@@ -178,50 +178,57 @@ export async function validateAndTouchAuthSession(
   sessionId: string,
   now: Date = new Date(),
   cfg: AppConfig = loadConfig()
-): Promise<void> {
+): Promise<{ idleExpiresAt: string; absoluteExpiresAt: string }> {
   if (!UUID_RE.test(sessionId)) {
     throw new AppError("UNAUTHENTICATED", "Invalid session identifier.");
   }
 
-  await withTenant(tenantId, async (tx) => {
+  const outcome = await withTenant(tenantId, async (tx) => {
     const res = await tx.q(
       `SELECT id, revoked_at, idle_expires_at, absolute_expires_at FROM auth_session WHERE id = $1`,
       [sessionId]
     );
     if (!res.rowCount || res.rowCount === 0) {
-      throw new AppError("UNAUTHENTICATED", "Session not found or expired.");
+      return { ok: false as const, message: "Session not found or expired." };
     }
     const row = res.rows[0];
     if (row.revoked_at) {
-      throw new AppError("UNAUTHENTICATED", "Session has been revoked.");
+      return { ok: false as const, message: "Session has been revoked." };
     }
     const nowMs = now.getTime();
-    if (new Date(row.absolute_expires_at).getTime() <= nowMs) {
+    const absMs = new Date(row.absolute_expires_at).getTime();
+    if (absMs <= nowMs) {
       await tx.q(
         `UPDATE auth_session SET revoked_at = $1, revoked_reason = $2, refresh_token_hash = NULL WHERE id = $3`,
         [now.toISOString(), "ABSOLUTE_TIMEOUT", sessionId]
       );
-      throw new AppError("UNAUTHENTICATED", "Session absolute lifetime exceeded. Please sign in again.");
+      return { ok: false as const, message: "Session absolute lifetime exceeded. Please sign in again." };
     }
     if (new Date(row.idle_expires_at).getTime() <= nowMs) {
       await tx.q(
         `UPDATE auth_session SET revoked_at = $1, revoked_reason = $2, refresh_token_hash = NULL WHERE id = $3`,
         [now.toISOString(), "IDLE_TIMEOUT", sessionId]
       );
-      throw new AppError("UNAUTHENTICATED", "Session expired due to inactivity. Please sign in again.");
+      return { ok: false as const, message: "Session expired due to inactivity. Please sign in again." };
     }
 
     const nextIdle = new Date(
       Math.min(
         nowMs + cfg.sessionIdleTimeoutSeconds * 1000,
-        new Date(row.absolute_expires_at).getTime()
+        absMs
       )
     ).toISOString();
     await tx.q(
       `UPDATE auth_session SET last_seen_at = $1, idle_expires_at = $2 WHERE id = $3`,
       [now.toISOString(), nextIdle, sessionId]
     );
+    return { ok: true as const, idleExpiresAt: nextIdle, absoluteExpiresAt: new Date(absMs).toISOString() };
   });
+
+  if (!outcome.ok) {
+    throw new AppError("UNAUTHENTICATED", outcome.message);
+  }
+  return { idleExpiresAt: outcome.idleExpiresAt, absoluteExpiresAt: outcome.absoluteExpiresAt };
 }
 
 export async function revokeAuthSession(

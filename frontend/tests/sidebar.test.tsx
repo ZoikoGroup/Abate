@@ -62,5 +62,22 @@ assert.ok(adminHtml.includes("Legal Sector Pack"));
 assert.ok(adminHtml.includes("DEMO"));
 assert.ok(adminHtml.includes("Synthetic demo data. Not customer data."));
 assert.ok(adminHtml.includes('aria-expanded="true"'));
+assert.ok(adminHtml.includes('aria-label="Collapse sidebar"'), "Must include collapse rail toggle button");
+assert.ok(adminHtml.includes("30-Day Simulation (Simulation)"), "Demo group must include labelled Simulation item");
 
-console.log("✔ Sidebar component unit tests passed (role-driven allowedNav, sector pack, demo lockdown, ARIA).");
+// 3. Fail closed when allowedNav is null (before /api/v2/me resolves)
+const nullNavHtml = renderToStaticMarkup(
+  React.createElement(Sidebar, {
+    activeTab: "dashboard",
+    onSelectTab: () => {},
+    allowedNav: null,
+    devTokenEnabled: false,
+    sectorProfile: genericProfile,
+    tenantName: "Pilot Org",
+    onOpenDemo: () => {}
+  })
+);
+assert.ok(!nullNavHtml.includes("Dashboard"), "Sidebar must fail closed when allowedNav is null");
+assert.ok(!nullNavHtml.includes("ADMINISTRATION"), "Sidebar must not show Administration when allowedNav is null");
+
+console.log("✔ Sidebar component unit tests passed (role-driven allowedNav, fail-closed null, collapse toggle, sector pack, demo lockdown, ARIA).");

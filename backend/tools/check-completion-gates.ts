@@ -4,6 +4,15 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { execSync } from "node:child_process";
+
+function getHeadShortSha(): string | null {
+  try {
+    return execSync("git rev-parse --short HEAD", { cwd: path.resolve(__dirname, "../.."), encoding: "utf8" }).trim();
+  } catch {
+    return null;
+  }
+}
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 
@@ -161,6 +170,17 @@ function evaluateGates(): GateCheck[] {
     signoffExpiryMs > Date.now()
   );
 
+  const headSha = getHeadShortSha();
+  const dossierShaMatchesHead = Boolean(headSha && dossier?.commitSha && String(dossier.commitSha).startsWith(headSha));
+  const hasImageDigests = Boolean(dossier?.system?.imageDigests && Object.keys(dossier.system.imageDigests).length > 0);
+  const g10MissingReasons: string[] = [];
+  if (!dossierShaMatchesHead) {
+    g10MissingReasons.push(`commitSha is ${dossier?.commitSha || "missing"} (HEAD is ${headSha || "unknown"})`);
+  }
+  if (!hasImageDigests) {
+    g10MissingReasons.push("imageDigests is null");
+  }
+
   return [
     {
       gate: "G1",
@@ -250,11 +270,17 @@ function evaluateGates(): GateCheck[] {
       gate: "G10",
       name: "Release decision",
       owner: "Named Release Authority",
-      status: g10Ratified ? "PASS" : "PENDING_HUMAN_SIGNOFF",
+      status: g10Ratified && dossierShaMatchesHead && hasImageDigests
+        ? "PASS"
+        : g10MissingReasons.length > 0
+          ? "PENDING_STAGING"
+          : "PENDING_HUMAN_SIGNOFF",
       evidence: "evidence/release-dossier.json, evidence/dossier-signoff.json",
-      detail: g10Ratified
+      detail: g10Ratified && dossierShaMatchesHead && hasImageDigests
         ? `Ratified by ${signoff.signedBy} (${signoff.role}).`
-        : "Dossier is READY FOR REVIEW (bound to commit SHA + SBOM + image digests); awaiting human execution of sign-dossier.ts."
+        : g10MissingReasons.length > 0
+          ? `Dossier needs rebuild before signing (${g10MissingReasons.join("; ")}).`
+          : "Dossier is READY FOR REVIEW (bound to HEAD commit SHA + SBOM + image digests); awaiting human execution of sign-dossier.ts."
     }
   ];
 }
