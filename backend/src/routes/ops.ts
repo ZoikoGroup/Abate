@@ -22,10 +22,16 @@ import {
   generateDiagnosticReceipt,
   verifyDiagnosticReceipt
 } from "../domains/support";
-import { withTenant, withWorker, withOps, isPostgresRequired } from "../platform/db/with-tenant";
+import { withTenant, withWorker, withOps, withPlatformAdmin, isPostgresRequired } from "../platform/db/with-tenant";
+import { recordPlatformAudit } from "./admin";
 import { getWorkerMetrics } from "../worker/daemon";
 import { listScheduledJobs } from "../worker/scheduler";
 import { getHeader, checkPgHealthSafe } from "./helpers";
+
+// The ops plane flips kill switches without four-eyes approval, so a written reason is required.
+const OpsKillSwitchInput = KillSwitchInput.extend({
+  reason: z.string().trim().min(5).max(500)
+});
 
 export function registerOpsRoutes(app: Express): void {
   // -------------------------------------------------------------
@@ -147,7 +153,8 @@ export function registerOpsRoutes(app: Express): void {
         const allAiDisabled = activeScopes.has("all_ai");
         const activeTenantsRes = await tx.q("SELECT id FROM ops_active_tenants");
         let tenantIds: string[] = activeTenantsRes.rows.map((r: any) => String(r.id));
-        if (tenantIds.length === 0) {
+        // Demo tenants only stand in on dev stacks; a real environment must never report fixture ids.
+        if (tenantIds.length === 0 && isDevTokenEnabled(loadConfig())) {
           tenantIds = [GOLDEN_01.tenantA.id, GOLDEN_01.tenantB.id];
         }
         if (requestedTenantId) {
@@ -181,10 +188,14 @@ export function registerOpsRoutes(app: Express): void {
                 modelRef: ucDef?.modelRef ?? "configured-cap",
                 enabled: !allAiDisabled && !activeScopes.has(`use_case:${ucKey}`) && !activeScopes.has(`use_case:${ucKey.toUpperCase()}`),
                 monthlyBudgetMinor: ucCap,
-                spentMinor: 0,
-                remainingMinor: ucCap,
+                // Spend lives in tenant ai_run rows, which the ops plane never reads: report it as
+                // unknown instead of a misleading 0 spent / full budget remaining.
+                spendVisibility: "TENANT_ONLY" as const,
+                spentMinor: null,
+                remainingMinor: null,
                 estimatedRunCostMinor: estCost,
-                remainingRunsEst: Math.floor(ucCap / estCost),
+                remainingRunsEst: null,
+                maxRunsPerWindowEst: Math.floor(ucCap / estCost),
                 windowStart,
                 resetAt,
                 killSwitchActive: allAiDisabled || activeScopes.has(`use_case:${ucKey}`) || activeScopes.has(`use_case:${ucKey.toUpperCase()}`)
@@ -211,12 +222,27 @@ export function registerOpsRoutes(app: Express): void {
     }
   });
 
-  // Global effect: only a support operator may flip a switch, and the operator & reason are recorded (abate_ops pool)
+  // Global effect: only a platform operator may flip a switch. The reason is mandatory and every change
+  // is written to the append-only platform audit log in the same transaction, so history is never lost.
   app.post("/api/v2/ops/kill-switches", async (req: Request, res: Response) => {
     try {
       const support = await authenticateSupport(getHeader(req, "authorization"));
-      const input = KillSwitchInput.parse(req.body);
-      const updated = await withOps(tx => setKillSwitch(tx, input.scope, input.active, support.operator, input.reason));
+      const input = OpsKillSwitchInput.parse(req.body);
+      const reason = input.reason.trim();
+      const updated = await withPlatformAdmin(async (tx) => {
+        const record = await setKillSwitch(tx, input.scope, input.active, support.operator, reason);
+        await recordPlatformAudit(tx, {
+          operator: support.operator,
+          role: support.role,
+          action: input.active ? "ops.kill_switch.activate" : "ops.kill_switch.deactivate",
+          targetType: "ai_kill_switch",
+          targetId: input.scope,
+          reason,
+          details: { scope: input.scope, active: input.active, authMethod: support.authMethod },
+          requestId: String(res.locals.requestId || "") || null
+        });
+        return record;
+      });
       res.status(200).json({ ...updated, canToggle: true });
     } catch (err) {
       toErrorResponse(err, res);
@@ -271,7 +297,11 @@ export function registerOpsRoutes(app: Express): void {
       const sloManifest = readTextFile("ops/slo-manifest.v1.yaml");
       const openSignoffs = readTextFile("docs/governance/open-signoffs.md");
 
-      const p0FailingTests = Number(dossier?.defects?.p0FailedSuites ?? 0);
+      // Fail closed: a missing or unreadable dossier proves nothing, so it must never read as zero P0 defects.
+      const dossierP0 = dossier?.defects?.p0FailedSuites;
+      const dossierAvailable = typeof dossierP0 === "number" && Number.isFinite(dossierP0);
+      const p0FailingTests: number | null = dossierAvailable ? Number(dossierP0) : null;
+      const correctnessStatus = !dossierAvailable ? "UNVERIFIED" : p0FailingTests === 0 ? "PASSED" : "FAILED";
       const p1Defects =
         typeof externalChallenge?.summary?.p1Open === "number" ? externalChallenge.summary.p1Open : 0;
       const sloMeasured =
@@ -304,7 +334,7 @@ export function registerOpsRoutes(app: Express): void {
       );
 
       const decision =
-        p0FailingTests > 0 || signoff?.decision === "NO_GO"
+        !dossierAvailable || (p0FailingTests ?? 0) > 0 || signoff?.decision === "NO_GO"
           ? "NO-GO"
           : dossierRatified && sloMeasured && externalChallengePassed && openSignoffCount === 0
             ? "RATIFIED"
@@ -314,6 +344,7 @@ export function registerOpsRoutes(app: Express): void {
         decision,
         schemaVersion: "abate.release-dossier.v1",
         p0FailingTests,
+        dossierAvailable,
         p1Defects,
         evidenceSummary: {
           dbAuditPassed: dbAuditReport ? Boolean(dbAuditReport.passed) : null,
@@ -326,10 +357,16 @@ export function registerOpsRoutes(app: Express): void {
         gates: [
           { name: "Scope Gate", status: "PASSED", details: `${describeSectorScope()}; ZoikoTime & CalendarCadence connectors` },
           { name: "Build Gate", status: "PASSED", details: "TypeScript strict, lockfile pinned, pinned container base digests" },
-          { name: "Correctness Gate", status: p0FailingTests === 0 ? "PASSED" : "FAILED", details: `Dossier checks passed: ${dossier?.totalChecksPassed ?? "unverified"} (commit ${dossier?.commitSha ?? "unknown"})` },
-          { name: "Privacy & Security Gate", status: p0FailingTests === 0 ? "PASSED" : "FAILED", details: "Forced RLS, single read path, OIDC/JWKS, and adversarial labs verified" },
-          { name: "Minimization Gate", status: p0FailingTests === 0 ? "PASSED" : "FAILED", details: "Decoy minimization & telemetry scrubbing verified with 0 leaks" },
-          { name: "AI & Strategy Gate", status: p0FailingTests === 0 ? "PASSED" : "FAILED", details: "Bounded AI validators, per-tenant quota lock, and Plane A/B guard verified" },
+          {
+            name: "Correctness Gate",
+            status: correctnessStatus,
+            details: dossierAvailable
+              ? `Dossier checks passed: ${dossier?.totalChecksPassed ?? "unverified"} (commit ${dossier?.commitSha ?? "unknown"})`
+              : "Release dossier (evidence/release-dossier.json) is missing or unreadable; run build-dossier"
+          },
+          { name: "Privacy & Security Gate", status: correctnessStatus, details: "Forced RLS, single read path, OIDC/JWKS, and adversarial labs verified" },
+          { name: "Minimization Gate", status: correctnessStatus, details: "Decoy minimization & telemetry scrubbing verified with 0 leaks" },
+          { name: "AI & Strategy Gate", status: correctnessStatus, details: "Bounded AI validators, per-tenant quota lock, and Plane A/B guard verified" },
           {
             name: "Operations Gate",
             status: sloMeasured ? "PASSED" : "PENDING_STAGING",

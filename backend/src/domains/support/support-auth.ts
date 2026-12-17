@@ -223,10 +223,12 @@ function validateSupportClaims(
     acr.includes("aal3");
   const mfaVerified = authMethod === "oidc" ? oidcMfaSatisfied : decoded.mfa !== false;
 
-  if (authMethod === "oidc" && requireSuperAdmin && !mfaVerified) {
+  // Support operators can read cross-tenant operational state and flip kill switches, so the IdP
+  // must have asserted MFA for them as well as for Super Admins.
+  if (authMethod === "oidc" && !mfaVerified) {
     throw new AppError(
       "UNAUTHENTICATED",
-      "OIDC MFA (amr claim such as mfa/hwk/otp/webauthn or MFA acr) is required for Platform Super Admin access."
+      "OIDC MFA (amr claim such as mfa/hwk/otp/webauthn or MFA acr) is required for platform operator access."
     );
   }
 
@@ -280,11 +282,7 @@ export async function authenticateSuperAdminRequest(req: Request): Promise<Suppo
 
   const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : null;
   if (authHeader && authHeader.startsWith("Bearer ")) {
-    const identity = await authenticatePlatformOperator(authHeader, true, "bearer");
-    if (await isAdminSessionRevoked(identity.sessionId)) {
-      throw new AppError("UNAUTHENTICATED", "Platform operator session has been revoked.");
-    }
-    return identity;
+    return authenticatePlatformOperator(authHeader, true, "bearer");
   }
 
   const cookieHeader = typeof req.headers.cookie === "string" ? req.headers.cookie : undefined;
@@ -310,11 +308,7 @@ export async function authenticateSuperAdminRequest(req: Request): Promise<Suppo
     return oidcCookieIdentity;
   }
 
-  const identity = await authenticatePlatformOperator(`Bearer ${cookieToken}`, true, "admin_cookie");
-  if (await isAdminSessionRevoked(identity.sessionId)) {
-    throw new AppError("UNAUTHENTICATED", "Platform operator session has been revoked.");
-  }
-  return identity;
+  return authenticatePlatformOperator(`Bearer ${cookieToken}`, true, "admin_cookie");
 }
 
 /**
@@ -390,7 +384,7 @@ async function authenticatePlatformOperator(
 
   if (OIDC_ASYMMETRIC_ALGS.includes(alg as jwt.Algorithm)) {
     const claims = await verifyOidcJwt(token, { audience: supportAudience, cfg });
-    return validateSupportClaims(claims, requireSuperAdmin, "oidc");
+    return assertNotRevoked(validateSupportClaims(claims, requireSuperAdmin, "oidc"));
   }
 
   if (!isDevTokenEnabled(cfg)) {
@@ -408,5 +402,13 @@ async function authenticatePlatformOperator(
     throw new AppError("UNAUTHENTICATED", "Invalid or expired platform operator token.");
   }
 
-  return validateSupportClaims(decoded, requireSuperAdmin, sourceMethod);
+  return assertNotRevoked(validateSupportClaims(decoded, requireSuperAdmin, sourceMethod));
+}
+
+// A logged-out or revoked operator session must fail on every platform plane, not only /admin/*.
+async function assertNotRevoked(identity: SupportIdentity): Promise<SupportIdentity> {
+  if (await isAdminSessionRevoked(identity.sessionId)) {
+    throw new AppError("UNAUTHENTICATED", "Platform operator session has been revoked.");
+  }
+  return identity;
 }
