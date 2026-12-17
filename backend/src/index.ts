@@ -844,8 +844,10 @@ app.post("/api/v2/metrics/:id/recalculate", async (req: Request, res: Response) 
     const metricId = String(req.params.id);
     const idempotencyKey =
       getHeader(req, "idempotency-key") ||
-      getHeader(req, "x-idempotency-key") ||
-      `recalc-${metricId}-${crypto.randomUUID()}`;
+      getHeader(req, "x-idempotency-key");
+    if (!idempotencyKey) {
+      throw new AppError("VALIDATION", "Header 'Idempotency-Key' is required for metric recalculation.");
+    }
     const requestHash = computeRequestHash({ metricId, action: "metric.recalculate" });
 
     const out = await runCommand({
@@ -871,9 +873,9 @@ app.post("/api/v2/metrics/:id/recalculate", async (req: Request, res: Response) 
         return {
           result: {
             jobId,
-            status: "QUEUED",
+            status: "COMPLETED",
             count: recalculatedCount,
-            message: "Recalculation job queued; stale snapshots and releases scheduled for supersession."
+            message: "Recalculation processed; stale releases marked SUPERSEDED and outbox event recorded."
           },
           audit: {
             purpose: who.purpose,

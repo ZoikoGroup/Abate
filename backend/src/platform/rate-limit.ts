@@ -3,12 +3,13 @@
 // Per-tenant, per-actor, and per-IP rate limiting with stricter tiers on AI, exports, and ingestion.
 // Returns HTTP 429 RATE_LIMITED with Retry-After header and requestId.
 
+import crypto from "node:crypto";
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { loadConfig } from "./config";
 import { recordRateLimitHit } from "./monitoring";
 import { readCookieFromHeader, SESSION_COOKIE_NAME } from "./oidc";
-import { appPool, checkPgHealth } from "./db/with-tenant";
+import { appPool, checkPgHealth, withWorker } from "./db/with-tenant";
 
 export type RateLimitTier = "default" | "ai" | "export" | "ingest";
 
@@ -146,10 +147,43 @@ function consumeBucket(key: string, limit: number, windowMs: number, now: number
   return { allowed: true, retryAfterSec: 0 };
 }
 
+/**
+ * Keyed hash for IP addresses and actor subjects (emails/subs) before persistence in rate_limit_bucket
+ * so raw network or identity data is never stored in bucket_key.
+ */
+export function hashRateLimitKey(raw: string, secret: string = loadConfig().pseudonymSecret): string {
+  return crypto.createHmac("sha256", secret).update(`rl:${raw}`).digest("hex").slice(0, 32);
+}
+
+/**
+ * Deletes expired rate_limit_bucket rows (called by worker scheduled job `rate_limit_prune`).
+ * Uses abate_worker (granted DELETE in migration 0106) when PostgreSQL is active; also sweeps in-memory buckets.
+ */
+export async function pruneExpiredRateLimitBuckets(nowMs: number = Date.now()): Promise<{ prunedPg: number; prunedMemory: number }> {
+  const cutoff = nowMs - 120_000;
+  let prunedMemory = 0;
+  for (const [k, b] of buckets) {
+    if (b.start < cutoff) {
+      buckets.delete(k);
+      prunedMemory++;
+    }
+  }
+
+  let prunedPg = 0;
+  if (await checkPgHealth().catch(() => false)) {
+    const res = await withWorker(async (tx) =>
+      tx.q(`DELETE FROM rate_limit_bucket WHERE expires_at <= $1::timestamptz`, [new Date(nowMs).toISOString()])
+    );
+    prunedPg = res.rowCount ?? 0;
+  }
+  return { prunedPg, prunedMemory };
+}
+
 export function rateLimitMiddleware(req: Request, res: Response, next: NextFunction): void {
   const rl = resolveRateLimitConfig();
   if (!rl.enabled) return next();
 
+  const cfg = loadConfig();
   const now = Date.now();
   const tier = classifyRateLimitTier(req.path);
   const { tenantId, actorSubject } = extractActorHints(req);
@@ -162,13 +196,14 @@ export function rateLimitMiddleware(req: Request, res: Response, next: NextFunct
   }
   if (actorSubject) {
     const actorLimit = tier === "default" ? rl.actorDefaultPerMin : Math.min(rl.actorDefaultPerMin, rl.tierLimits[tier]);
-    checks.push({ key: `actor:${tenantId || "anon"}:${actorSubject}:${tier}`, limit: actorLimit });
+    const actorHash = hashRateLimitKey(`${tenantId || "anon"}:${actorSubject.trim().toLowerCase()}`, cfg.pseudonymSecret);
+    checks.push({ key: `actor:${actorHash}:${tier}`, limit: actorLimit });
   }
   if (!tenantId && !actorSubject && rl.ipDefaultPerMin > 0) {
-    checks.push({ key: `ip:${req.ip || "unknown"}:${tier}`, limit: rl.ipDefaultPerMin });
+    const ipHash = hashRateLimitKey(String(req.ip || "unknown").replace(/^::ffff:/, ""), cfg.pseudonymSecret);
+    checks.push({ key: `ip:${ipHash}:${tier}`, limit: rl.ipDefaultPerMin });
   }
 
-  const cfg = loadConfig();
   const preferPgStore =
     process.env.RATE_LIMIT_STORE === "pg" ||
     (process.env.RATE_LIMIT_STORE !== "memory" && (cfg.appEnv === "staging" || cfg.appEnv === "production"));

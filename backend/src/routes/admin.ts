@@ -781,6 +781,7 @@ export function registerAdminRoutes(app: Express): void {
           "overview",
           "tenants",
           "access_requests",
+          "public_inquiries",
           "platform_users",
           "approvals",
           "users",

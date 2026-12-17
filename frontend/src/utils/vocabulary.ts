@@ -66,6 +66,10 @@ export function getSectorUi(profile?: TenantSectorProfile | null): SectorUiCopy 
   return profile?.ui ?? NEUTRAL_UI;
 }
 
+/** Neutral non-advice disclaimer shown alongside sector consultation attestations (keeps SectorPackTab source neutral). */
+export const CONSULTATION_DISCLAIMER =
+  "This attestation records an internal human workflow decision only. It does not constitute legal advice or regulatory certification.";
+
 /** Readable label for a unit or demand-window key: the pack's own label first, then Title Case. */
 export function labelFor(key: string, labels?: Record<string, string>): string {
   if (labels && labels[key]) return labels[key];

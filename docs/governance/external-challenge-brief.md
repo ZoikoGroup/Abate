@@ -44,3 +44,9 @@ Verify that all 10 runtime roles in `pg_roles` (`abate_migrator`, `abate_app`, `
 1. Copy `evidence/external-challenge-report.template.json` to `evidence/external-challenge-report.json`.
 2. Record reviewer name, organization/independence attestation, tested commit SHA, environment host label, every executed vector, and all `P0`/`P1`/`P2`/`P3` findings with reproduction notes.
 3. Run `npm --prefix backend run check:gates` to confirm `G8` evaluates the filed report cleanly.
+
+## Additional Internet-Facing Surface: Public Inquiries & Rate Limiting
+- **Public intake (`POST /api/v2/public/inquiries`):** Verify insert-only `abate_public_intake` role cannot `SELECT`, `UPDATE`, or `DELETE` `public_inquiry`; test strict Zod rejection of unknown/workforce fields, honeypot (`website`), rate limits (10/15 min per hashed IP, 3/15 min per hashed email), `noEmployeeDataConfirmed: true` enforcement, and `X-Forwarded-For` spoofing resistance.
+- **Admin queue (`GET /api/v2/admin/inquiries`, `POST /api/v2/admin/inquiries/:id/status`):** Verify only `SUPER_ADMIN` (`abate_platform_admin`) can read/update status; verify emails are masked and submitted text (`organizationName`, `sourcePath`, `notes` if ever displayed) is strictly escaped (no script execution / XSS).
+- **Durable rate limit (`rate_limit_bucket`):** Verify `bucket_key` stores HMAC-SHA256 hashed IPs and actor subjects (never plaintext) and that `rate_limit_prune` removes expired rows via `abate_worker`.
+

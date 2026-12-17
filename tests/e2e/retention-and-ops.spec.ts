@@ -14,7 +14,7 @@ test.describe("Phase 5 Legal Holds & Phase 8 Support Operations E2E", () => {
     // 1. Retention & Legal Hold (Phase 5)
     await page.locator("nav.tabs-navigation").getByRole("button", { name: "Retention & Legal Hold (Phase 5)", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Jurisdiction Pack in Effect/i })).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText("COVERED", { exact: true })).toBeVisible();
+    await expect(page.getByText("COVERED", { exact: true }).first()).toBeVisible();
 
     const matterId = `MATTER-E2E-${Date.now().toString().slice(-5)}`;
     await page.getByLabel(/Work item \/ Hold reference|Matter reference/i).fill(matterId);

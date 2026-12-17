@@ -293,6 +293,11 @@ export function LoginScreen({
                 Development token issuance is disabled in this environment. Authenticate via OIDC with MFA to establish an HttpOnly, CSRF-protected session.
               </div>
 
+              <div className="ds-mfa-box" role="note">
+                <strong>Multi-Factor Authentication (MFA):</strong> MFA and password recovery are delegated strictly to your organization&apos;s Identity Provider.
+                Abate stores zero local passwords and verifies OIDC <code>amr</code> and <code>auth_time</code> claims on every session exchange and admin step-up.
+              </div>
+
               {loginMode === "TENANT" && oidcConfig?.authorizationEndpoint && oidcConfig?.clientId && (
                 <div>
                   <button

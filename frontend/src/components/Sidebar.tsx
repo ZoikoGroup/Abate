@@ -39,6 +39,7 @@ export interface SidebarProps {
 interface NavEntry {
   tab?: SidebarTabKey;
   label: string;
+  icon: string;
   demoAction?: boolean;
 }
 
@@ -57,10 +58,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     DEMO: true
   });
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const drawerRef = useRef<HTMLElement | null>(null);
   const drawerTriggerRef = useRef<HTMLButtonElement | null>(null);
 
-  const isNavAllowed = (navKey: string): boolean => !allowedNav || allowedNav.includes(navKey);
+  // Fail closed: never render navigation items before /api/v2/me allowedNav is explicitly provided
+  const isNavAllowed = (navKey: string): boolean => Boolean(allowedNav && allowedNav.includes(navKey));
 
   // Focus trap & Escape handler when mobile drawer modal is active
   useEffect(() => {
@@ -95,76 +98,84 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [drawerOpen]);
 
   const workspaceItems: NavEntry[] = [];
-  if (isNavAllowed("DASHBOARD")) workspaceItems.push({ tab: "dashboard", label: "Dashboard" });
+  if (isNavAllowed("DASHBOARD")) workspaceItems.push({ tab: "dashboard", icon: "◈", label: "Dashboard" });
   if (isNavAllowed("ORGANIZATIONS")) {
     workspaceItems.push({
       tab: "organizations",
+      icon: "▦",
       label: devTokenEnabled ? "Organizations & Idempotency" : "Organizations"
     });
   }
   if (isNavAllowed("INGESTION")) {
     workspaceItems.push({
       tab: "ingestion",
+      icon: "⇄",
       label: devTokenEnabled ? "Ingestion & Work Ledger (Phase 2)" : "Connections & Work Ledger"
     });
   }
   if (isNavAllowed("COHORT_ANALYTICS")) {
     workspaceItems.push({
       tab: "analytics",
+      icon: "◔",
       label: devTokenEnabled ? "Cohort Analytics & Privacy (Phase 3)" : "Cohort Analytics & Privacy"
     });
   }
   if (isNavAllowed("HAZARD_CONTROL")) {
     workspaceItems.push({
       tab: "hazards",
+      icon: "⛨",
       label: devTokenEnabled ? "Hazards & Controls (Phase 4)" : "Hazards & Controls"
     });
   }
   if (isNavAllowed("VERIFIER")) {
-    workspaceItems.push({ tab: "verifier", label: "Audit Verifier & Merkle" });
+    workspaceItems.push({ tab: "verifier", icon: "✓", label: "Audit Verifier & Merkle" });
   }
   if (isNavAllowed("BOUNDED_AI")) {
     workspaceItems.push({
       tab: "ai",
+      icon: "✦",
       label: devTokenEnabled ? "Bounded AI & Actions (Phase 6)" : "Bounded AI & Actions"
     });
   }
   if (isNavAllowed("OUTCOMES")) {
     workspaceItems.push({
       tab: "outcomes",
+      icon: "◫",
       label: devTokenEnabled ? "Outcomes & AI Change (Phase 7)" : "Work-Design Outcomes & AI Change"
     });
   }
   if (isSectorPackActive(sectorProfile) && (isNavAllowed("SECTOR_PACK") || isNavAllowed("LEGAL_PRACTICE"))) {
-    workspaceItems.push({ tab: "sector", label: getSectorUi(sectorProfile).navLabel });
+    workspaceItems.push({ tab: "sector", icon: "§", label: getSectorUi(sectorProfile).navLabel });
   }
 
   const adminItems: NavEntry[] = [];
-  if (isNavAllowed("TENANT_ADMIN")) adminItems.push({ tab: "tenant_admin", label: "Tenant Admin" });
+  if (isNavAllowed("TENANT_ADMIN")) adminItems.push({ tab: "tenant_admin", icon: "⚙", label: "Tenant Admin" });
   if (isNavAllowed("RETENTION")) {
     adminItems.push({
       tab: "retention",
+      icon: "⧗",
       label: devTokenEnabled ? "Retention & Legal Hold (Phase 5)" : "Retention, Holds & Rights"
     });
   }
-  if (isNavAllowed("AUDIT")) adminItems.push({ tab: "audit", label: "Append-Only Audit Trail" });
+  if (isNavAllowed("AUDIT")) adminItems.push({ tab: "audit", icon: "≡", label: "Append-Only Audit Trail" });
   if (isNavAllowed("OPS")) {
     adminItems.push({
       tab: "operations",
+      icon: "◉",
       label: devTokenEnabled ? "Operations & Support (B8)" : "Operations & Support"
     });
   }
   if (devTokenEnabled && isNavAllowed("ISOLATION")) {
-    adminItems.push({ tab: "isolation", label: "Tenant Isolation & Attack Lab" });
+    adminItems.push({ tab: "isolation", icon: "⛊", label: "Tenant Isolation & Attack Lab" });
   }
   if (devTokenEnabled && isNavAllowed("OUTBOX")) {
-    adminItems.push({ tab: "outbox", label: "Transactional Outbox" });
+    adminItems.push({ tab: "outbox", icon: "⤴", label: "Transactional Outbox" });
   }
   if (isNavAllowed("CONSTITUTIONAL")) {
-    adminItems.push({ tab: "constitutional", label: "Constitutional Invariants" });
+    adminItems.push({ tab: "constitutional", icon: "⚖", label: "Constitutional Invariants" });
   }
   if (isNavAllowed("HELP_DOCS")) {
-    adminItems.push({ tab: "help", label: "Help, Glossary & API Docs" });
+    adminItems.push({ tab: "help", icon: "?", label: "Help, Glossary & API Docs" });
   }
 
   const toggleGroup = (groupKey: string) => {
@@ -188,17 +199,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const listId = `sidebar-group-${groupKey.toLowerCase()}`;
     return (
       <div className="sidebar-group" key={groupKey}>
-        <button
-          type="button"
-          className="sidebar-group-toggle"
-          aria-expanded={expanded}
-          aria-controls={listId}
-          onClick={() => toggleGroup(groupKey)}
-        >
-          <span>{title}</span>
-          <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
-        </button>
-        {expanded && (
+        {!collapsed && (
+          <button
+            type="button"
+            className="sidebar-group-toggle"
+            aria-expanded={expanded}
+            aria-controls={listId}
+            onClick={() => toggleGroup(groupKey)}
+          >
+            <span>{title}</span>
+            <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+          </button>
+        )}
+        {(collapsed || expanded) && (
           <div id={listId} className="sidebar-group-items">
             {items.map((item) => {
               const isActive = !item.demoAction && item.tab === activeTab;
@@ -208,9 +221,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   type="button"
                   className={`tab-button sidebar-item ${isActive ? "active" : ""} ${item.demoAction ? "demo-tab-btn" : ""}`}
                   aria-current={isActive ? "page" : undefined}
+                  aria-label={collapsed ? item.label : undefined}
+                  title={collapsed ? item.label : undefined}
                   onClick={() => handleItemClick(item)}
                 >
-                  {item.label}
+                  <span className="sidebar-item-icon" aria-hidden="true">{item.icon}</span>
+                  <span className={collapsed ? "sr-only" : "sidebar-item-label"}>{item.label}</span>
                 </button>
               );
             })}
@@ -221,7 +237,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const demoItems: NavEntry[] = devTokenEnabled
-    ? [{ label: "✨ Live Demo Console", demoAction: true }]
+    ? [
+        { icon: "✨", label: "Live Demo Console", demoAction: true },
+        { icon: "▶", label: "30-Day Simulation (Simulation)", demoAction: true }
+      ]
     : [];
 
   return (
@@ -255,15 +274,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div
         id="abate-workspace-sidebar"
         ref={drawerRef as React.RefObject<HTMLDivElement>}
-        className={`app-sidebar ${drawerOpen ? "drawer-open" : ""}`}
+        className={`app-sidebar ${collapsed && !drawerOpen ? "collapsed" : ""} ${drawerOpen ? "drawer-open" : ""}`}
         role={drawerOpen ? "dialog" : undefined}
         aria-modal={drawerOpen ? "true" : undefined}
         aria-label={drawerOpen ? "Navigation Drawer" : undefined}
       >
         <div className="sidebar-header-meta">
           <div className="sidebar-brand-row">
-            <span className="sidebar-brand-mark">ABATE</span>
-            {tenantName && <span className="sidebar-tenant-pill">{tenantName}</span>}
+            <span className="sidebar-brand-mark">{collapsed && !drawerOpen ? "Ω" : "ABATE"}</span>
+            {tenantName && (!collapsed || drawerOpen) && <span className="sidebar-tenant-pill">{tenantName}</span>}
+            {!drawerOpen && (
+              <button
+                type="button"
+                className="sidebar-collapse-btn"
+                aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                aria-expanded={!collapsed}
+                title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                onClick={() => setCollapsed((v) => !v)}
+              >
+                {collapsed ? "»" : "«"}
+              </button>
+            )}
             {drawerOpen && (
               <button
                 type="button"

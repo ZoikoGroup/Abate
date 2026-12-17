@@ -449,7 +449,10 @@ async function main() {
     assert.strictEqual(staleHaz.status, 409);
 
     // 3. Long-running metric recalculation returns 202 Accepted + jobId
-    const recalc = await expressCall("POST", "/api/v2/metrics/BOUNDARY_INTRUSION_SHARE/recalculate", { token: tokenA });
+    const recalc = await expressCall("POST", "/api/v2/metrics/BOUNDARY_INTRUSION_SHARE/recalculate", {
+      token: tokenA,
+      headers: { "idempotency-key": `completion-recalc-${crypto.randomUUID()}` }
+    });
     assert.strictEqual(recalc.status, 202);
     assert.ok(recalc.body.jobId, "202 Accepted response must include jobId");
   });

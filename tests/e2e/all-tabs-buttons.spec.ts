@@ -61,13 +61,13 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     const createRes = page.waitForResponse(r => r.url().includes("/api/v2/organizations") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Create Organization via runCommand/i }).click();
     expect([200, 201]).toContain((await createRes).status());
-    await expect(page.getByText("COMMAND COMPLETED (SUCCESS)")).toBeVisible();
-    await expect(page.locator("table").getByText(uniqueName)).toHaveCount(1);
+    await expect(page.getByText(/Successfully processed command via runCommand pipeline/i)).toBeVisible();
+    await expect(page.getByRole("list", { name: "Organization hierarchy" }).getByText(uniqueName)).toHaveCount(1);
 
     const replayRes = page.waitForResponse(r => r.url().includes("/api/v2/organizations") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Replay Exact Same Request/i }).click();
     expect((await replayRes).status()).toBe(200);
-    await expect(page.locator("table").getByText(uniqueName)).toHaveCount(1);
+    await expect(page.getByRole("list", { name: "Organization hierarchy" }).getByText(uniqueName)).toHaveCount(1);
 
     const conflictRes = page.waitForResponse(r => r.url().includes("/api/v2/organizations") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Tamper Payload with Same Key/i }).click();
@@ -96,7 +96,7 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     const dupRes = page.waitForResponse(r => r.url().includes("/api/v2/connectors/zoikotime/batches") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Send Duplicate Replay/i }).click();
     expect((await dupRes).status()).toBe(200);
-    await expect(page.getByText(/Duplicate Batch Handled Idempotently/i)).toBeVisible();
+    await expect(page.getByText(/Idempotent Duplicate Replay Verified/i)).toBeVisible();
 
     const decoyRes = page.waitForResponse(r => r.url().includes("/api/v2/connectors/zoikotime/batches") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Send Surveillance Decoy/i }).click();
@@ -110,38 +110,43 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
 
     const regRes = page.waitForResponse(r => r.url().includes("/api/v2/connections") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Register Connection/i }).click();
-    expect([200, 201]).toContain((await regRes).status());
+    const regHttpRes = await regRes;
+    expect([200, 201]).toContain(regHttpRes.status());
+    const createdConn = (await regHttpRes.json()) as { id: string };
     await expect(page.getByText(/Source Connection Registered/i)).toBeVisible();
 
+    const targetRow = page.locator("table tbody tr", { hasText: createdConn.id.slice(0, 8) });
+    await expect(targetRow).toBeVisible();
+
     const pauseRes = page.waitForResponse(r => r.url().includes("/pause") && r.request().method() === "POST");
-    await page.getByRole("button", { name: "Pause", exact: true }).last().click();
+    await targetRow.getByRole("button", { name: "Pause", exact: true }).click();
     expect((await pauseRes).status()).toBe(200);
     await expect(page.getByText(/Connection PAUSED/i)).toBeVisible();
 
     const resumeRes = page.waitForResponse(r => r.url().includes("/resume") && r.request().method() === "POST");
-    await page.getByRole("button", { name: "Resume", exact: true }).last().click();
+    await targetRow.getByRole("button", { name: "Resume", exact: true }).click();
     expect((await resumeRes).status()).toBe(200);
     await expect(page.getByText(/Connection RESUMED/i)).toBeVisible();
 
     const suspendRes = page.waitForResponse(r => r.url().includes("/suspend") && r.request().method() === "POST");
-    await page.getByRole("button", { name: "Suspend", exact: true }).last().click();
+    await targetRow.getByRole("button", { name: "Suspend", exact: true }).click();
     expect((await suspendRes).status()).toBe(200);
     await expect(page.getByText(/Connection SUSPENDED/i)).toBeVisible();
-    await expect(page.getByText(/State: Suspended/i).last()).toBeVisible();
+    await expect(targetRow.getByText("Suspended", { exact: true })).toBeVisible();
 
     // Reversible Suspend -> Resume
     const resumeAfterSuspend = page.waitForResponse(r => r.url().includes("/resume") && r.request().method() === "POST");
-    await page.getByRole("button", { name: "Resume", exact: true }).last().click();
+    await targetRow.getByRole("button", { name: "Resume", exact: true }).click();
     expect((await resumeAfterSuspend).status()).toBe(200);
-    await expect(page.getByText(/State: Resumed/i).last()).toBeVisible();
+    await expect(targetRow.getByText(/^(Resumed|Active)$/)).toBeVisible();
 
     // Terminal Disconnect permanently with confirmation dialog
-    await page.getByRole("button", { name: "Disconnect permanently", exact: true }).last().click();
+    await targetRow.getByRole("button", { name: "Disconnect", exact: true }).click();
     const disconnectRes = page.waitForResponse(r => r.url().includes("/disconnect") && r.request().method() === "POST");
-    await page.getByRole("button", { name: "Confirm Disconnect", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm Permanent Disconnect", exact: true }).click();
     expect((await disconnectRes).status()).toBe(200);
     await expect(page.getByText(/Connection DISCONNECTED/i)).toBeVisible();
-    await expect(page.getByText(/State: Disconnected/i).last()).toBeVisible();
+    await expect(targetRow.getByText("Disconnected", { exact: true })).toBeVisible();
   });
 
   test("Cohort Analytics & Privacy (Phase 3) tab: every reconstruction attack, query, CSV & recalc works", async ({ page }) => {
@@ -161,30 +166,31 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByText(/PRIVACY COMPILER RELEASE APPROVED/i)).toBeVisible();
 
     // 3. Overlap differencing suppressed
-    await page.getByRole("button", { name: /3\. Overlap Differencing Attack/i }).click();
+    await page.getByRole("button", { name: /3\. Test Overlap Differencing Attack/i }).click();
     await expect(page.getByText(/RELEASE SUPPRESSED/i)).toBeVisible();
 
     // 4. Residual differencing suppressed
-    await page.getByRole("button", { name: /4\. Parent\/Child Residual Attack/i }).click();
+    await page.getByRole("button", { name: /4\. Test Residual Differencing Attack/i }).click();
     await expect(page.getByText(/RELEASE SUPPRESSED/i)).toBeVisible();
 
     // Semantic query
     const qRes = page.waitForResponse(r => r.url().includes("/api/v2/releases/query") && r.request().method() === "POST");
-    await page.getByRole("button", { name: /Execute Semantic Query/i }).click();
+    await page.getByRole("button", { name: /Compile Privacy-Safe Release/i }).click();
     expect((await qRes).status()).toBe(200);
     await expect(page.getByText(/PRIVACY COMPILER RELEASE APPROVED/i)).toBeVisible();
 
     // CSV export (needs RELEASED releaseId active)
     const csvRes = page.waitForResponse(r => r.url().includes("/export.csv") && r.request().method() === "GET");
-    await page.getByRole("button", { name: /Export Release CSV/i }).click();
+    await page.getByRole("button", { name: /Export CSV \(Channel Parity\)/i }).click();
     expect((await csvRes).status()).toBe(200);
     await expect(page.getByText(/RELEASE CSV EXPORTED/i)).toBeVisible();
 
     // Recalculate (Section 6: 202 Accepted + jobId for long-running work)
+    await page.getByRole("tab", { name: /Metric Details/i }).click();
     const recalcRes = page.waitForResponse(r => r.url().includes("/recalculate") && r.request().method() === "POST");
-    await page.getByRole("button", { name: /Trigger Recalculation/i }).click();
+    await page.getByRole("button", { name: /Trigger Recalculate \(Idempotent\)/i }).click();
     expect((await recalcRes).status()).toBe(202);
-    await expect(page.getByText(/METRIC RECALCULATION TRIGGERED/i)).toBeVisible();
+    await expect(page.getByText(/METRIC RECALCULATION COMPLETED/i)).toBeVisible();
   });
 
   test("Hazards & Controls (Phase 4) tab: full lifecycle, refusal gates, AI panel & evidence export work", async ({ page }) => {
@@ -439,7 +445,7 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     }
 
     // Register AI Profile
-    const regAi =page.waitForResponse(r => r.url().endsWith("/api/v2/ai-changes") && r.request().method() === "POST");
+    const regAi = page.waitForResponse(r => r.url().endsWith("/api/v2/ai-changes") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Register AI Profile/i }).click();
     expect((await regAi).status()).toBe(201);
     await expect(page.getByText(/AI CHANGE PROFILE & ASSESSMENT REGISTERED/i)).toBeVisible();
