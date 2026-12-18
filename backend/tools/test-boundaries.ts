@@ -1261,6 +1261,12 @@ async function run() {
 
     await assert.rejects(() => requestErasure({ who: whoA, actor: memberA, input: { subjectPseudonym: pseudonym }, idempotencyKey: crypto.randomUUID() }), isCode("FORBIDDEN"));
 
+    const identityLinksBefore = await withIdentity(
+      tenantAId,
+      async (tx) => (await tx.q("SELECT * FROM identity_map WHERE subject_pseudonym = $1", [pseudonym])).rows
+    );
+    assert.ok(identityLinksBefore.length >= 1, "Ingestion must have linked the subject before erasure, or the check below proves nothing");
+
     const key = crypto.randomUUID();
     const res = await requestErasure({ who: whoA, actor: actorA, input: { subjectPseudonym: pseudonym }, idempotencyKey: key });
     const replay = await requestErasure({ who: whoA, actor: actorA, input: { subjectPseudonym: pseudonym }, idempotencyKey: key });

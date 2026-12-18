@@ -60,6 +60,14 @@ interface HazardControlTabProps {
   initialStage?: HazardFocusStage;
 }
 
+// Default scheduled review: 90 days from today, as a local YYYY-MM-DD date.
+function defaultReviewDate(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 90);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 export function HazardControlTab({
   currentTenant,
   token,
@@ -98,7 +106,7 @@ export function HazardControlTab({
   const [dispositionValue, setDispositionValue] = useState<"OPEN" | "CONTROLLED" | "DEFERRED" | "ACCEPTED" | "VERIFIED_CLOSURE">("CONTROLLED");
   const [dispositionRationale, setDispositionRationale] = useState("Control verified effective through 28-day post-implementation measurement window.");
   const [dispositionResidual, setDispositionResidual] = useState("Low residual friction; periodic re-verification scheduled.");
-  const [dispositionDate, setDispositionDate] = useState("2026-08-01");
+  const [dispositionDate, setDispositionDate] = useState(defaultReviewDate);
 
   // Material Edit state
   const [editScope, setEditScope] = useState("");
@@ -208,6 +216,35 @@ export function HazardControlTab({
       cancelled = true;
     };
   }, [token, currentTenant.id, sectorPackActive, sectorProfile?.sectorKey, sectorWorkItemsUpper]);
+
+  // Prefill the disposition form with the decision already recorded on the selected hazard.
+  const recordedHazard = hazardDetail?.hazard;
+  useEffect(() => {
+    if (!recordedHazard) return;
+    if (recordedHazard.dispositionRationale) {
+      setDispositionValue(recordedHazard.disposition);
+      setDispositionRationale(recordedHazard.dispositionRationale);
+      setDispositionResidual(recordedHazard.residualRisk ?? "");
+      setDispositionDate(recordedHazard.reviewDate ?? defaultReviewDate());
+    } else {
+      setDispositionDate(defaultReviewDate());
+    }
+    // Only when a different hazard is selected, so later refreshes do not overwrite typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recordedHazard?.id]);
+
+  // CONTROLLED / VERIFIED_CLOSURE need a CLOSED control and no control still in progress (enforced server-side).
+  const hazardControls = hazardDetail?.controls ?? [];
+  const hasClosedControl = hazardControls.some(c => c.state === "CLOSED");
+  const hasActiveControl = hazardControls.some(c => !["CLOSED", "CANCELLED", "SUPERSEDED"].includes(c.state));
+  const closureDisposition = dispositionValue === "CONTROLLED" || dispositionValue === "VERIFIED_CLOSURE";
+  const closureBlockedReason = !closureDisposition
+    ? null
+    : !hasClosedControl
+      ? "This disposition needs at least one CLOSED control on this hazard."
+      : hasActiveControl
+        ? "This disposition is blocked while a control on this hazard is still in progress."
+        : null;
 
   // Load Hazard Detail when selection changes
   useEffect(() => {
@@ -1079,6 +1116,21 @@ export function HazardControlTab({
                 <p className="card-desc">Governance lifecycle disposition distinct from control intervention states.</p>
               </div>
             </div>
+            <div style={{ marginBottom: "0.75rem", fontSize: "0.85rem" }} aria-label="Recorded disposition decision">
+              {recordedHazard?.dispositionRationale ? (
+                <>
+                  <div><strong>Recorded decision:</strong> {recordedHazard.disposition}</div>
+                  <div><strong>Rationale:</strong> {recordedHazard.dispositionRationale}</div>
+                  <div><strong>Residual risk:</strong> {recordedHazard.residualRisk || "Not recorded"}</div>
+                  <div><strong>Review by:</strong> {recordedHazard.reviewDate || "Not scheduled"}</div>
+                </>
+              ) : (
+                <div>
+                  <strong>Current disposition:</strong> {recordedHazard?.disposition ?? "No hazard selected"}
+                  {recordedHazard ? " (no formal decision recorded yet)" : ""}
+                </div>
+              )}
+            </div>
             <form onSubmit={handleSetDisposition}>
               <div className="form-group" style={{ marginBottom: "0.75rem" }}>
                 <label htmlFor="hazard-disposition-select" className="form-label">Disposition State</label>
@@ -1132,6 +1184,11 @@ export function HazardControlTab({
                   />
                 </div>
               </div>
+              {closureBlockedReason && (
+                <p role="note" style={{ margin: "0 0 0.75rem", fontSize: "0.85rem", color: "#8A4B00" }}>
+                  {closureBlockedReason}
+                </p>
+              )}
               <button type="submit" disabled={loading || !selectedHazardId} className="btn btn-primary" style={{ width: "100%" }}>
                 Commit Hazard Disposition
               </button>

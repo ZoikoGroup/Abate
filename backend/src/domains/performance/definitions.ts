@@ -112,33 +112,53 @@ export async function createOutcomeDefinition(
     throw new AppError("CONFLICT", `Outcome definition '${input.outcomeId}' is a shared read-only prototype.`);
   }
 
+  // Each tenant owns one row per (outcomeId, version): report a duplicate as CONFLICT, not as a raw
+  // unique-index failure (which would surface as a generic 500).
+  const existing = await tx.q(
+    `SELECT id FROM outcome_definition
+     WHERE outcome_id = $1 AND version = $2 AND tenant_id = $3
+     LIMIT 1`,
+    [input.outcomeId, input.version, tx.tenantId]
+  );
+  if (existing.rowCount) {
+    throw new AppError("CONFLICT", `Outcome definition '${input.outcomeId}' v${input.version} already exists for this company.`);
+  }
+
   const id = crypto.randomUUID();
   const hash = calculateDefinitionHash(input.definition);
   const status = "DRAFT";
 
-  await tx.q(
-    `INSERT INTO outcome_definition (
-      id, tenant_id, outcome_id, version, outcome_class, family, purpose,
-      prohibited_interpretation, unit, definition, quality_rules,
-      privacy_class, status, definition_hash
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-    [
-      id,
-      tx.tenantId,
-      input.outcomeId,
-      input.version,
-      input.outcomeClass,
-      input.family,
-      input.purpose,
-      input.prohibitedInterpretation,
-      input.unit,
-      input.definition,
-      input.qualityRules,
-      input.privacyClass,
-      status,
-      hash
-    ]
-  );
+  try {
+    await tx.q(
+      `INSERT INTO outcome_definition (
+        id, tenant_id, outcome_id, version, outcome_class, family, purpose,
+        prohibited_interpretation, unit, definition, quality_rules,
+        privacy_class, status, definition_hash
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      [
+        id,
+        tx.tenantId,
+        input.outcomeId,
+        input.version,
+        input.outcomeClass,
+        input.family,
+        input.purpose,
+        input.prohibitedInterpretation,
+        input.unit,
+        input.definition,
+        input.qualityRules,
+        input.privacyClass,
+        status,
+        hash
+      ]
+    );
+  } catch (err: any) {
+    // A concurrent create of the same key can pass the check above; the unique index still decides.
+    if (err?.code === "23505") {
+      throw new AppError("CONFLICT", `Outcome definition '${input.outcomeId}' v${input.version} already exists for this company.`);
+    }
+    throw err;
+  }
 
   return {
     id,
