@@ -27,6 +27,9 @@ import {
   type KillSwitchRecord
 } from "../../api/client";
 import { StateView } from "../StateView";
+import { Badge, Card, PageHeader } from "../ui";
+import { OperationsDossierPanel } from "./operations/OperationsDossierPanel";
+import { OperationsSupportLookupPanel } from "./operations/OperationsSupportLookupPanel";
 
 interface OperationsTabProps {
   currentTenant: typeof PRESET_TENANTS[0];
@@ -219,7 +222,38 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
   });
 
   return (
-    <div className="tab-pane">
+    <div className="tab-pane ds-stack">
+      <Card>
+        <PageHeader
+          headingLevel="h2"
+          title="Operations, Support & System Status"
+          description="Zero-impersonation diagnostic receipts, B8 SLO telemetry, worker outbox queues, five independent kill switches, and release readiness dossier gates."
+          badge={<Badge tone="aubergine">B8 · ZERO IMPERSONATION</Badge>}
+        />
+        <div className="ds-kpi-grid" style={{ marginTop: "0.85rem" }}>
+          <div className="ds-kpi-card">
+            <span className="ds-kpi-label">Support Session</span>
+            <span className="ds-kpi-value">{supportToken ? "Active" : "Signed Out"}</span>
+            <span className="ds-kpi-meta">Separate ops credential</span>
+          </div>
+          <div className="ds-kpi-card">
+            <span className="ds-kpi-label">SLO Overall</span>
+            <span className="ds-kpi-value">{report?.overall ?? "NO_DATA"}</span>
+            <span className="ds-kpi-meta">B8 availability &amp; latency</span>
+          </div>
+          <div className={`ds-kpi-card${killSwitches.some((k) => k.active) ? " ds-kpi-card--coral" : ""}`}>
+            <span className="ds-kpi-label">Active Kill Switches</span>
+            <span className="ds-kpi-value">{killSwitches.filter((k) => k.active).length}</span>
+            <span className="ds-kpi-meta">Emergency containment</span>
+          </div>
+          <div className={`ds-kpi-card${errors.length > 0 ? " ds-kpi-card--warn" : ""}`}>
+            <span className="ds-kpi-label">Safe Error Fingerprints</span>
+            <span className="ds-kpi-value">{errors.length}</span>
+            <span className="ds-kpi-meta">No stack or PII echoed</span>
+          </div>
+        </div>
+      </Card>
+
       {feedback && (
         <div className={`feedback-alert ${feedback.kind === "success" ? "alert-success" : "alert-error"}`} role="status">
           <div className="feedback-title">{feedback.title}</div>
@@ -837,159 +871,23 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
         </div>
       )}
 
-      {supportToken && (() => {
-        const suites: any[] = Array.isArray(dossier?.testSuites) ? dossier.testSuites : [];
-        const suitesOk = suites.length > 0 && suites.every(s => s.status === "PASS" && Number(s.failed ?? 0) === 0);
-        const openP0 = Number(dossier?.defects?.p0FailedSuites ?? dossier?.openFindingsBySeverity?.P0 ?? 0);
-        const isRatified = Boolean(
-          dossier?.status === "RATIFIED" &&
-          dossier?.signOff?.status === "RATIFIED" &&
-          dossier?.signOff?.signedBy &&
-          dossier?.signOff?.decision !== "NO_GO"
-        );
-        const isRejectedNoGo = Boolean(
-          dossier?.status === "REJECTED_NO_GO" || dossier?.signOff?.decision === "NO_GO"
-        );
-        const headerBadgeClass =
-          openP0 > 0 || isRejectedNoGo
-            ? "badge-danger"
-            : isRatified || dossier?.status === "READY FOR REVIEW" || dossier?.decision?.outcome === "READY FOR REVIEW"
-              ? "badge-success"
-              : "badge-warning";
-
-        return (
-          <div className="card">
-            <div className="card-header">
-              <div>
-                <h3>Release Evidence Dossier Gates (P0 = 0 Check)</h3>
-                <p className="card-desc">
-                  Constitutional and operational readiness criteria loaded dynamically from the release dossier. A single open P0 blocks release approval.
-                </p>
-              </div>
-              <span className={`badge ${headerBadgeClass}`}>
-                STATUS: {dossier?.decision?.outcome || dossier?.status || "UNAVAILABLE"} (OPEN P0: {openP0})
-              </span>
-            </div>
-            {dossier?.signOff?.signedBy && (
-              <div
-                style={{
-                  background: isRejectedNoGo ? "var(--danger-bg, #fdecec)" : "var(--success-bg)",
-                  border: `1px solid ${isRejectedNoGo ? "var(--danger, #c62828)" : "var(--success)"}`,
-                  borderRadius: "6px",
-                  padding: "0.75rem 1rem",
-                  marginBottom: "1rem",
-                  color: "var(--aubergine)",
-                  fontSize: "0.85rem"
-                }}
-              >
-                <div>
-                  <strong>{isRejectedNoGo ? "Release Withheld (NO_GO) By:" : `Ratified (${dossier.signOff.decision || "APPROVED"}) By:`}</strong>{" "}
-                  {dossier.signOff.signedBy} ({dossier.signOff.role})
-                </div>
-                {dossier.signOff.scope && (
-                  <div>
-                    <strong>Scope:</strong> {dossier.signOff.scope}
-                  </div>
-                )}
-                <div>
-                  <strong>Signed At:</strong> {fmt(dossier.signOff.signedAt)}
-                  {dossier.signOff.expiresAt ? ` · Expires: ${fmt(dossier.signOff.expiresAt)}` : ""}
-                </div>
-                <div style={{ wordBreak: "break-all" }}>
-                  <strong>Dossier SHA-256:</strong> <code className="monospace">{dossier.signOff.dossierHash}</code>
-                </div>
-              </div>
-            )}
-            <div className="table-responsive">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Gate Name</th>
-                    <th>Verification Scope</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(() => {
-                    const authStatus = isRejectedNoGo
-                      ? "REJECTED (NO_GO)"
-                      : isRatified
-                        ? "RATIFIED"
-                        : "PENDING HUMAN SIGN-OFF";
-                    const gateRows = [
-                      { name: "1. Scope Gate", scope: "Pilot plan, Phase 5 jurisdiction bindings, Phase 7 flags", status: dossier ? "READY" : "UNAVAILABLE" },
-                      { name: "2. Build Gate", scope: `Git commit SHA (${dossier?.commitSha ? String(dossier.commitSha).slice(0, 8) : "unloaded"}), SBOM, rollback target`, status: dossier?.commitSha ? "PASSED" : "PENDING" },
-                      { name: "3. Correctness Gate", scope: `${suites.length} test suites (${dossier?.totalChecksPassed ?? 0} checks)`, status: suitesOk ? "PASSED" : "PENDING" },
-                      { name: "4. Privacy & Security Gate", scope: `Open P0 findings: ${openP0}, forced RLS, n>=10 floor`, status: dossier && openP0 === 0 && suitesOk ? "PASSED" : "PENDING" },
-                      { name: "5. Minimization Gate", scope: "Decoy minimization: 0 traces across DB, logs, error telemetry", status: suitesOk ? "PASSED" : "PENDING" },
-                      { name: "6. AI & Strategy Gate", scope: "Bounded AI validators, prompt boundaries, Plane A/B trigger", status: suitesOk ? "PASSED" : "PENDING" },
-                      { name: "7. Operations Gate", scope: `SLO mode: ${dossier?.sloMode || dossier?.environment || "synthetic"}`, status: dossier ? "READY FOR REVIEW" : "PENDING" },
-                      { name: "8. Authorization Gate", scope: "Named release authority human sign-off", status: authStatus }
-                    ];
-                    return gateRows.map(g => (
-                      <tr key={g.name}>
-                        <td><strong>{g.name}</strong></td>
-                        <td>{g.scope}</td>
-                        <td>
-                          <span className={`badge ${g.status === "REJECTED (NO_GO)" ? "badge-danger" : g.status === "PASSED" || g.status === "RATIFIED" || g.status === "READY" ? "badge-success" : "badge-warning"}`}>
-                            {g.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ));
-                  })()}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        );
-      })()}
+      {supportToken && (
+        <OperationsDossierPanel dossier={dossier} formatDate={fmt} />
+      )}
 
       {supportToken && (
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <h3>Support Console: Requests, Safe Error Log &amp; Receipt Verification</h3>
-              <p className="card-desc">
-                Every error response carries a <code>requestId</code>. Looking it up shows the route template, status and timing. Internal errors are logged as a fingerprint only, never their message or stack.
-              </p>
-            </div>
-            <span className="badge badge-dark">{errors.length} INTERNAL ERRORS</span>
-          </div>
-
-          <div className="form-grid">
-            <div className="form-group">
-              <label className="form-label" htmlFor="ops-request-id">Request ID reported by a tenant</label>
-              <input id="ops-request-id" className="text-control monospace" value={requestId} onChange={e => setRequestId(e.target.value)} placeholder="e.g. from an error message" />
-            </div>
-          </div>
-          <button type="button" className="btn btn-secondary" disabled={busy || !requestId.trim()} onClick={handleLookup}>Look up request</button>
-          {requestRecord && <pre className="code-block">{JSON.stringify(requestRecord, null, 2)}</pre>}
-
-          {errors.length > 0 && (
-            <div className="table-responsive">
-              <table className="data-table">
-                <thead><tr><th>At</th><th>Request</th><th>Error class</th><th>Fingerprint</th></tr></thead>
-                <tbody>
-                  {errors.map(e => (
-                    <tr key={e.requestId}>
-                      <td>{fmt(e.at)}</td>
-                      <td className="monospace text-sm">{e.requestId}</td>
-                      <td>{e.errorName}</td>
-                      <td className="monospace">{e.fingerprint}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          <div className="form-group">
-            <label className="form-label" htmlFor="ops-receipt">Diagnostic receipt received from a tenant (JSON)</label>
-            <textarea id="ops-receipt" className="text-control monospace" rows={8} value={receiptText} onChange={e => setReceiptText(e.target.value)} />
-          </div>
-          <button type="button" className="btn btn-primary" disabled={busy || !receiptText.trim()} onClick={handleVerify}>Verify signature</button>
-        </div>
+        <OperationsSupportLookupPanel
+          errors={errors}
+          requestId={requestId}
+          onChangeRequestId={setRequestId}
+          requestRecord={requestRecord}
+          receiptText={receiptText}
+          onChangeReceiptText={setReceiptText}
+          busy={busy}
+          formatDate={fmt}
+          onLookup={handleLookup}
+          onVerify={handleVerify}
+        />
       )}
       {!supportToken && (
         <div className="card">

@@ -4,6 +4,8 @@ import { demoApi, type DemoInspectResult } from "./demoApi";
 import { RequestInspector } from "./RequestInspector";
 import { ProofBadge } from "./ProofBadge";
 import { WhatHappened } from "./WhatHappened";
+import { Simulation30dPanel } from "./Simulation30dPanel";
+import { DemoDataManagementPanel } from "./DemoDataManagementPanel";
 import { PRESET_TENANTS } from "../../api/client";
 import "./Demo.css";
 
@@ -128,8 +130,11 @@ const STEPS: StepConfig[] = [
   }
 ];
 
+export type DemoConsoleMode = "guided" | "simulation" | "data";
+
 export interface LiveDemoConsoleProps {
   onClose?: () => void;
+  initialMode?: DemoConsoleMode;
 }
 
 export interface StepProof {
@@ -138,7 +143,8 @@ export interface StepProof {
   metric?: string;
 }
 
-export const LiveDemoConsole: React.FC<LiveDemoConsoleProps> = ({ onClose }) => {
+export const LiveDemoConsole: React.FC<LiveDemoConsoleProps> = ({ onClose, initialMode = "guided" }) => {
+  const [consoleMode, setConsoleMode] = useState<DemoConsoleMode>(initialMode);
   const [currentStep, setCurrentStep] = useState<number>(1);
   const [completedSteps, setCompletedSteps] = useState<Record<number, boolean>>({});
   const [stepProofs, setStepProofs] = useState<Record<number, StepProof>>({});
@@ -893,7 +899,54 @@ export const LiveDemoConsole: React.FC<LiveDemoConsoleProps> = ({ onClose }) => 
         </div>
       </details>
 
+      <div
+        role="tablist"
+        aria-label="Demo Console Views"
+        className="ds-subtabs"
+        style={{ padding: "0.5rem 1.25rem", background: "var(--ds-ivory-50, #FAF8F5)", borderBottom: "1px solid var(--ds-border, #E2E8F0)" }}
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={consoleMode === "guided"}
+          className={`ds-subtab-btn${consoleMode === "guided" ? " ds-subtab-btn--active" : ""}`}
+          onClick={() => setConsoleMode("guided")}
+        >
+          Guided Demo (12 Steps)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={consoleMode === "simulation"}
+          className={`ds-subtab-btn${consoleMode === "simulation" ? " ds-subtab-btn--active" : ""}`}
+          onClick={() => setConsoleMode("simulation")}
+        >
+          30-Day Simulation
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={consoleMode === "data"}
+          className={`ds-subtab-btn${consoleMode === "data" ? " ds-subtab-btn--active" : ""}`}
+          onClick={() => setConsoleMode("data")}
+        >
+          Demo Data Management
+        </button>
+      </div>
+
+      {consoleMode === "simulation" && <Simulation30dPanel />}
+
+      {consoleMode === "data" && (
+        <DemoDataManagementPanel
+          activeOrgName={activeOrgName}
+          activeIdempotencyKey={activeIdempotencyKey}
+          onResetLocalDemo={handleResetDemo}
+        />
+      )}
+
       {/* Main Body: Stepper + Active Workspace */}
+      {consoleMode === "guided" && (
+      <>
       <div className="demo-workspace-layout">
         {/* Left Stepper */}
         <nav className="demo-stepper-panel" aria-label="Demo Steps Stepper">
@@ -1488,6 +1541,8 @@ export const LiveDemoConsole: React.FC<LiveDemoConsoleProps> = ({ onClose }) => 
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );
