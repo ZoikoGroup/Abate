@@ -202,14 +202,26 @@ export function registerSectorWorkRoutes(app: Express, deps: SectorWorkRouteDeps
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorize(actor, "org.create", { tenantId: who.tenantId }, who.purpose);
+      authorize(actor, "sector.consultation.attest", { tenantId: who.tenantId }, who.purpose);
+
+      // Attestations must be recorded by a named human principal (kind = 'USER'), never a WORKLOAD/agent
+      const principalKind = await withTenant(who.tenantId, async (tx) => {
+        const pRes = await tx.q(`SELECT kind FROM principal WHERE id = $1`, [actor.principalId]);
+        return String(pRes.rows[0]?.kind || "");
+      });
+      if (principalKind && principalKind !== "USER") {
+        throw new AppError("FORBIDDEN", "Consultation attestations may only be recorded by a named human user (not a workload or agent).");
+      }
+
       const { profile } = await requireActiveSector(who);
 
       const input = RecordConsultationBody.parse(req.body);
       const idempotencyKey =
         getHeader(req, "idempotency-key") ||
-        getHeader(req, "x-idempotency-key") ||
-        `consult-${crypto.randomUUID()}`;
+        getHeader(req, "x-idempotency-key");
+      if (!idempotencyKey) {
+        throw new AppError("VALIDATION", "Header 'Idempotency-Key' is required for recording a consultation attestation.");
+      }
       const requestHash = computeRequestHash({ ...input, sectorKey: profile.sectorKey });
 
       const out = await runCommand({

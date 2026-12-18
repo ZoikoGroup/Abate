@@ -7,6 +7,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { TenantSelectScreen } from "../src/components/TenantSelectScreen";
 import { AccessDeniedScreen } from "../src/components/AccessDeniedScreen";
+import { SessionExpiredScreen } from "../src/components/SessionExpiredScreen";
 import { AcceptInviteScreen } from "../src/components/AcceptInviteScreen";
 import { DemoRequestScreen } from "../src/components/DemoRequestScreen";
 import { LoginScreen } from "../src/components/LoginScreen";
@@ -103,6 +104,8 @@ function run() {
   assert.ok(loginOidcHtml.includes("Show JWT token"));
   assert.ok(loginOidcHtml.includes("Forgot password or MFA recovery?"));
   assert.ok(loginOidcHtml.includes("Verify or resend email code"));
+  assert.ok(loginOidcHtml.includes("Multi-Factor Authentication (MFA)"), "OIDC login must document delegated MFA verification");
+  assert.ok(loginOidcHtml.includes("zero local passwords"), "OIDC login must state zero local passwords");
 
   // 5b. AuthRecoveryScreen renders both federated recovery mode and standalone email verification + resend mode
   const recoveryHtml = renderToStaticMarkup(
@@ -162,7 +165,24 @@ function run() {
   assert.ok(corrHtml.includes("Post-closure source revision superseded prior package."));
   assert.ok(corrHtml.includes("correction/abc-123"));
 
-  console.log("[SUCCESS] Frontend auth-lifecycle & Phase 5 UI component tests PASSED (7/7 assertions).");
+  // 8. SessionExpiredScreen renders bounded lifetime message, refresh, sign-in, and sign-out-everywhere actions
+  const expiredHtml = renderToStaticMarkup(
+    React.createElement(SessionExpiredScreen, {
+      message: "Idle timeout reached.",
+      requestId: "req-exp-401",
+      onTryRefresh: async () => false,
+      onReturnToSignIn: () => {},
+      onSignOutEverywhere: async () => {}
+    })
+  );
+  assert.ok(expiredHtml.includes("SESSION EXPIRED"));
+  assert.ok(expiredHtml.includes("Idle timeout reached."));
+  assert.ok(expiredHtml.includes("req-exp-401"));
+  assert.ok(expiredHtml.includes("Try Refresh Session"));
+  assert.ok(expiredHtml.includes("Return to Sign In"));
+  assert.ok(expiredHtml.includes("End All Sessions"));
+
+  console.log("[SUCCESS] Frontend auth-lifecycle & Phase 5 UI component tests PASSED (8/8 assertions).");
 }
 
 run();

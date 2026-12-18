@@ -1,6 +1,7 @@
 // backend/src/platform/ssrf.ts
 // Completion Plan Section 6 & 9: SSRF protection for outbound HTTP calls (OIDC JWKS/token, alert webhooks, connectors).
 import net from "node:net";
+import dns from "node:dns/promises";
 import { AppConfig, isHardenedEnv, loadConfig } from "./config";
 import { AppError } from "./errors";
 
@@ -41,10 +42,23 @@ function isPrivateOrReservedIpv6(rawIp: string): boolean {
   return false;
 }
 
+export function isPrivateOrReservedIp(rawIp: string): boolean {
+  const ip = rawIp.toLowerCase().replace(/^\[|\]$/g, "");
+  if (ALWAYS_BLOCKED_HOSTS.has(ip) || ip.startsWith("169.254.")) return true;
+  const v = net.isIP(ip);
+  if (v === 4) return isPrivateOrReservedIpv4(ip);
+  if (v === 6) return isPrivateOrReservedIpv6(ip);
+  return true;
+}
+
 export interface OutboundUrlCheckOptions {
   cfg?: AppConfig;
   allowLocalInDev?: boolean;
   label?: string;
+  /** Optional explicit hostname allow-list (lowercase exact match). When provided, any other host is refused. */
+  allowedHosts?: string[];
+  /** Custom DNS lookup function (primarily for deterministic unit testing). */
+  dnsLookup?: (hostname: string) => Promise<Array<{ address: string }>>;
 }
 
 /**
@@ -106,5 +120,59 @@ export function assertSafeOutboundUrl(rawUrl: string, opts: OutboundUrlCheckOpti
     }
   }
 
+  // Enforce explicit destination allow-list when supplied
+  if (Array.isArray(opts.allowedHosts) && opts.allowedHosts.length > 0) {
+    const normalized = new Set(opts.allowedHosts.map((h) => h.trim().toLowerCase()).filter(Boolean));
+    if (!normalized.has(host)) {
+      throw new AppError("FORBIDDEN", `${label} host '${host}' is not on the configured destination allow-list.`);
+    }
+  }
+
   return parsed;
+}
+
+/**
+ * Resolves DNS for an outbound URL hostname and rejects if any returned A/AAAA record
+ * points to a cloud metadata, loopback, link-local, or RFC1918 private/reserved address.
+ * Guards against DNS rebinding and internal-host aliasing (e.g. 127.0.0.1.nip.io).
+ */
+export async function assertSafeOutboundDns(parsed: URL, opts: OutboundUrlCheckOptions = {}): Promise<string[]> {
+  const cfg = opts.cfg ?? loadConfig();
+  const label = opts.label || "Outbound URL";
+  const allowLocalInDev = opts.allowLocalInDev ?? true;
+  const restrictPrivate = isHardenedEnv(cfg.appEnv) || !allowLocalInDev;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+
+  if (net.isIP(host) !== 0) {
+    if (restrictPrivate && isPrivateOrReservedIp(host)) {
+      throw new AppError("FORBIDDEN", `${label} resolves to a private or reserved IP address.`);
+    }
+    return [host];
+  }
+
+  const lookup = opts.dnsLookup ?? ((h: string) => dns.lookup(h, { all: true }));
+  let records: Array<{ address: string }>;
+  try {
+    records = await lookup(host);
+  } catch {
+    throw new AppError("FORBIDDEN", `${label} hostname could not be resolved safely.`);
+  }
+
+  if (!records || records.length === 0) {
+    throw new AppError("FORBIDDEN", `${label} hostname resolved to no IP addresses.`);
+  }
+
+  const addresses: string[] = [];
+  for (const rec of records) {
+    const addr = String(rec.address || "").trim();
+    if (!addr) continue;
+    if (ALWAYS_BLOCKED_HOSTS.has(addr) || addr.startsWith("169.254.")) {
+      throw new AppError("FORBIDDEN", `${label} DNS resolution returned a prohibited metadata address.`);
+    }
+    if (restrictPrivate && isPrivateOrReservedIp(addr)) {
+      throw new AppError("FORBIDDEN", `${label} DNS resolution returned a private or reserved IP address.`);
+    }
+    addresses.push(addr);
+  }
+  return addresses;
 }

@@ -26,14 +26,14 @@ test.describe("Organizations & Tenant Isolation E2E", () => {
     await createBtn.click();
 
     // Verify record appears once in Tenant A list
-    await expect(page.getByText("COMMAND COMPLETED (SUCCESS)")).toBeVisible({ timeout: 10_000 });
-    await expect(page.locator("table").getByText(testOrgName)).toHaveCount(1);
+    await expect(page.getByText(/Successfully processed command via runCommand pipeline/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("list", { name: "Organization hierarchy" }).getByText(testOrgName)).toHaveCount(1);
 
     // 2. Replay exact same request (idempotent 200 replay)
     const replayBtn = page.getByRole("button", { name: /Replay Exact Same Request/i });
     await expect(replayBtn).toBeVisible();
     await replayBtn.click();
-    await expect(page.locator("table").getByText(testOrgName)).toHaveCount(1);
+    await expect(page.getByRole("list", { name: "Organization hierarchy" }).getByText(testOrgName)).toHaveCount(1);
 
     // 3. Tamper payload with same idempotency key (expects 409 conflict warning)
     const tamperBtn = page.getByRole("button", { name: /Tamper Payload with Same Key/i });
@@ -45,6 +45,6 @@ test.describe("Organizations & Tenant Isolation E2E", () => {
     const tenantSelector = page.getByLabel(/Active Tenant Scope/i);
     await tenantSelector.selectOption(TENANT_B_ID);
     await expect(page.getByText(/Active Tenant Organizations \(Beacon Chambers/i)).toBeVisible({ timeout: 10_000 });
-    await expect(page.locator("table").getByText(testOrgName)).toHaveCount(0);
+    await expect(page.getByRole("list", { name: "Organization hierarchy" }).getByText(testOrgName)).toHaveCount(0);
   });
 });

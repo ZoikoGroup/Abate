@@ -191,6 +191,7 @@ test.describe("Stage B Item 6: Hardened OIDC Session Login & Dev Token Lockdown 
         {
           sub: "ops.pilot-oncall",
           scope: "platform-support",
+          amr: ["mfa"],
           iss: ISSUER,
           aud: `${AUDIENCE}:support`,
           iat: nowSec,

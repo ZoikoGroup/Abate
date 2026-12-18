@@ -10,10 +10,19 @@ export interface PrivacyReleaseCounters {
 
 export interface OperationalSignals {
   staleConnectors: number;
+  /** Lifetime counter, exported to Prometheus (its rule alerts on increase over 5m). */
   packResolutionFailuresTotal: number;
+  /** Failures inside the alert window, used by /api/v2/ops/alerts so the alert clears once failures stop. */
+  packResolutionFailuresRecent: number;
+  /** Highest utilization across tenants and use cases for the current UTC month. */
   aiBudgetUtilizationRatio: number;
   rateLimitedTotal: number;
+  rateLimitedRecent: number;
 }
+
+/** Same window as the increase(...[5m]) expressions in ops/alerts.prometheus.yml. */
+export const ALERT_WINDOW_MS = 5 * 60 * 1000;
+const MAX_WINDOW_EVENTS = 1000;
 
 const privacyCounters: PrivacyReleaseCounters = {
   releasedTotal: 0,
@@ -21,38 +30,81 @@ const privacyCounters: PrivacyReleaseCounters = {
   engineErrorsTotal: 0
 };
 
-const operationalSignals: OperationalSignals = {
+const operationalSignals = {
   staleConnectors: 0,
   packResolutionFailuresTotal: 0,
-  aiBudgetUtilizationRatio: 0,
   rateLimitedTotal: 0
 };
+const packFailureTimes: number[] = [];
+const rateLimitTimes: number[] = [];
+// Keyed by tenant + use case so one tenant's low usage cannot overwrite another tenant's high usage.
+// The keys never leave this module: only the maximum is exported.
+const aiBudgetByScope = new Map<string, { ratio: number; month: string }>();
 
-export function recordRateLimitHit(): void {
-  operationalSignals.rateLimitedTotal++;
+function pruneWindow(times: number[], now: number): void {
+  const cutoff = now - ALERT_WINDOW_MS;
+  let drop = 0;
+  while (drop < times.length && times[drop] <= cutoff) drop++;
+  if (drop > 0) times.splice(0, drop);
+  if (times.length > MAX_WINDOW_EVENTS) times.splice(0, times.length - MAX_WINDOW_EVENTS);
 }
 
-export function recordPackResolutionFailure(): void {
+function utcMonth(now: Date): string {
+  return now.toISOString().slice(0, 7);
+}
+
+export function recordRateLimitHit(now: number = Date.now()): void {
+  operationalSignals.rateLimitedTotal++;
+  rateLimitTimes.push(now);
+  pruneWindow(rateLimitTimes, now);
+}
+
+export function recordPackResolutionFailure(now: number = Date.now()): void {
   operationalSignals.packResolutionFailuresTotal++;
+  packFailureTimes.push(now);
+  pruneWindow(packFailureTimes, now);
 }
 
 export function setStaleConnectorCount(count: number): void {
   operationalSignals.staleConnectors = Math.max(0, Math.floor(count));
 }
 
-export function setAiBudgetUtilizationRatio(ratio: number): void {
-  operationalSignals.aiBudgetUtilizationRatio = Math.max(0, Math.min(10, Number.isFinite(ratio) ? ratio : 0));
+export function setAiBudgetUtilizationRatio(ratio: number, scopeKey = "global", now: Date = new Date()): void {
+  const safe = Math.max(0, Math.min(10, Number.isFinite(ratio) ? ratio : 0));
+  aiBudgetByScope.set(scopeKey, { ratio: safe, month: utcMonth(now) });
 }
 
-export function getOperationalSignals(): OperationalSignals {
-  return { ...operationalSignals };
+export function getOperationalSignals(now: Date = new Date()): OperationalSignals {
+  const nowMs = now.getTime();
+  pruneWindow(packFailureTimes, nowMs);
+  pruneWindow(rateLimitTimes, nowMs);
+  const month = utcMonth(now);
+  let aiMax = 0;
+  for (const [key, entry] of aiBudgetByScope) {
+    if (entry.month !== month) {
+      // Spend resets each calendar month; last month's figure must not keep the alert firing
+      aiBudgetByScope.delete(key);
+      continue;
+    }
+    aiMax = Math.max(aiMax, entry.ratio);
+  }
+  return {
+    staleConnectors: operationalSignals.staleConnectors,
+    packResolutionFailuresTotal: operationalSignals.packResolutionFailuresTotal,
+    packResolutionFailuresRecent: packFailureTimes.length,
+    aiBudgetUtilizationRatio: aiMax,
+    rateLimitedTotal: operationalSignals.rateLimitedTotal,
+    rateLimitedRecent: rateLimitTimes.length
+  };
 }
 
 export function resetOperationalSignals(): void {
   operationalSignals.staleConnectors = 0;
   operationalSignals.packResolutionFailuresTotal = 0;
-  operationalSignals.aiBudgetUtilizationRatio = 0;
   operationalSignals.rateLimitedTotal = 0;
+  packFailureTimes.length = 0;
+  rateLimitTimes.length = 0;
+  aiBudgetByScope.clear();
 }
 
 export function recordPrivacyOutcome(outcome: "RELEASED" | "SUPPRESSED" | "ERROR"): void {
@@ -267,10 +319,10 @@ export function evaluateOperationalAlerts(params: {
   alerts.push({
     id: "AbatePackResolutionFailure",
     severity: "critical",
-    state: signals.packResolutionFailuresTotal > 0 ? "FIRING" : "OK",
+    state: signals.packResolutionFailuresRecent > 0 ? "FIRING" : "OK",
     oncallRoute: "oncall-platform-sre",
-    summary: "Jurisdiction or policy pack resolution failed closed (NOT_COVERED or paused pack).",
-    value: signals.packResolutionFailuresTotal,
+    summary: "Jurisdiction or policy pack resolution failed closed (NOT_COVERED or paused pack) in the last 5 minutes.",
+    value: signals.packResolutionFailuresRecent,
     threshold: 0,
     runbookHint: "Verify active policy_pack dates, tenant_policy_binding, and pack:* kill switches."
   });
@@ -300,10 +352,10 @@ export function evaluateOperationalAlerts(params: {
   alerts.push({
     id: "AbateTenantRateLimitBurst",
     severity: "warning",
-    state: signals.rateLimitedTotal >= 25 ? "FIRING" : "OK",
+    state: signals.rateLimitedRecent >= 25 ? "FIRING" : "OK",
     oncallRoute: "oncall-platform-sre",
-    summary: "Sustained HTTP 429 rate-limit refusals detected (noisy-tenant protection active).",
-    value: signals.rateLimitedTotal,
+    summary: "Sustained HTTP 429 rate-limit refusals in the last 5 minutes (noisy-tenant protection active).",
+    value: signals.rateLimitedRecent,
     threshold: 25,
     runbookHint: "Inspect noisy-tenant traffic patterns; healthy tenants remain isolated."
   });
@@ -383,9 +435,9 @@ export function renderPrometheusMetrics(params: {
     "# HELP abate_pack_resolution_failures_total Policy/jurisdiction pack resolution failures (fail-closed)",
     "# TYPE abate_pack_resolution_failures_total counter",
     `abate_pack_resolution_failures_total ${operationalSignals.packResolutionFailuresTotal}`,
-    "# HELP abate_ai_budget_utilization_ratio Peak observed monthly AI budget utilization ratio",
+    "# HELP abate_ai_budget_utilization_ratio Highest current-month AI budget utilization ratio across tenants and use cases",
     "# TYPE abate_ai_budget_utilization_ratio gauge",
-    `abate_ai_budget_utilization_ratio ${operationalSignals.aiBudgetUtilizationRatio}`,
+    `abate_ai_budget_utilization_ratio ${getOperationalSignals().aiBudgetUtilizationRatio}`,
     "# HELP abate_http_rate_limited_total Total HTTP 429 rate-limit refusals across tenants/actors",
     "# TYPE abate_http_rate_limited_total counter",
     `abate_http_rate_limited_total ${operationalSignals.rateLimitedTotal}`

@@ -308,6 +308,8 @@ export interface OidcConfig {
   scope: string;
   pkceRequired: boolean;
   pkceMethod: string;
+  appEnv?: string;
+  actionProviderMode?: "live" | "simulation";
 }
 
 export interface OidcExchangeResult {
@@ -658,6 +660,8 @@ export async function refreshAuthSession(): Promise<{
   role: string;
   sessionId: string;
   expiresIn: string;
+  idleExpiresAt?: string;
+  absoluteExpiresAt?: string;
   csrfToken: string;
 }> {
   const csrf = getCsrfCookieToken();
@@ -876,8 +880,22 @@ export async function fetchSourceContracts(token: string): Promise<SourceContrac
   return api<SourceContract[]>("/api/v2/source-contracts", { token });
 }
 
-export async function fetchConnections(token: string): Promise<Connection[]> {
-  return api<Connection[]>("/api/v2/connections", { token });
+export async function fetchConnections(
+  token: string,
+  params?: { state?: string; source?: string; limit?: number; cursor?: string }
+): Promise<Connection[]> {
+  const sp = new URLSearchParams();
+  if (params?.state) sp.set("state", params.state);
+  if (params?.source) sp.set("source", params.source);
+  if (params?.limit) sp.set("limit", String(params.limit));
+  if (params?.cursor) sp.set("cursor", params.cursor);
+  const raw = sp.toString();
+  const qs = raw ? `?${raw}` : "";
+  return api<Connection[]>(`/api/v2/connections${qs}`, { token });
+}
+
+export async function fetchConnection(connectionId: string, token: string): Promise<Connection> {
+  return api<Connection>(`/api/v2/connections/${encodeURIComponent(connectionId)}`, { token });
 }
 
 export async function registerConnection(
@@ -930,12 +948,31 @@ export async function setConnectionState(
   );
 }
 
-export async function fetchReceipts(token: string): Promise<IngestReceipt[]> {
-  return api<IngestReceipt[]>("/api/v2/receipts", { token });
+export async function fetchReceipts(
+  token: string,
+  params?: { connectionId?: string; limit?: number; cursor?: string }
+): Promise<IngestReceipt[]> {
+  const sp = new URLSearchParams();
+  if (params?.connectionId) sp.set("connectionId", params.connectionId);
+  if (params?.limit) sp.set("limit", String(params.limit));
+  if (params?.cursor) sp.set("cursor", params.cursor);
+  const raw = sp.toString();
+  const qs = raw ? `?${raw}` : "";
+  return api<IngestReceipt[]>(`/api/v2/receipts${qs}`, { token });
 }
 
-export async function fetchWorkFacts(token: string): Promise<WorkFact[]> {
-  return api<WorkFact[]>("/api/v2/work-facts", { token });
+export async function fetchWorkFacts(
+  token: string,
+  params?: { connectionId?: string; kind?: string; limit?: number; cursor?: string }
+): Promise<WorkFact[]> {
+  const sp = new URLSearchParams();
+  if (params?.connectionId) sp.set("connectionId", params.connectionId);
+  if (params?.kind) sp.set("kind", params.kind);
+  if (params?.limit) sp.set("limit", String(params.limit));
+  if (params?.cursor) sp.set("cursor", params.cursor);
+  const raw = sp.toString();
+  const qs = raw ? `?${raw}` : "";
+  return api<WorkFact[]>(`/api/v2/work-facts${qs}`, { token });
 }
 
 export async function submitZoikoBatch(
@@ -1028,11 +1065,16 @@ export async function fetchMetricDefinitions(token: string): Promise<MetricDefin
 
 export async function recalculateMetric(
   metricId: string,
-  token: string
-): Promise<{ status: string; count: number }> {
-  return api<{ status: string; count: number }>(`/api/v2/metrics/${metricId}/recalculate`, {
+  token: string,
+  idempotencyKey?: string
+): Promise<{ status: string; count: number; jobId?: string }> {
+  const key = idempotencyKey || (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? `recalc-${metricId}-${crypto.randomUUID()}`
+    : `recalc-${metricId}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  return api<{ status: string; count: number; jobId?: string }>(`/api/v2/metrics/${metricId}/recalculate`, {
     method: "POST",
-    token
+    token,
+    idempotencyKey: key
   });
 }
 
@@ -2369,10 +2411,13 @@ export interface AiQuotaUseCaseStatus {
   modelRef: string;
   enabled: boolean;
   monthlyBudgetMinor: number;
-  spentMinor: number;
-  remainingMinor: number;
+  /** null on the ops plane, which never reads tenant spend (spendVisibility: "TENANT_ONLY"). */
+  spentMinor: number | null;
+  remainingMinor: number | null;
   estimatedRunCostMinor: number;
-  remainingRunsEst: number;
+  remainingRunsEst: number | null;
+  spendVisibility?: "TENANT_ONLY";
+  maxRunsPerWindowEst?: number;
   windowStart: string;
   resetAt: string;
   killSwitchActive: boolean;

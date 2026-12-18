@@ -36,9 +36,10 @@ interface BoundedAiTabProps {
   currentTenant: typeof PRESET_TENANTS[0];
   token: string | null;
   devTokenEnabled?: boolean;
+  actionProviderMode?: "live" | "simulation";
 }
 
-export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true }: BoundedAiTabProps) {
+export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true, actionProviderMode = "simulation" }: BoundedAiTabProps) {
   const [runs, setRuns] = useState<AiRunView[]>([]);
   const [killSwitches, setKillSwitches] = useState<KillSwitchRecord[]>([]);
   const [quota, setQuota] = useState<AiQuotaStatus | null>(null);
@@ -180,7 +181,11 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true }: B
       // Kill switches are global: they are changed by a support operator, never with a tenant token
       const support = supportToken ?? (await requestSupportToken("ops.ai-console")).token;
       setSupportToken(support);
-      await setKillSwitch(scope, !currentActive, support);
+      // The ops plane requires a reason for every change; it is recorded in the platform audit log.
+      const reason = !currentActive
+        ? `Disabled ${scope} immediately from the Bounded AI console`
+        : `Re-enabled ${scope} from the Bounded AI console`;
+      await setKillSwitch(scope, !currentActive, support, reason);
       setFeedback({
         type: !currentActive ? "warning" : "success",
         title: !currentActive ? "⚠ KILL SWITCH ACTIVATED" : "✔ KILL SWITCH DEACTIVATED",
@@ -550,8 +555,8 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true }: B
                     <td>{uc.spentMinor} / {uc.monthlyBudgetMinor}</td>
                     <td><strong>{uc.remainingRunsEst}</strong> ({uc.remainingMinor} remaining)</td>
                     <td>
-                      <span className={`badge ${uc.killSwitchActive ? "badge-coral" : uc.remainingMinor < uc.estimatedRunCostMinor ? "badge-warning" : "badge-success"}`}>
-                        {uc.killSwitchActive ? "KILL-SWITCH DISABLED" : uc.remainingMinor < uc.estimatedRunCostMinor ? "QUOTA EXHAUSTED (429)" : "OPERATIONAL"}
+                      <span className={`badge ${uc.killSwitchActive ? "badge-coral" : uc.remainingMinor !== null && uc.remainingMinor < uc.estimatedRunCostMinor ? "badge-warning" : "badge-success"}`}>
+                        {uc.killSwitchActive ? "KILL-SWITCH DISABLED" : uc.remainingMinor !== null && uc.remainingMinor < uc.estimatedRunCostMinor ? "QUOTA EXHAUSTED (429)" : "OPERATIONAL"}
                       </span>
                     </td>
                   </tr>
@@ -566,10 +571,27 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true }: B
       <div className="card" style={{ marginTop: "1rem" }}>
         <div className="card-header">
           <div>
-            <h3>Kill Switches & Safety Controls</h3>
+            <h3>Kill Switches &amp; Safety Controls</h3>
             <p className="card-desc">Multi-level kill switches to isolate bad models, providers, or tools instantly.</p>
           </div>
-          <span className="badge badge-coral">OPERATIONS LEVEL</span>
+          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+            <span
+              className="badge"
+              data-testid="action-provider-mode-badge"
+              style={{
+                background: actionProviderMode === "live" ? "#991B1B" : "#2B1B38",
+                color: "#F6F4EF",
+                fontWeight: 700,
+                fontSize: "0.72rem",
+                padding: "0.25rem 0.55rem"
+              }}
+            >
+              {actionProviderMode === "live"
+                ? "External Actions: Live (allow-listed)"
+                : "External Actions: Simulation (off by default)"}
+            </span>
+            <span className="badge badge-coral">OPERATIONS LEVEL</span>
+          </div>
         </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(260px, 100%), 1fr))", gap: "1rem", marginTop: "1rem" }}>

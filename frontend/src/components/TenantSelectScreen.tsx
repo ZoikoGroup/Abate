@@ -2,6 +2,7 @@
 // Accessible multi-tenant workspace chooser (auto-skips for single tenant; safe access-denied for zero tenants).
 import { useState, type FormEvent } from "react";
 import type { AuthTenantChoice } from "../api/client";
+import { Badge } from "./ui";
 
 interface TenantSelectScreenProps {
   subject: string | null;
@@ -33,82 +34,103 @@ export function TenantSelectScreen({
   };
 
   return (
-    <main className="main-content" style={{ maxWidth: 700, margin: "2rem auto" }}>
-      <section className="card" aria-labelledby="tenant-select-heading">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem", flexWrap: "wrap", marginBottom: "1rem" }}>
+    <main className="auth-page-wrapper" id="content">
+      <div className="auth-split-grid">
+        <aside className="auth-brand-aside" aria-label="Workspace Isolation Guarantees">
           <div>
-            <h1 id="tenant-select-heading" style={{ color: "#2B1B38", margin: 0 }}>
-              Select Tenant Workspace
-            </h1>
-            <p style={{ margin: "0.35rem 0 0", color: "#2F343A", fontSize: "0.95rem" }}>
-              Your identity ({subject || "authenticated principal"}) holds active memberships across multiple isolated workspaces.
-              Choose the workspace to bind to this session.
+            <span className="auth-aside-eyebrow">TENANT ISOLATION</span>
+            <h2 className="auth-aside-title">Choose your isolated workspace</h2>
+            <p className="auth-aside-lead">
+              Your session binds strictly to one tenant at a time. Every database query executes under transaction-local Row-Level Security.
             </p>
           </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onSignOut}>
-            Sign Out
-          </button>
-        </div>
-
-        {error && (
-          <div className="error-banner" role="alert" style={{ marginBottom: "1rem" }}>
-            {error}
+          <ul className="auth-pillar-list">
+            <li className="auth-pillar-item">
+              <strong>Explicit Tenant Binding</strong>
+              <span>Switching workspaces re-binds your session context and reloads only authorized role permissions.</span>
+            </li>
+            <li className="auth-pillar-item">
+              <strong>Zero Cross-Tenant Leakage</strong>
+              <span>Records, cohorts, and audit logs remain strictly partitioned per organization and region.</span>
+            </li>
+            <li className="auth-pillar-item">
+              <strong>Effective-Dated Roles</strong>
+              <span>Only active memberships for your selected workspace govern navigation and actions.</span>
+            </li>
+          </ul>
+          <div className="auth-aside-footer">
+            <span>Signed in as {subject || "authenticated principal"}</span>
           </div>
-        )}
+        </aside>
 
-        <form onSubmit={(e) => void handleSubmit(e)} style={{ display: "grid", gap: "1rem" }}>
-          <fieldset style={{ border: "1px solid #D9D2DD", borderRadius: 6, padding: "1rem", margin: 0 }}>
-            <legend style={{ fontWeight: 700, color: "#2B1B38", padding: "0 0.4rem" }}>
-              Authorized Tenant Workspaces ({tenants.length})
-            </legend>
-            <div style={{ display: "grid", gap: "0.65rem", marginTop: "0.5rem" }}>
-              {tenants.map((t) => {
-                const inputId = `tenant-choice-${t.tenantId}`;
-                const checked = selectedId === t.tenantId;
-                return (
-                  <label
-                    key={t.tenantId}
-                    htmlFor={inputId}
-                    style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: "0.75rem",
-                      padding: "0.85rem 1rem",
-                      borderRadius: 6,
-                      border: checked ? "2px solid #2B1B38" : "1px solid #D9D2DD",
-                      background: checked ? "#F5F2F8" : "#FFFFFF",
-                      cursor: "pointer"
-                    }}
-                  >
-                    <input
-                      id={inputId}
-                      type="radio"
-                      name="tenantWorkspaceChoice"
-                      value={t.tenantId}
-                      checked={checked}
-                      onChange={() => setSelectedId(t.tenantId)}
-                      style={{ marginTop: "0.2rem" }}
-                    />
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 700, color: "#2B1B38" }}>{t.name}</div>
-                      <div style={{ fontSize: "0.85rem", color: "#2F343A", marginTop: "0.2rem" }}>
-                        Region: <code>{t.region}</code> &bull; State: <strong>{t.state}</strong> &bull; Roles:{" "}
-                        <code>{t.roles.join(", ")}</code>
-                      </div>
-                    </div>
-                  </label>
-                );
-              })}
+        <section className="auth-card-panel" aria-labelledby="tenant-select-heading">
+          <div className="ds-auth-header-row">
+            <div>
+              <h1 id="tenant-select-heading" className="ds-auth-heading">
+                Select Tenant Workspace
+              </h1>
+              <p className="ds-auth-lead">
+                Your identity ({subject || "authenticated principal"}) holds active memberships across multiple isolated workspaces.
+                Choose the workspace to bind to this session.
+              </p>
             </div>
-          </fieldset>
-
-          <div style={{ display: "flex", gap: "0.75rem", justifyContent: "flex-end" }}>
-            <button type="submit" className="btn btn-primary" disabled={loading || !selectedId}>
-              {loading ? "Binding Workspace..." : "Continue to Selected Workspace"}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onSignOut}>
+              Sign Out
             </button>
           </div>
-        </form>
-      </section>
+
+          {error && (
+            <div className="error-banner" role="alert">
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={(e) => void handleSubmit(e)} style={{ display: "grid", gap: "1rem" }}>
+            <fieldset className="ds-auth-fieldset">
+              <legend className="ds-auth-legend">
+                Authorized Tenant Workspaces ({tenants.length})
+              </legend>
+              <div className="ds-tenant-choice-list">
+                {tenants.map((t) => {
+                  const inputId = `tenant-choice-${t.tenantId}`;
+                  const checked = selectedId === t.tenantId;
+                  return (
+                    <label
+                      key={t.tenantId}
+                      htmlFor={inputId}
+                      className={`ds-tenant-choice${checked ? " ds-tenant-choice--selected" : ""}`}
+                    >
+                      <input
+                        id={inputId}
+                        type="radio"
+                        name="tenantWorkspaceChoice"
+                        value={t.tenantId}
+                        checked={checked}
+                        onChange={() => setSelectedId(t.tenantId)}
+                        style={{ marginTop: "0.2rem" }}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div className="ds-tenant-choice-name">{t.name}</div>
+                        <div className="ds-tenant-choice-meta">
+                          <span>Region: <code>{t.region}</code></span>
+                          <Badge tone={t.state === "ACTIVE" ? "success" : "warning"}>{t.state}</Badge>
+                          <span>Roles: <code>{t.roles.join(", ")}</code></span>
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            <div className="ds-auth-actions ds-auth-actions--end">
+              <button type="submit" className="btn btn-primary" disabled={loading || !selectedId}>
+                {loading ? "Binding Workspace..." : "Continue to Selected Workspace"}
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
     </main>
   );
 }

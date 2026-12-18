@@ -641,9 +641,9 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
                     <tr>
                       <th>Tenant</th>
                       <th>Use Case</th>
-                      <th>Spent / Cap (minor)</th>
-                      <th>Remaining Est.</th>
-                      <th>Kill-Switch / Quota State</th>
+                      <th>Cap (minor)</th>
+                      <th>Spend</th>
+                      <th>Kill-Switch State</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -652,11 +652,13 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
                         <tr key={`${tq.tenantId}:${uc.useCaseKey}`}>
                           <td className="monospace text-sm">{tq.tenantId.slice(0, 14)}...</td>
                           <td className="monospace">{uc.useCaseKey}</td>
-                          <td>{uc.spentMinor} / {uc.monthlyBudgetMinor}</td>
-                          <td>{uc.remainingRunsEst} runs ({uc.remainingMinor} minor)</td>
+                          <td>{uc.monthlyBudgetMinor} (about {uc.maxRunsPerWindowEst ?? Math.floor(uc.monthlyBudgetMinor / uc.estimatedRunCostMinor)} runs)</td>
+                          <td className="text-sm">
+                            {uc.spentMinor === null ? "Visible to the tenant only" : `${uc.spentMinor} spent, ${uc.remainingMinor ?? "?"} left`}
+                          </td>
                           <td>
-                            <span className={`badge ${uc.killSwitchActive ? "badge-coral" : uc.remainingMinor < uc.estimatedRunCostMinor ? "badge-warning" : "badge-success"}`}>
-                              {uc.killSwitchActive ? "KILL-SWITCH OVERRIDE (DISABLED)" : uc.remainingMinor < uc.estimatedRunCostMinor ? "429 RATE LIMITED" : "OPERATIONAL"}
+                            <span className={`badge ${uc.killSwitchActive ? "badge-coral" : "badge-success"}`}>
+                              {uc.killSwitchActive ? "KILL-SWITCH OVERRIDE (DISABLED)" : "OPERATIONAL"}
                             </span>
                           </td>
                         </tr>

@@ -90,23 +90,29 @@ test.describe("Tenant Admin Workspace E2E & Accessibility", () => {
     // 4. Connections: register fresh connection, suspend, resume, disconnect permanently (confirm dialog)
     await page.getByRole("tab", { name: "Connections" }).click();
     await page.getByRole("button", { name: "Register Connection" }).click();
-    await expect(page.getByText(/Registered .* connection/i)).toBeVisible({ timeout: 10_000 });
+    const registeredMsg = page.getByText(/Registered .* connection \([0-9a-f]{8}\.\.\.\)/i);
+    await expect(registeredMsg).toBeVisible({ timeout: 10_000 });
 
-    // Operate on the last registered connection row so seeded primary connection remains untouched
-    const lastConnRow = page.locator("table.data-table tbody tr").last();
-    await lastConnRow.getByRole("button", { name: "Suspend" }).click();
+    // Operate on the connection this test just registered. Rows are ordered by random UUID,
+    // so the newest one is not reliably last, and the last row may be one that an earlier
+    // test already disconnected (which has no Suspend button).
+    const newConnPrefix = ((await registeredMsg.textContent()) ?? "").match(/\(([0-9a-f]{8})\.\.\.\)/i)?.[1];
+    expect(newConnPrefix, "Registration message must include the new connection id prefix").toBeTruthy();
+    const newConnRow = page.locator("table.data-table tbody tr", { hasText: newConnPrefix! });
+    await expect(newConnRow).toHaveCount(1);
+    await newConnRow.getByRole("button", { name: "Suspend" }).click();
     const suspDialog = page.getByRole("dialog");
     await suspDialog.locator("#confirm-reason-input").fill("E2E temporary connection pause");
     await suspDialog.getByRole("button", { name: "Suspend" }).click();
     await expect(page.getByText(/transitioned via suspend/i)).toBeVisible({ timeout: 10_000 });
 
-    await lastConnRow.getByRole("button", { name: "Resume" }).click();
+    await newConnRow.getByRole("button", { name: "Resume" }).click();
     const resDialog = page.getByRole("dialog");
     await resDialog.locator("#confirm-reason-input").fill("E2E connection resume");
     await resDialog.getByRole("button", { name: "Resume" }).click();
     await expect(page.getByText(/transitioned via resume/i)).toBeVisible({ timeout: 10_000 });
 
-    await lastConnRow.getByRole("button", { name: "Disconnect Permanently" }).click();
+    await newConnRow.getByRole("button", { name: "Disconnect Permanently" }).click();
     const discDialog = page.getByRole("dialog");
     await discDialog.locator("#confirm-reason-input").fill("E2E permanent disconnect confirmation");
     await discDialog.getByRole("button", { name: "Disconnect Permanently" }).click();

@@ -76,6 +76,7 @@ import {
   FourEyesApprovalDialog
 } from "../Admin/AdminDialogs";
 import { AccessRequestQueuePanel } from "./AccessRequestQueuePanel";
+import { PublicInquiryQueuePanel } from "./PublicInquiryQueuePanel";
 
 interface SuperAdminConsoleProps {
   adminToken: string;
@@ -89,6 +90,7 @@ type AdminSection =
   | "overview"
   | "tenants"
   | "access_requests"
+  | "public_inquiries"
   | "platform_users"
   | "approvals"
   | "users"
@@ -896,6 +898,7 @@ export function SuperAdminConsole({
           ["overview", "Platform Overview"],
           ["tenants", "Tenant Management"],
           ["access_requests", "Access Requests"],
+          ["public_inquiries", "Public Inquiries"],
           ["platform_users", "Platform Users"],
           ["approvals", `Four-Eyes Approvals (${pendingApprovalCount})`],
           ["users", "Users & Access"],
@@ -962,6 +965,10 @@ export function SuperAdminConsole({
               }}
               onTenantProvisioned={() => refreshAll()}
             />
+          )}
+
+          {section === "public_inquiries" && (
+            <PublicInquiryQueuePanel adminToken={activeToken} />
           )}
 
           {section === "overview" && overview && (

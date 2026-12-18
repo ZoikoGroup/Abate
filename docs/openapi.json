@@ -934,10 +934,45 @@
         "tags": [
           "Bounded AI & Actions (Phase 6)"
         ],
-        "summary": "Trip or reset an operational kill-switch",
+        "summary": "Trip or reset an operational kill-switch (reason required; written to the platform audit log)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "scope",
+                  "active",
+                  "reason"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "scope": {
+                    "type": "string"
+                  },
+                  "active": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Kill switch record updated"
+          },
+          "400": {
+            "description": "Missing or invalid reason"
+          },
+          "401": {
+            "description": "Not a live platform operator session"
           }
         }
       }

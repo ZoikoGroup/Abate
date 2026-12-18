@@ -606,7 +606,7 @@ export async function run30DayHttpSimulation(
     await record("Days 26-28", "AI Kill Switch Fail-Closed & Manual Fallback", "POST /api/v2/ops/kill-switches & /ai/explain-release", async () => {
       const enableKs = await httpCall(baseUrl, "POST", "/api/v2/ops/kill-switches", {
         token: supportToken,
-        body: { scope: "all_ai", active: true }
+        body: { scope: "all_ai", active: true, reason: "30-day simulation: AI fail-closed drill" }
       });
       assert.strictEqual(enableKs.status, 200);
 
@@ -623,7 +623,7 @@ export async function run30DayHttpSimulation(
       // Restore AI kill switch state cleanly
       await httpCall(baseUrl, "POST", "/api/v2/ops/kill-switches", {
         token: supportToken,
-        body: { scope: "all_ai", active: false }
+        body: { scope: "all_ai", active: false, reason: "30-day simulation: restore AI after drill" }
       });
       return `all_ai blocked /ai/explain-release (${blockedAi.status}) while manual hazards remained 200 OK`;
     });

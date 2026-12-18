@@ -364,7 +364,7 @@ export async function runAiUseCase(
   await lockBudget(tx, uc.key);
   const spentMinor = await getMonthlySpendMinor(tx, uc.key);
   if (uc.monthlyBudgetMinor > 0) {
-    setAiBudgetUtilizationRatio(Math.min(1, spentMinor / uc.monthlyBudgetMinor));
+    setAiBudgetUtilizationRatio(Math.min(1, spentMinor / uc.monthlyBudgetMinor), `${tx.tenantId}:${uc.key}`);
   }
   const raw = await callModel(uc, prompt, undefined, spentMinor);
 

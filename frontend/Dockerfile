@@ -7,11 +7,13 @@ WORKDIR /app/frontend
 COPY package.json package-lock.json ./
 RUN npm ci
 
-COPY index.html tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts ./
+COPY index.html tsconfig.json tsconfig.app.json tsconfig.node.json tsconfig.test.json vite.config.ts ./
 COPY public ./public
 COPY src ./src
 
-RUN npm run build
+# Typecheck and build only the app. tsconfig.test.json is copied because tsconfig.json references it,
+# but tests/ is left out: it is not needed in the image and imports backend sources.
+RUN npm run build:app
 
 FROM nginx:1.28.0-alpine-slim@sha256:ce2bd4775ed6859d35f47d65401ee9f35f1dd00b32ed05f0ce38b68aa1830195 AS runner
 COPY --from=builder /app/frontend/dist /usr/share/nginx/html

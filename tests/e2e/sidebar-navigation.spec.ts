@@ -27,8 +27,32 @@ test.describe("Unified Left Sidebar & Mobile Drawer Accessibility", () => {
     await hazardsBtn.click();
     await expect(hazardsBtn).toHaveAttribute("aria-current", "page");
 
-    // Synthetic demo banner visible in test/demo mode
-    await expect(page.getByText("Synthetic demo data. Not customer data.")).toBeVisible();
+    // Synthetic demo banner visible in both top ribbon and sidebar in demo mode
+    await expect(page.locator(".env-ribbon-demo")).toBeVisible();
+    await expect(page.locator(".sidebar-synthetic-banner")).toContainText("Synthetic demo data. Not customer data.");
+
+    // Skip link targets #content
+    const skipLink = page.locator("a.skip-link");
+    await expect(skipLink).toHaveAttribute("href", "#content");
+
+    // Collapsible desktop icon rail (264px -> 72px) preserves accessible labels & tooltips
+    const sidebar = page.locator("#abate-workspace-sidebar");
+    const collapseBtn = page.getByRole("button", { name: "Collapse sidebar" });
+    await expect(collapseBtn).toHaveAttribute("aria-expanded", "true");
+    await collapseBtn.click();
+    await expect(sidebar).toHaveClass(/collapsed/);
+    const expandBtn = page.getByRole("button", { name: "Expand sidebar" });
+    await expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(nav.getByRole("button", { name: "Hazards & Controls (Phase 4)" })).toHaveAttribute("title", "Hazards & Controls (Phase 4)");
+    await expandBtn.click();
+    await expect(sidebar).not.toHaveClass(/collapsed/);
+
+    // Bounded AI & Actions tab displays Simulation badge when live actions are off
+    await nav.getByRole("button", { name: "Bounded AI & Actions (Phase 6)", exact: true }).click();
+    await expect(page.getByTestId("action-provider-mode-badge")).toContainText("Simulation");
+
+    // Footer includes version and commit SHA
+    await expect(page.locator("footer.app-footer")).toContainText("Commit:");
 
     const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
     expect(axe.violations.filter((v) => v.impact === "critical" || v.impact === "serious")).toEqual([]);

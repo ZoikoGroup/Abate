@@ -13,6 +13,7 @@ import {
   downloadSignedExportBundle
 } from "../../api/client";
 import { StateView } from "../StateView";
+import { Badge, PageHeader } from "../ui";
 
 function fmtVerifierErr(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
@@ -40,6 +41,8 @@ interface VerificationReport {
   valid: boolean;
   bytesVerifiedCount: number;
   metadataOnly: boolean;
+  /** Some, but not all, artifact bytes were present and re-hashed: the rest cannot be proven unchanged. */
+  partial: boolean;
   manifestHashExpected: string | null;
   manifestHashActual: string | null;
   manifestMatch: boolean;
@@ -226,11 +229,15 @@ async function verifyBundleInBrowser(
       ? opts.serverVerifiedItems
       : itemResults.filter((r) => r.status === "VERIFIED").length;
   const metadataOnly = itemResults.length > 0 && bytesVerifiedCount === 0;
+  // Every listed artifact must be re-hashed: otherwise a tampered artifact could simply be dropped
+  // from the bundle and the remaining ones would still read as VALID.
+  const partial = !metadataOnly && bytesVerifiedCount < itemResults.length;
 
   return {
-    valid: errors.length === 0 && !metadataOnly,
+    valid: errors.length === 0 && !metadataOnly && !partial,
     bytesVerifiedCount,
     metadataOnly,
+    partial,
     manifestHashExpected,
     manifestHashActual,
     manifestMatch,
@@ -495,19 +502,16 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
   const selectedLeaf = report?.itemResults[selectedLeafIdx] || null;
 
   return (
-    <div className="tab-pane">
+    <div className="tab-pane ds-stack">
       <div className="card">
-        <div className="card-header">
-          <div>
-            <h3>Cryptographic Evidence Verifier &amp; Merkle Tree Explorer</h3>
-            <p className="card-desc">
-              Independently recomputes canonical SHA-256 artifact digests, Merkle inclusion proofs, and manifest hashes directly inside your browser via WebCrypto.
-            </p>
-          </div>
-          <span className="badge badge-aubergine">ZERO-TRUST BROWSER VERIFIER</span>
-        </div>
+        <PageHeader
+          headingLevel="h2"
+          title="Cryptographic Evidence Verifier & Merkle Tree Explorer"
+          description="Independently recomputes canonical SHA-256 artifact digests, Merkle inclusion proofs, and manifest hashes directly inside your browser via WebCrypto."
+          badge={<Badge tone="aubergine">ZERO-TRUST BROWSER VERIFIER</Badge>}
+        />
 
-        <div className="callout-info" style={{ borderLeft: "4px solid #E26D5A" }}>
+        <div className="ds-mfa-box" style={{ marginTop: "1rem" }} role="note">
           <strong>Epistemic Boundary Notice:</strong>{" "}
           <span>
             Cryptographic hashes and Merkle proofs prove files are unchanged since export, NOT that the underlying claims are true.
@@ -636,7 +640,7 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
 
         {report && (
           <div
-            className={`feedback-alert ${report.valid ? "alert-success" : report.metadataOnly && report.errors.length === 0 ? "alert-conflict" : "alert-error"}`}
+            className={`feedback-alert ${report.valid ? "alert-success" : (report.metadataOnly || report.partial) && report.errors.length === 0 ? "alert-conflict" : "alert-error"}`}
             role="status"
             style={{ marginBottom: "1rem" }}
           >
@@ -645,8 +649,19 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
                 ? "VERIFIED: Manifest Hash, Artifact SHA-256 Digests, and Merkle Root Match"
                 : report.metadataOnly && report.errors.length === 0
                   ? "MANIFEST METADATA MATCHES — ARTIFACT BYTES NOT INLINE (RUN SERVER VERIFY OR UPLOAD FULL BUNDLE)"
-                  : "TAMPER OR MISMATCH DETECTED"}
+                  : report.partial && report.errors.length === 0
+                    ? "PARTIALLY VERIFIED — SOME ARTIFACT BYTES ARE MISSING AND CANNOT BE PROVEN UNCHANGED"
+                    : "TAMPER OR MISMATCH DETECTED"}
             </div>
+            {report.partial && report.errors.length === 0 && (
+              <div className="text-sm" style={{ marginTop: "0.25rem" }}>
+                Artifact bytes verified: {report.bytesVerifiedCount} / {report.itemResults.length}. Not verified:{" "}
+                {report.itemResults
+                  .filter((r) => r.status === "NO_BYTES_INLINE")
+                  .map((r) => `${r.type}:${r.id}`)
+                  .join(", ")}
+              </div>
+            )}
             {report.valid && (
               <div className="text-sm" style={{ marginTop: "0.25rem" }}>
                 Artifact bytes verified: {report.bytesVerifiedCount} / {report.itemResults.length}

@@ -71,8 +71,15 @@ async function main() {
     });
 
     await check("Durable async_job: recalculation persists in async_job and enforces cross-tenant 404 isolation", async () => {
+      const missingKey = await reqJson("POST", "/api/v2/metrics/BOUNDARY_INTRUSION_SHARE/recalculate", {
+        token: tokenA,
+        body: {}
+      });
+      assert.strictEqual(missingKey.status, 400, "Recalculation without Idempotency-Key must be rejected");
+
       const recalc = await reqJson("POST", "/api/v2/metrics/BOUNDARY_INTRUSION_SHARE/recalculate", {
         token: tokenA,
+        headers: { "Idempotency-Key": `add-recalc-${Date.now()}` },
         body: {}
       });
       assert.strictEqual(recalc.status, 202);

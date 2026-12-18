@@ -304,6 +304,26 @@ async function main() {
 
     const supportTok = createSupportToken({ operator: "ops.replay.reviewer" });
 
+    // 0. The worker runs in its own process, so /ops/alerts and /metrics must read dead letters from the
+    //    database rather than this process's worker counters (which stay at zero in the API container)
+    if (await checkPgHealth().catch(() => false)) {
+      const dlqCount = await withWorker(async (tx) =>
+        Number((await tx.q("SELECT count(*)::int AS cnt FROM dead_letter_event WHERE replayed_at IS NULL")).rows[0]?.cnt ?? 0)
+      );
+      assert.ok(dlqCount >= 1);
+      const alertsRes = await expressCall("GET", "/api/v2/ops/alerts", { token: supportTok });
+      assert.strictEqual(alertsRes.status, 200);
+      const dlqAlert = alertsRes.body.alerts.find((a: any) => a.id === "AbateWorkerDeadLettersPresent");
+      assert.strictEqual(dlqAlert?.state, "FIRING", "/ops/alerts must see the dead letter stored in PostgreSQL");
+      assert.strictEqual(dlqAlert?.value, dlqCount);
+      const metricsRes = await expressCall("GET", "/metrics", { token: supportTok });
+      assert.strictEqual(metricsRes.status, 200);
+      assert.ok(
+        metricsRes.raw.includes(`abate_worker_dead_letters_total ${dlqCount}`),
+        "/metrics and /ops/alerts must report the same dead-letter count"
+      );
+    }
+
     // 1. Tenant token rejected on support replay endpoint
     const tenantDenied = await expressCall("POST", `/api/v2/ops/dead-letters/${deadLetterId}/replay`, {
       token: tokenA,
@@ -449,7 +469,10 @@ async function main() {
     assert.strictEqual(staleHaz.status, 409);
 
     // 3. Long-running metric recalculation returns 202 Accepted + jobId
-    const recalc = await expressCall("POST", "/api/v2/metrics/BOUNDARY_INTRUSION_SHARE/recalculate", { token: tokenA });
+    const recalc = await expressCall("POST", "/api/v2/metrics/BOUNDARY_INTRUSION_SHARE/recalculate", {
+      token: tokenA,
+      headers: { "idempotency-key": `completion-recalc-${crypto.randomUUID()}` }
+    });
     assert.strictEqual(recalc.status, 202);
     assert.ok(recalc.body.jobId, "202 Accepted response must include jobId");
   });

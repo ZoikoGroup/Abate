@@ -41,13 +41,13 @@ import {
 } from "../platform/session-store";
 import { withPlatformAdmin, withWorker, isPostgresRequired, type Tx } from "../platform/db/with-tenant";
 import { getWorkerMetrics } from "../worker/daemon";
+import { collectLiveOperationalState } from "../worker/live-metrics";
 import { buildSloReport } from "../platform/slo";
 import { telemetry } from "../platform/telemetry";
 import { evaluateOperationalAlerts } from "../platform/monitoring";
-import { getObjectStore } from "../platform/object-store";
 import { listAvailableSectors, getSectorMapping, BASELINE_SECTOR_KEY } from "../domains/lifecycle/sector-registry";
 import { SECTOR_KEY_PATTERN } from "../domains/lifecycle/sector-pack";
-import { getHeader, checkPgHealthSafe, parseLimit } from "./helpers";
+import { getHeader, parseLimit } from "./helpers";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const toNullableUuid = (val: string | null | undefined): string | null =>
@@ -228,7 +228,7 @@ function assertEnableableSectorPack(sectorKey: string) {
   return pack;
 }
 
-async function recordPlatformAudit(
+export async function recordPlatformAudit(
   tx: { q: (sql: string, params?: any[]) => Promise<any> },
   args: {
     operator: string;
@@ -781,6 +781,7 @@ export function registerAdminRoutes(app: Express): void {
           "overview",
           "tenants",
           "access_requests",
+          "public_inquiries",
           "platform_users",
           "approvals",
           "users",
@@ -818,20 +819,14 @@ export function registerAdminRoutes(app: Express): void {
     try {
       const admin = await authenticateSuperAdminRequest(req);
       const runtimeCfg = loadConfig();
-      const pgOk = await checkPgHealthSafe();
-      const storeHealth = await getObjectStore(runtimeCfg).health();
-      const workerMetrics = getWorkerMetrics();
+      const { workerMetrics, deps } = await collectLiveOperationalState(runtimeCfg);
+      const pgOk = deps.databaseOk;
       const sloReport = buildSloReport(telemetry.snapshot());
       const alertReport = evaluateOperationalAlerts({
         cfg: runtimeCfg,
         sloReport,
         workerMetrics,
-        deps: {
-          databaseOk: pgOk,
-          databaseRequired: isPostgresRequired(),
-          objectStoreOk: storeHealth.ok,
-          objectStoreMode: runtimeCfg.objectStoreMode
-        }
+        deps
       });
 
       const counts = await withPlatformAdmin(async (tx) => {
@@ -868,7 +863,7 @@ export function registerAdminRoutes(app: Express): void {
           appEnv: runtimeCfg.appEnv,
           databaseOk: pgOk,
           databaseRequired: isPostgresRequired(),
-          objectStoreOk: storeHealth.ok,
+          objectStoreOk: deps.objectStoreOk,
           objectStoreMode: runtimeCfg.objectStoreMode,
           workerState: workerMetrics.state,
           workerHeartbeatAt: workerMetrics.heartbeatAt

@@ -24,8 +24,16 @@ import {
 import { resetOidcKeyCache, verifyPkceS256 } from "../src/platform/oidc";
 import {
   evaluateOperationalAlerts,
-  resetPrivacyCounters
+  resetPrivacyCounters,
+  ALERT_WINDOW_MS,
+  getOperationalSignals,
+  recordPackResolutionFailure,
+  recordRateLimitHit,
+  resetOperationalSignals,
+  setAiBudgetUtilizationRatio
 } from "../src/platform/monitoring";
+import { S3ObjectStore } from "../src/platform/object-store";
+import { computeDossierHash, evaluatePriorSignoff, sbomContentSha256 } from "./dossier-signoff";
 import { resetPgHealthCache } from "../src/platform/db/with-tenant";
 import { telemetry } from "../src/platform/telemetry";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
@@ -225,6 +233,23 @@ async function run() {
     );
 
     const rs256SupportJwt = jwt.sign(
+      {
+        sub: "ops.pilot-oncall",
+        scope: "platform-support",
+        amr: ["mfa"]
+      },
+      key1.privateKey,
+      {
+        algorithm: "RS256",
+        keyid: key1.kid,
+        issuer: pilotCfg.authIssuer,
+        audience: `${pilotCfg.authAudience}:support`,
+        expiresIn: "15m"
+      }
+    );
+
+    // Same operator, but the IdP did not assert MFA: must be refused on the ops plane.
+    const rs256SupportNoMfaJwt = jwt.sign(
       {
         sub: "ops.pilot-oncall",
         scope: "platform-support"
@@ -427,6 +452,10 @@ async function run() {
         assert.ok(typeof alert.oncallRoute === "string" && alert.oncallRoute.startsWith("oncall-"));
       }
 
+      // Support OIDC token without an MFA assertion is refused on the ops plane
+      const opsNoMfa = await callApp("GET", "/api/v2/ops/alerts", { token: rs256SupportNoMfaJwt });
+      assert.strictEqual(opsNoMfa.status, 401, "OIDC support access must require IdP-asserted MFA");
+
       // Support OIDC token still cannot access tenant routes (B8)
       const supTenantAttempt = await callApp("GET", "/api/v2/organizations", { token: rs256SupportJwt });
       assert.strictEqual(supTenantAttempt.status, 401);
@@ -469,6 +498,114 @@ async function run() {
       assert.ok(firingReport.alerts.some(a => a.id === "AbateDatabaseUnavailable" && a.state === "FIRING"));
       assert.ok(firingReport.alerts.some(a => a.id === "AbateObjectStoreUnavailable" && a.state === "FIRING"));
       assert.ok(firingReport.alerts.some(a => a.id === "AbateWorkerDeadLettersPresent" && a.state === "FIRING"));
+    });
+
+    await check("Review fix: S3 health re-probes the bucket, so an outage after the first success is reported", async () => {
+      let s3Up = true;
+      const fakeS3Fetch = (async () => {
+        if (!s3Up) throw new Error("connect ECONNREFUSED");
+        return new Response("", { status: 200 });
+      }) as unknown as typeof fetch;
+      const store = new S3ObjectStore(
+        {
+          objectStoreEndpoint: "http://s3.review.local:9000",
+          objectStoreBucket: "abate-evidence",
+          objectStoreRegion: "eu-west-2",
+          objectStoreAccessKey: "review-access",
+          objectStoreSecretKey: "review-secret"
+        } as any,
+        fakeS3Fetch
+      );
+      assert.strictEqual((await store.health()).ok, true);
+      s3Up = false;
+      const down = await store.health();
+      assert.strictEqual(down.ok, false, "health must report the outage instead of a cached success");
+      s3Up = true;
+      assert.strictEqual((await store.health()).ok, true, "health must recover once S3 is back");
+    });
+
+    await check("Review fix: METRICS_AUTH_TOKEN must be strong when set, and a wrong token is refused", async () => {
+      const baseEnv: NodeJS.ProcessEnv = { APP_ENV: "production", ABATE_SECRETS_FILE: path.join(tmpDir, "abate-secrets.json") };
+      const weakEnv = { ...baseEnv, METRICS_AUTH_TOKEN: "short-token" };
+      assert.ok(
+        validateRuntimeConfig(buildConfig(weakEnv), weakEnv).some((p) => p.startsWith("METRICS_AUTH_TOKEN")),
+        "A short METRICS_AUTH_TOKEN must fail runtime config validation"
+      );
+      const strongEnv = { ...baseEnv, METRICS_AUTH_TOKEN: "m".repeat(40) };
+      assert.deepStrictEqual(validateRuntimeConfig(buildConfig(strongEnv), strongEnv), []);
+
+      const wrongToken = await callApp("GET", "/metrics", { token: "pilot-metrics-scrape-token-32chars!?" });
+      assert.strictEqual(wrongToken.status, 401);
+    });
+
+    await check("Review fix: AI budget alert keeps the highest tenant, ignores last month; pack and 429 alerts clear after 5 minutes", () => {
+      resetOperationalSignals();
+      try {
+        const now = new Date("2026-12-18T12:00:00.000Z");
+        setAiBudgetUtilizationRatio(0.95, "tenant-a:explain_release", now);
+        setAiBudgetUtilizationRatio(0.1, "tenant-b:explain_release", now);
+        assert.strictEqual(getOperationalSignals(now).aiBudgetUtilizationRatio, 0.95, "a later low reading must not hide a high one");
+        setAiBudgetUtilizationRatio(1, "tenant-c:explain_release", new Date("2026-11-30T23:00:00.000Z"));
+        assert.strictEqual(getOperationalSignals(now).aiBudgetUtilizationRatio, 0.95, "last month's spend must not count");
+
+        const nowMs = now.getTime();
+        recordPackResolutionFailure(nowMs - ALERT_WINDOW_MS - 1000);
+        for (let i = 0; i < 25; i++) recordRateLimitHit(nowMs - ALERT_WINDOW_MS - 1000);
+        const stale = getOperationalSignals(now);
+        assert.strictEqual(stale.packResolutionFailuresTotal, 1, "the Prometheus counter keeps the lifetime total");
+        assert.strictEqual(stale.packResolutionFailuresRecent, 0);
+        assert.strictEqual(stale.rateLimitedRecent, 0);
+
+        const quietDeps = { databaseOk: true, databaseRequired: false, objectStoreOk: true, objectStoreMode: "memory" };
+        const quietWorker = { state: "RUNNING", queueDepth: 0, queueLagMs: 0, totalProcessed: 0, totalFailures: 0, totalDeadLetters: 0 };
+        const quietSlo = { latency: [], availability: { requests: 10, serverErrors: 0, ratio: 1, target: 0.999, status: "MET" } };
+        const quiet = evaluateOperationalAlerts({ cfg: loadConfig(), sloReport: quietSlo, workerMetrics: quietWorker, deps: quietDeps });
+        // The report reads the live clock, so these old events are outside its window as well
+        assert.strictEqual(quiet.alerts.find((a) => a.id === "AbatePackResolutionFailure")?.state, "OK");
+        assert.strictEqual(quiet.alerts.find((a) => a.id === "AbateTenantRateLimitBurst")?.state, "OK");
+
+        recordPackResolutionFailure();
+        const firing = evaluateOperationalAlerts({ cfg: loadConfig(), sloReport: quietSlo, workerMetrics: quietWorker, deps: quietDeps });
+        assert.strictEqual(firing.alerts.find((a) => a.id === "AbatePackResolutionFailure")?.state, "FIRING");
+      } finally {
+        resetOperationalSignals();
+      }
+    });
+
+    await check("Review fix: dossierHash ignores build time and durations, and a sign-off survives a rebuild of the same evidence", () => {
+      const sbom = { schemaVersion: "abate.sbom.v1", generatedAt: "2026-12-01T00:00:00.000Z", components: { a: { x: "1" } } };
+      const sbomRebuilt = { ...sbom, generatedAt: "2026-12-18T00:00:00.000Z" };
+      assert.strictEqual(sbomContentSha256(sbom), sbomContentSha256(sbomRebuilt));
+
+      const build = (at: string, ms: number, testsPassed = 57) => ({
+        schema: "abate.release-dossier.v1",
+        commitSha: "abc1234",
+        generatedAt: at,
+        system: { imageDigests: null, sbom: { path: "evidence/sbom.json", sha256: `file-${at}`, contentSha256: sbomContentSha256(sbom), componentCount: 1 } },
+        testSuites: [{ script: "test-boundaries", testsPassed, status: "PASS", exitCode: 0, durationMs: ms, lastRun: at }],
+        recoveryRehearsal: { executedAt: at, simulatedRtoMs: ms, checksPassed: 9, status: "SIMULATED_PASSED" },
+        simulation30d: { passedSteps: 9, totalSteps: 9, durationMs: ms }
+      });
+      const first = computeDossierHash(build("2026-12-18T10:00:00.000Z", 2500));
+      const rebuilt = computeDossierHash(build("2026-12-18T11:30:00.000Z", 3100));
+      assert.strictEqual(first, rebuilt, "rebuilding the same evidence must keep the same dossierHash");
+      assert.notStrictEqual(first, computeDossierHash(build("2026-12-18T11:30:00.000Z", 3100, 56)), "different evidence must change the hash");
+
+      const now = new Date("2026-12-18T12:00:00.000Z");
+      const ctx = { dossierHash: rebuilt, commitSha: "abc1234", imageDigests: null, allGatesGreen: true, now };
+      const goSignoff = {
+        status: "RATIFIED", decision: "CONDITIONAL_GO", signedBy: "Named Release Authority", role: "Release Lead",
+        scope: "uk-legal-pilot", commitSha: "abc1234", imageDigests: null, dossierHash: first,
+        expiresAt: "2026-12-30T00:00:00.000Z"
+      };
+      assert.strictEqual(evaluatePriorSignoff(goSignoff, ctx).kind, "RATIFIED");
+      assert.strictEqual(evaluatePriorSignoff({ ...goSignoff, expiresAt: "2026-12-01T00:00:00.000Z" }, ctx).kind, "NONE");
+      assert.strictEqual(evaluatePriorSignoff(goSignoff, { ...ctx, allGatesGreen: false }).kind, "NONE");
+      assert.strictEqual(evaluatePriorSignoff(goSignoff, { ...ctx, commitSha: "def5678" }).kind, "NONE");
+
+      const noGo = { ...goSignoff, status: "REJECTED_NO_GO", decision: "NO_GO", expiresAt: "2026-12-01T00:00:00.000Z" };
+      assert.strictEqual(evaluatePriorSignoff(noGo, ctx).kind, "REJECTED_NO_GO", "a NO_GO must survive a rebuild of the same evidence");
+      assert.strictEqual(evaluatePriorSignoff(noGo, { ...ctx, dossierHash: "changed" }).kind, "NONE", "new evidence lifts a NO_GO");
     });
 
     console.log(`\n\x1b[32m[SUCCESS] ${passed} pilot readiness gates verified (dev tokens OFF, OIDC/JWKS/PKCE/cookie ON, secrets manager & monitoring active).\x1b[0m`);

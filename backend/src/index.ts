@@ -1,6 +1,7 @@
 // backend/src/index.ts
 import fs from "node:fs";
 import path from "node:path";
+import { createHash, timingSafeEqual } from "node:crypto";
 import express, { Request, Response, NextFunction } from "express";
 import cors from "cors";
 import compression from "compression";
@@ -23,8 +24,9 @@ import { resolveTenantSectorProfile, setTenantSectorSetting, describeSectorScope
 import { SECTOR_KEY_PATTERN } from "./domains/lifecycle/sector-pack";
 import { telemetry, telemetryMiddleware, classifyRoute } from "./platform/telemetry";
 import { buildSloReport } from "./platform/slo";
-import { withTenant, withWorker, isPostgresRequired } from "./platform/db/with-tenant";
+import { withTenant, isPostgresRequired } from "./platform/db/with-tenant";
 import { getWorkerMetrics } from "./worker/daemon";
+import { collectLiveOperationalState } from "./worker/live-metrics";
 import { drainOnce } from "./worker/outbox-publisher";
 import { seedTwoTenants } from "./fixtures/seed";
 import { getHeader, parseLimit, parseOptionalIsoTimestamp, checkPgHealthSafe } from "./routes/helpers";
@@ -174,61 +176,32 @@ app.get("/api/health", async (_req: Request, res: Response) => {
   });
 });
 
+// Compares in constant time; hashing first keeps the comparison length-independent
+function bearerMatchesSecret(authHeader: string | null, secret: string): boolean {
+  if (!authHeader || !secret) return false;
+  const given = createHash("sha256").update(authHeader, "utf8").digest();
+  const expected = createHash("sha256").update(`Bearer ${secret}`, "utf8").digest();
+  return timingSafeEqual(given, expected);
+}
+
 // B8-safe Prometheus metrics endpoint (zero tenant IDs, subjects, or PII)
 app.get("/metrics", async (req: Request, res: Response) => {
   try {
     const runtimeCfg = loadConfig();
     const authHeader = getHeader(req, "authorization");
     if (runtimeCfg.metricsAuthToken) {
-      if (authHeader !== `Bearer ${runtimeCfg.metricsAuthToken}`) {
+      if (!bearerMatchesSecret(authHeader, runtimeCfg.metricsAuthToken)) {
         await authenticateSupport(authHeader);
       }
     } else if (isHardenedEnv(runtimeCfg.appEnv)) {
       await authenticateSupport(authHeader);
     }
 
-    const [objectStoreHealth, pgOk] = await Promise.all([
-      getObjectStore(runtimeCfg).health(),
-      checkPgHealthSafe()
-    ]);
-    let workerMetrics = getWorkerMetrics();
-    if (pgOk) {
-      try {
-        const liveQueue = await withWorker(async (tx) => {
-          const pendingRes = await tx.q(
-            `SELECT count(*)::int AS cnt,
-                    COALESCE(EXTRACT(EPOCH FROM (now() - MIN(created_at))) * 1000, 0)::bigint AS lag_ms
-             FROM outbox_event
-             WHERE published_at IS NULL AND (state = 'PENDING' OR state = 'PROCESSING')`
-          );
-          const dlqRes = await tx.q(
-            `SELECT count(*)::int AS cnt FROM dead_letter_event WHERE replayed_at IS NULL`
-          );
-          return {
-            queueDepth: Number(pendingRes.rows[0]?.cnt || 0),
-            queueLagMs: Math.max(0, Number(pendingRes.rows[0]?.lag_ms || 0)),
-            totalDeadLetters: Number(dlqRes.rows[0]?.cnt || 0)
-          };
-        });
-        workerMetrics = {
-          ...workerMetrics,
-          queueDepth: liveQueue.queueDepth,
-          queueLagMs: liveQueue.queueLagMs,
-          totalDeadLetters: liveQueue.totalDeadLetters
-        };
-      } catch {
-        // Fallback to in-process workerMetrics if DB query is unavailable
-      }
-    }
+    const { workerMetrics, deps } = await collectLiveOperationalState(runtimeCfg);
     const text = renderPrometheusMetrics({
       sloReport: buildSloReport(telemetry.snapshot()),
       workerMetrics,
-      deps: {
-        databaseOk: pgOk,
-        databaseRequired: isPostgresRequired(),
-        objectStoreOk: objectStoreHealth.ok,
-        objectStoreMode: runtimeCfg.objectStoreMode
-      }
+      deps
     });
     res.setHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
     res.status(200).send(text);
@@ -844,8 +817,10 @@ app.post("/api/v2/metrics/:id/recalculate", async (req: Request, res: Response) 
     const metricId = String(req.params.id);
     const idempotencyKey =
       getHeader(req, "idempotency-key") ||
-      getHeader(req, "x-idempotency-key") ||
-      `recalc-${metricId}-${crypto.randomUUID()}`;
+      getHeader(req, "x-idempotency-key");
+    if (!idempotencyKey) {
+      throw new AppError("VALIDATION", "Header 'Idempotency-Key' is required for metric recalculation.");
+    }
     const requestHash = computeRequestHash({ metricId, action: "metric.recalculate" });
 
     const out = await runCommand({
@@ -871,9 +846,9 @@ app.post("/api/v2/metrics/:id/recalculate", async (req: Request, res: Response) 
         return {
           result: {
             jobId,
-            status: "QUEUED",
+            status: "COMPLETED",
             count: recalculatedCount,
-            message: "Recalculation job queued; stale snapshots and releases scheduled for supersession."
+            message: "Recalculation processed; stale releases marked SUPERSEDED and outbox event recorded."
           },
           audit: {
             purpose: who.purpose,
