@@ -244,6 +244,7 @@ export const PERMISSION_REGISTRY: Record<string, PermissionRule> = {
   "tenant.sector_profile.set": { allowedRoles: ADMIN_ROLES },
   // Named human governance roles only — EMPLOYER_ADMIN cannot sign workflow consultation attestations
   "sector.consultation.attest": { allowedRoles: ["RISK_OWNER", "APPROVER", "REVIEWER"] },
+  "sector.consultation.read": { allowedRoles: READ_ROLES },
   "tenant.users.read": { allowedRoles: TENANT_ADMIN_READ_ROLES },
   "tenant.users.manage": { allowedRoles: TENANT_ADMIN_ONLY_ROLES },
   "tenant.invitations.manage": { allowedRoles: TENANT_ADMIN_ONLY_ROLES },

@@ -2,6 +2,8 @@
 // Verifies the sector pack registry: any registered sector resolves without code changes,
 // and no pack can weaken the constitutional floor.
 import assert from "node:assert";
+// These checks resolve PREVIEW and FIXTURE packs directly; outside hardened environments the flag lets them apply
+process.env.ABATE_ALLOW_PREVIEW_PACK_TESTS = "1";
 import {
   registerSectorPack,
   getSectorMapping,

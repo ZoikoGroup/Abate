@@ -257,6 +257,12 @@ export function SectorPackTab({ currentTenant, token, sectorProfile }: SectorPac
 
   return (
     <div className="tab-pane active ds-stack" id="sector-pack-tab">
+      {sectorProfile.packPaused && (
+        <div className="callout-alert" role="alert">
+          <strong>Sector pack paused.</strong> Operations paused the {sectorProfile.packKey} pack with its emergency kill switch.
+          Work items, rules and regulatory notices are unavailable until it is restored. Core hazard and control work is unaffected.
+        </div>
+      )}
       <Card>
         <PageHeader
           headingLevel="h2"
@@ -507,6 +513,11 @@ export function SectorPackTab({ currentTenant, token, sectorProfile }: SectorPac
                     </div>
                   </div>
 
+                  {fatigueAssessment.intervalsSource === "SYNTHETIC_DEFAULT" && (
+                    <p role="note" style={{ fontSize: "0.8rem", color: "#8A4B00", margin: "0 0 0.5rem" }}>
+                      Sample result: no work sessions were supplied, so this check ran on built-in sample evenings, not recorded activity.
+                    </p>
+                  )}
                   <div className="stat-card" style={{ padding: "1rem", backgroundColor: fatigueAssessment.hasFatigueSurge ? "#FFF5F5" : "#F7FAFC", borderRadius: "8px", marginBottom: "1rem" }}>
                     <div style={{ fontSize: "0.85rem", color: "#4A5568", marginBottom: "0.25rem" }}>Consecutive Late-Night Sessions:</div>
                     <div style={{ fontSize: "1.8rem", fontWeight: 700, color: fatigueAssessment.hasFatigueSurge ? "#C53030" : "#2B6CB0" }}>

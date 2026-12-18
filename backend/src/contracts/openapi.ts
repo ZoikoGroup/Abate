@@ -259,7 +259,7 @@ export const openApiSpec = {
         tags: ["Tenants & Organizations"],
         summary: "Resolve active sector pack, neutral/pack vocabulary, demand windows, and enabled claim scope for caller's tenant",
         responses: {
-          "200": { description: "TenantSectorProfile" }
+          "200": { description: "TenantSectorProfile, including packPaused and inactiveReason" }
         }
       },
       put: {
@@ -1571,7 +1571,8 @@ export const openApiSpec = {
         summary: "List work items for the tenant's active sector pack, with the pack vocabulary",
         responses: {
           "200": { description: "Active sectorKey, vocabulary and array of SectorWorkItem" },
-          "403": { description: "No sector pack is enabled for this tenant" }
+          "403": { description: "No sector pack is enabled for this tenant" },
+          "503": { description: "Sector pack paused by its emergency kill switch (pack:<packKey>)" }
         }
       }
     },
@@ -1582,7 +1583,8 @@ export const openApiSpec = {
         responses: {
           "200": { description: "SectorWorkItem and neutral work item representation" },
           "400": { description: "Validation error: forbidden field, unit, jurisdiction or demand window outside the pack" },
-          "403": { description: "No sector pack is enabled for this tenant" }
+          "403": { description: "No sector pack is enabled for this tenant" },
+          "503": { description: "Sector pack paused by its emergency kill switch (pack:<packKey>)" }
         }
       }
     },
@@ -1591,9 +1593,10 @@ export const openApiSpec = {
         tags: ["Sector Packs"],
         summary: "Evaluate consecutive late-night sessions and pack-declared cohort work-design rules with jurisdiction overlay status",
         responses: {
-          "200": { description: "SectorFatigueAssessment including ruleFindings and jurisdictionOverlay" },
+          "200": { description: "SectorFatigueAssessment including ruleFindings, jurisdictionOverlay and intervalsSource (CALLER, or SYNTHETIC_DEFAULT when no intervals were sent)" },
           "403": { description: "No sector pack is enabled for this tenant" },
-          "404": { description: "Work item not found" }
+          "404": { description: "Work item not found" },
+          "503": { description: "Sector pack paused by its emergency kill switch (pack:<packKey>)" }
         }
       }
     },
@@ -1603,7 +1606,8 @@ export const openApiSpec = {
         summary: "List active sector pack cohort rules, jurisdiction overlays, forbidden fields, and non-overridable constitutional guardrails",
         responses: {
           "200": { description: "Active sector rule catalog and jurisdiction overlay metadata" },
-          "403": { description: "No sector pack is enabled for this tenant" }
+          "403": { description: "No sector pack is enabled for this tenant" },
+          "503": { description: "Sector pack paused by its emergency kill switch (pack:<packKey>)" }
         }
       }
     },
@@ -1612,7 +1616,8 @@ export const openApiSpec = {
         tags: ["UK Legal Sector Pack (SRA 2023)"],
         summary: "Alias of /sector/work-items for the Legal pack: list UK Legal Practice matters and active court/closing demand windows",
         responses: {
-          "200": { description: "Array of LegalMatterView" }
+          "200": { description: "Array of LegalMatterView" },
+          "503": { description: "Sector pack paused by its emergency kill switch (pack:<packKey>)" }
         }
       }
     },
@@ -1622,7 +1627,8 @@ export const openApiSpec = {
         summary: "Translate legal matter metadata into domain-neutral WORK_ITEM (rejects privileged/billing/ranking fields)",
         responses: {
           "200": { description: "Neutral workItem representation" },
-          "400": { description: "Validation error - prohibited legal privilege, billing rate, or lawyer ranking rejected" }
+          "400": { description: "Validation error - prohibited legal privilege, billing rate, or lawyer ranking rejected" },
+          "503": { description: "Sector pack paused by its emergency kill switch (pack:<packKey>)" }
         }
       }
     },
@@ -1631,8 +1637,9 @@ export const openApiSpec = {
         tags: ["UK Legal Sector Pack (SRA 2023)"],
         summary: "Evaluate consecutive late-night sessions and SRA 2023 supervisory partner consultation trigger",
         responses: {
-          "200": { description: "LegalFatigueAssessmentView" },
-          "404": { description: "Matter not found" }
+          "200": { description: "LegalFatigueAssessmentView with intervalsSource (CALLER, or SYNTHETIC_DEFAULT when no intervals were sent)" },
+          "404": { description: "Matter not found" },
+          "503": { description: "Sector pack paused by its emergency kill switch (pack:<packKey>)" }
         }
       }
     },
@@ -2714,9 +2721,15 @@ export const openApiSpec = {
     "/sector/consultations": {
       get: {
         tags: ["Sector Extension"],
-        summary: "List persisted tenant-scoped sector consultation gate attestations under Forced RLS",
+        summary: "List persisted tenant-scoped sector consultation gate attestations under Forced RLS (governance read roles only)",
+        parameters: [
+          { name: "workItemRef", in: "query", required: false, schema: { type: "string", maxLength: 128 } },
+          { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 200, default: 50 } }
+        ],
         responses: {
-          "200": { description: "{ items }" }
+          "200": { description: "{ items }, newest first" },
+          "400": { description: "Invalid limit" },
+          "403": { description: "Role not permitted to read attestations" }
         }
       },
       post: {

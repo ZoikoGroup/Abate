@@ -505,7 +505,7 @@
         "summary": "Resolve active sector pack, neutral/pack vocabulary, demand windows, and enabled claim scope for caller's tenant",
         "responses": {
           "200": {
-            "description": "TenantSectorProfile"
+            "description": "TenantSectorProfile, including packPaused and inactiveReason"
           }
         }
       },
@@ -2904,6 +2904,9 @@
           },
           "403": {
             "description": "No sector pack is enabled for this tenant"
+          },
+          "503": {
+            "description": "Sector pack paused by its emergency kill switch (pack:<packKey>)"
           }
         }
       }
@@ -2923,6 +2926,9 @@
           },
           "403": {
             "description": "No sector pack is enabled for this tenant"
+          },
+          "503": {
+            "description": "Sector pack paused by its emergency kill switch (pack:<packKey>)"
           }
         }
       }
@@ -2935,13 +2941,16 @@
         "summary": "Evaluate consecutive late-night sessions and pack-declared cohort work-design rules with jurisdiction overlay status",
         "responses": {
           "200": {
-            "description": "SectorFatigueAssessment including ruleFindings and jurisdictionOverlay"
+            "description": "SectorFatigueAssessment including ruleFindings, jurisdictionOverlay and intervalsSource (CALLER, or SYNTHETIC_DEFAULT when no intervals were sent)"
           },
           "403": {
             "description": "No sector pack is enabled for this tenant"
           },
           "404": {
             "description": "Work item not found"
+          },
+          "503": {
+            "description": "Sector pack paused by its emergency kill switch (pack:<packKey>)"
           }
         }
       }
@@ -2958,6 +2967,9 @@
           },
           "403": {
             "description": "No sector pack is enabled for this tenant"
+          },
+          "503": {
+            "description": "Sector pack paused by its emergency kill switch (pack:<packKey>)"
           }
         }
       }
@@ -2971,6 +2983,9 @@
         "responses": {
           "200": {
             "description": "Array of LegalMatterView"
+          },
+          "503": {
+            "description": "Sector pack paused by its emergency kill switch (pack:<packKey>)"
           }
         }
       }
@@ -2987,6 +3002,9 @@
           },
           "400": {
             "description": "Validation error - prohibited legal privilege, billing rate, or lawyer ranking rejected"
+          },
+          "503": {
+            "description": "Sector pack paused by its emergency kill switch (pack:<packKey>)"
           }
         }
       }
@@ -2999,10 +3017,13 @@
         "summary": "Evaluate consecutive late-night sessions and SRA 2023 supervisory partner consultation trigger",
         "responses": {
           "200": {
-            "description": "LegalFatigueAssessmentView"
+            "description": "LegalFatigueAssessmentView with intervalsSource (CALLER, or SYNTHETIC_DEFAULT when no intervals were sent)"
           },
           "404": {
             "description": "Matter not found"
+          },
+          "503": {
+            "description": "Sector pack paused by its emergency kill switch (pack:<packKey>)"
           }
         }
       }
@@ -5155,10 +5176,38 @@
         "tags": [
           "Sector Extension"
         ],
-        "summary": "List persisted tenant-scoped sector consultation gate attestations under Forced RLS",
+        "summary": "List persisted tenant-scoped sector consultation gate attestations under Forced RLS (governance read roles only)",
+        "parameters": [
+          {
+            "name": "workItemRef",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "{ items }"
+            "description": "{ items }, newest first"
+          },
+          "400": {
+            "description": "Invalid limit"
+          },
+          "403": {
+            "description": "Role not permitted to read attestations"
           }
         }
       },

@@ -209,19 +209,23 @@ export async function runKillSwitchDrill(opts: { quiet?: boolean; writeReport?: 
         actor: actorA
       });
       assert.strictEqual(cov.status, "NOT_COVERED");
-      blockedStatus = 503;
+
+      // The sector pack's own rules and notices pause with it
+      const sectorRes = await expressCall("GET", "/api/v2/sector/rules", { token: tokenA });
+      assert.strictEqual(sectorRes.status, 503, `Expected sector rules paused with 503, got ${sectorRes.status}: ${sectorRes.raw}`);
+      blockedStatus = sectorRes.status;
 
       const unaffected = await expressCall("GET", "/api/v2/connections", { token: tokenA });
       unaffectedStatus = unaffected.status;
       assert.strictEqual(unaffectedStatus, 200);
       passed = true;
-      detail = "legal-uk-sra marked restricted & NOT_COVERED while connections read stayed 200";
+      detail = "legal-uk-sra marked restricted & NOT_COVERED and sector rules returned 503 while connections read stayed 200";
     } finally {
       await toggleSwitch(scope, false);
     }
     results.push({
       scope,
-      testedPath: "GET /api/v2/policy/resolution + resolveTenantCoverage",
+      testedPath: "GET /api/v2/policy/resolution + resolveTenantCoverage + GET /api/v2/sector/rules",
       unaffectedPath: "GET /api/v2/connections",
       blockedStatus,
       unaffectedStatus,
