@@ -4,7 +4,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { loadConfig, isDevTokenEnabled } from "../platform/config";
-import { getObjectStore } from "../platform/object-store";
 import { replayDeadLetterEvent } from "../worker/outbox-publisher";
 import { evaluateOperationalAlerts } from "../platform/monitoring";
 import { toErrorResponse, AppError } from "../platform/errors";
@@ -22,11 +21,12 @@ import {
   generateDiagnosticReceipt,
   verifyDiagnosticReceipt
 } from "../domains/support";
-import { withTenant, withWorker, withOps, withPlatformAdmin, isPostgresRequired } from "../platform/db/with-tenant";
+import { withTenant, withWorker, withOps, withPlatformAdmin } from "../platform/db/with-tenant";
 import { recordPlatformAudit } from "./admin";
 import { getWorkerMetrics } from "../worker/daemon";
+import { collectLiveOperationalState } from "../worker/live-metrics";
 import { listScheduledJobs } from "../worker/scheduler";
-import { getHeader, checkPgHealthSafe } from "./helpers";
+import { getHeader } from "./helpers";
 
 // The ops plane flips kill switches without four-eyes approval, so a written reason is required.
 const OpsKillSwitchInput = KillSwitchInput.extend({
@@ -97,21 +97,14 @@ export function registerOpsRoutes(app: Express): void {
     try {
       await authenticateSupport(getHeader(req, "authorization"));
       const runtimeCfg = loadConfig();
-      const pgOk = await checkPgHealthSafe();
-      const storeHealth = await getObjectStore(runtimeCfg).health();
-      const workerMetrics = getWorkerMetrics();
+      const { workerMetrics, deps } = await collectLiveOperationalState(runtimeCfg);
       const sloReport = buildSloReport(telemetry.snapshot());
       res.status(200).json(
         evaluateOperationalAlerts({
           cfg: runtimeCfg,
           sloReport,
           workerMetrics,
-          deps: {
-            databaseOk: pgOk,
-            databaseRequired: isPostgresRequired(),
-            objectStoreOk: storeHealth.ok,
-            objectStoreMode: runtimeCfg.objectStoreMode
-          }
+          deps
         })
       );
     } catch (err) {

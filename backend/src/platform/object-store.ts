@@ -303,10 +303,21 @@ export class S3ObjectStore implements ObjectStore {
     return keys.sort();
   }
 
+  // Probes the bucket on every call. ensureBucket() remembers its first success, so reusing it here
+  // would keep reporting "reachable" after the store goes down and the S3 alert would never fire.
   async health(): Promise<{ ok: boolean; detail: string }> {
     try {
-      await this.ensureBucket();
-      return { ok: true, detail: `s3 bucket ${this.settings.objectStoreBucket} reachable` };
+      const head = await this.request("HEAD", null);
+      if (head.ok) {
+        return { ok: true, detail: `s3 bucket ${this.settings.objectStoreBucket} reachable` };
+      }
+      if (head.status === 404) {
+        // Bucket missing (never created, or removed): forget any earlier success and create it again
+        this.bucketReady = null;
+        await this.ensureBucket();
+        return { ok: true, detail: `s3 bucket ${this.settings.objectStoreBucket} reachable` };
+      }
+      return { ok: false, detail: `Object store bucket check failed (${head.status}).` };
     } catch (err: any) {
       return { ok: false, detail: err?.message || "object store unavailable" };
     }
