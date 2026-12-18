@@ -20,7 +20,7 @@ import { createOrganization, getOrganization, listOrganizations, getTenant } fro
 import { rateLimitMiddleware } from "./platform/rate-limit";
 import { applyCursorPagination, setPaginationHeaders, validateAllowedQueryParams } from "./platform/pagination";
 import { compileRelease, getRelease } from "./domains/privacy";
-import { resolveTenantSectorProfile, setTenantSectorSetting, describeSectorScope, getSectorMapping } from "./domains/lifecycle";
+import { resolveTenantSectorProfile, setTenantSectorSetting, describeSectorScope, getSectorMapping, isSectorPackEnabledForTenants } from "./domains/lifecycle";
 import { SECTOR_KEY_PATTERN } from "./domains/lifecycle/sector-pack";
 import { telemetry, telemetryMiddleware, classifyRoute } from "./platform/telemetry";
 import { buildSloReport } from "./platform/slo";
@@ -456,9 +456,7 @@ app.put("/api/v2/tenant/sector-profile", async (req: Request, res: Response) => 
     const input = SetTenantSectorProfileBody.parse(req.body);
     authorize(actor, "tenant.sector_profile.set", undefined, who.purpose);
     const candidatePack = getSectorMapping(input.sectorKey);
-    const runtimeCfg = loadConfig();
-    const allowPreviewTests = !isHardenedEnv(runtimeCfg.appEnv) && process.env.ABATE_ALLOW_PREVIEW_PACK_TESTS === "1";
-    if (candidatePack && candidatePack.status !== "BASELINE" && candidatePack.status !== "LAUNCHED" && !allowPreviewTests) {
+    if (candidatePack && !isSectorPackEnabledForTenants(candidatePack)) {
       throw new AppError(
         "FORBIDDEN",
         `Sector pack '${input.sectorKey}' is '${candidatePack.status.toLowerCase()}' (preview, not enabled) and cannot be enabled for tenant use.`

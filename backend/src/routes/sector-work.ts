@@ -10,10 +10,12 @@ import { withTenant } from "../platform/db/with-tenant";
 import { runCommand, computeRequestHash } from "../platform/command";
 import { authenticate, authorize, resolveActor } from "../domains/tenant/auth";
 import {
+  assertSectorPackNotPaused,
   assertTenantHasLegalPack,
   getSectorMapping,
   resolveTenantSectorProfile
 } from "../domains/lifecycle/sector";
+import { parseLimit } from "./helpers";
 import {
   evaluateSectorFatigue,
   mapToNeutralWorkItem,
@@ -69,12 +71,16 @@ const DEFAULT_SURGE_INTERVALS = [
 export function registerSectorWorkRoutes(app: Express, deps: SectorWorkRouteDeps): void {
   const { getHeader } = deps;
 
-  /** Resolves the caller's tenant sector and fails closed with 403 when only the neutral baseline is active. */
+  /**
+   * Resolves the caller's tenant sector. Fails closed with 403 when only the neutral baseline is active,
+   * and with 503 while the pack is paused by its emergency kill switch (pack:<packKey>).
+   */
   async function requireActiveSector(who: { tenantId: string }) {
     const profile = await withTenant(who.tenantId, async (tx) => resolveTenantSectorProfile(tx, who.tenantId));
     if (!profile.packActive) {
       throw new AppError("FORBIDDEN", "No sector pack is enabled for this tenant.");
     }
+    assertSectorPackNotPaused(profile);
     const mapping = getSectorMapping(profile.sectorKey);
     if (!mapping) {
       throw new AppError("FORBIDDEN", "The tenant's sector pack is not available.");
@@ -141,8 +147,12 @@ export function registerSectorWorkRoutes(app: Express, deps: SectorWorkRouteDeps
       if (!item) {
         throw new AppError("NOT_FOUND", "Work item not found for this tenant.");
       }
-      const used = Array.isArray(intervals) && intervals.length > 0 ? intervals : DEFAULT_SURGE_INTERVALS;
-      res.status(200).json(evaluateSectorFatigue(mapping, item, used, { jurisdictionCode }));
+      const callerIntervals = Array.isArray(intervals) && intervals.length > 0;
+      const used = callerIntervals ? intervals : DEFAULT_SURGE_INTERVALS;
+      res.status(200).json({
+        ...evaluateSectorFatigue(mapping, item, used, { jurisdictionCode }),
+        intervalsSource: callerIntervals ? "CALLER" : "SYNTHETIC_DEFAULT"
+      });
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -171,17 +181,21 @@ export function registerSectorWorkRoutes(app: Express, deps: SectorWorkRouteDeps
   app.get("/api/v2/sector/consultations", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      // Attestations name the signer, so only governance read roles may list them
+      authorize(actor, "sector.consultation.read", { tenantId: who.tenantId }, who.purpose);
       const workItemRef = typeof req.query.workItemRef === "string" ? req.query.workItemRef.trim() : "";
+      const limit = parseLimit(req, 50, 200);
 
       const rows = await withTenant(who.tenantId, async (tx) => {
+        // limit is a validated integer from parseLimit
         const qRes = workItemRef
           ? await tx.q(
-              `SELECT * FROM sector_consultation_attestation WHERE work_item_ref = $1 ORDER BY recorded_at DESC`,
+              `SELECT * FROM sector_consultation_attestation WHERE work_item_ref = $1 ORDER BY recorded_at DESC LIMIT ${limit}`,
               [workItemRef]
             )
-          : await tx.q(`SELECT * FROM sector_consultation_attestation ORDER BY recorded_at DESC`);
-        return qRes.rows.map((r: any) => ({
+          : await tx.q(`SELECT * FROM sector_consultation_attestation ORDER BY recorded_at DESC LIMIT ${limit}`);
+        return qRes.rows.slice(0, limit).map((r: any) => ({
           id: r.id,
           sectorKey: r.sector_key,
           workItemRef: r.work_item_ref,
@@ -209,7 +223,7 @@ export function registerSectorWorkRoutes(app: Express, deps: SectorWorkRouteDeps
         const pRes = await tx.q(`SELECT kind FROM principal WHERE id = $1`, [actor.principalId]);
         return String(pRes.rows[0]?.kind || "");
       });
-      if (principalKind && principalKind !== "USER") {
+      if (principalKind !== "USER") {
         throw new AppError("FORBIDDEN", "Consultation attestations may only be recorded by a named human user (not a workload or agent).");
       }
 
@@ -339,8 +353,12 @@ export function registerSectorWorkRoutes(app: Express, deps: SectorWorkRouteDeps
       if (!item) {
         throw new AppError("NOT_FOUND", "Matter not found for this tenant.");
       }
-      const used = Array.isArray(intervals) && intervals.length > 0 ? intervals : DEFAULT_SURGE_INTERVALS;
-      res.status(200).json(evaluateLegalFatigueSurge(workItemToLegalMatter(item), used));
+      const callerIntervals = Array.isArray(intervals) && intervals.length > 0;
+      const used = callerIntervals ? intervals : DEFAULT_SURGE_INTERVALS;
+      res.status(200).json({
+        ...evaluateLegalFatigueSurge(workItemToLegalMatter(item), used),
+        intervalsSource: callerIntervals ? "CALLER" : "SYNTHETIC_DEFAULT"
+      });
     } catch (err) {
       toErrorResponse(err, res);
     }

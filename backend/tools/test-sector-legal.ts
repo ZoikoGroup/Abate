@@ -7,6 +7,8 @@
 // 4. REST endpoint contracts, boundary validation, and multi-tenant security
 
 import assert from "node:assert";
+// These checks resolve PREVIEW and FIXTURE packs directly; outside hardened environments the flag lets them apply
+process.env.ABATE_ALLOW_PREVIEW_PACK_TESTS = "1";
 import {
   LegalMatterSchema,
   assertLegalBoundaryCompliance,

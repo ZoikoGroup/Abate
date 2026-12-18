@@ -3,6 +3,8 @@
 // not in this file. This file resolves which pack applies and exposes the neutral fatigue math.
 import { AppError } from "../../platform/errors";
 import { Tx } from "../../platform/db/with-tenant";
+import { loadConfig, isHardenedEnv } from "../../platform/config";
+import { isKillSwitchActive } from "../ai/kill-switch";
 import {
   DEFAULT_NEUTRAL_FATIGUE_RULE,
   JurisdictionOverlay,
@@ -128,6 +130,24 @@ export interface TenantSectorProfile {
   claimScope: string;
   enabledSectors: string[];
   availableSectors: AvailableSector[];
+  /** True while the emergency kill switch pack:<packKey> is on: sector work items, rules and notices are withheld. */
+  packPaused: boolean;
+  /** Why the tenant's chosen pack is not in use (for example it is no longer launched); null when it is. */
+  inactiveReason: string | null;
+}
+
+/**
+ * Only BASELINE and LAUNCHED packs serve tenants. PREVIEW and FIXTURE packs are allowed only for tests
+ * outside hardened environments. Checked when a pack is chosen and again on every resolution, so a pack
+ * that is withdrawn to preview after a tenant chose it stops applying.
+ */
+export function isSectorPackEnabledForTenants(mapping: Pick<SectorMapping, "status">): boolean {
+  if (mapping.status === "BASELINE" || mapping.status === "LAUNCHED") return true;
+  return !isHardenedEnv(loadConfig().appEnv) && process.env.ABATE_ALLOW_PREVIEW_PACK_TESTS === "1";
+}
+
+function pausedPackMessage(packKey: string): string {
+  return `Sector pack '${packKey}' is paused by emergency kill switch (pack:${packKey}). Sector work items, rules and notices are unavailable until it is restored.`;
 }
 
 export async function setTenantSectorSetting(
@@ -180,6 +200,27 @@ export async function resolveTenantSectorProfile(
     selected = detectSectorByBindings(activePacks) ?? getBaselineMapping();
   }
 
+  let inactiveReason: string | null = null;
+  if (!isSectorPackEnabledForTenants(selected)) {
+    inactiveReason = `Sector pack '${selected.packKey}' is ${selected.status.toLowerCase()} and not enabled for tenant use.`;
+    selected = getBaselineMapping();
+  }
+
+  // Emergency pause: the pack's own key, plus the tenant's chosen key when it is an alternative pack of the same sector
+  let packPaused = false;
+  if (selected.sector !== getBaselineMapping().sector) {
+    const pauseKeys = new Set<string>([selected.packKey]);
+    if (explicitSetting?.sector_key === selected.sector && explicitSetting.pack_key) {
+      pauseKeys.add(explicitSetting.pack_key);
+    }
+    for (const key of pauseKeys) {
+      if (await isKillSwitchActive(tx, `pack:${key}`)) {
+        packPaused = true;
+        break;
+      }
+    }
+  }
+
   return {
     tenantId,
     sectorKey: selected.sector,
@@ -198,8 +239,17 @@ export async function resolveTenantSectorProfile(
     ui: selected.ui,
     claimScope: selected.claimScope,
     enabledSectors: listEnabledSectorTags(),
-    availableSectors: listAvailableSectors()
+    availableSectors: listAvailableSectors(),
+    packPaused,
+    inactiveReason
   };
+}
+
+/** Throws 503 while the tenant's active sector pack is paused by its emergency kill switch. */
+export function assertSectorPackNotPaused(profile: Pick<TenantSectorProfile, "packPaused" | "packKey">): void {
+  if (profile.packPaused) {
+    throw new AppError("UNAVAILABLE", pausedPackMessage(profile.packKey));
+  }
 }
 
 /** Fails closed with 403 unless the tenant's active sector is the given one. */
@@ -213,6 +263,7 @@ export async function assertTenantHasSectorPack(
   if (profile.sectorKey !== sectorKey) {
     throw new AppError("FORBIDDEN", `${getSectorDisplayName(sectorKey)} is not enabled for this tenant.`);
   }
+  assertSectorPackNotPaused(profile);
 }
 
 export async function assertTenantHasLegalPack(
@@ -224,4 +275,5 @@ export async function assertTenantHasLegalPack(
   if (!profile.hasLegalPack) {
     throw new AppError("FORBIDDEN", "Legal Sector Pack is not enabled for this tenant.");
   }
+  assertSectorPackNotPaused(profile);
 }

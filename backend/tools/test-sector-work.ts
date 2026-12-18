@@ -9,7 +9,8 @@ import { GOLDEN_01 } from "../src/fixtures/golden01";
 import { seedTwoTenants } from "../src/fixtures/seed";
 import { SEEDED_WORK_ITEMS } from "../src/fixtures/sector-work-items";
 import { createDevToken } from "../src/domains/tenant/auth";
-import { registerSectorPack, setTenantSectorSetting } from "../src/domains/lifecycle/sector";
+import { createSupportToken } from "../src/domains/support";
+import { registerSectorPack, setTenantSectorSetting, resolveTenantSectorProfile } from "../src/domains/lifecycle/sector";
 import { withTenant } from "../src/platform/db/with-tenant";
 import { expressCall } from "./simulate-30d-http";
 
@@ -59,6 +60,15 @@ const legalItem = {
 async function resetSectors() {
   await withTenant(tenantA, (tx) => setTenantSectorSetting(tx, { tenantId: tenantA, sectorKey: "LEGAL", packKey: "legal-uk-sra" }));
   await withTenant(tenantB, (tx) => setTenantSectorSetting(tx, { tenantId: tenantB, sectorKey: "LEGAL", packKey: "legal-uk-bar" }));
+}
+
+const supportToken = createSupportToken({ operator: "ops.sector-pack-check" });
+async function setPackSwitch(packKey: string, active: boolean) {
+  const res = await expressCall("POST", "/api/v2/ops/kill-switches", {
+    token: supportToken,
+    body: { scope: `pack:${packKey}`, active, reason: `${active ? "Pause" : "Restore"} ${packKey} for the sector work check` }
+  });
+  assert.strictEqual(res.status, 200, `toggle pack:${packKey}=${active}: ${res.raw}`);
 }
 
 async function run() {
@@ -265,6 +275,80 @@ async function run() {
 
         // Legal aliases stay closed to non-legal sectors.
         assert.strictEqual((await call("GET", "/api/v2/sector/legal/matters", tokenA)).status, 403);
+      }
+    });
+
+    await it("review fix: the pack kill switch pauses every sector work route with 503, per pack", async () => {
+      const sectorRoutes = [
+        ["GET", "/api/v2/sector/work-items", undefined],
+        ["POST", "/api/v2/sector/work-items/map", legalItem],
+        ["POST", "/api/v2/sector/work-items/fatigue-check", { workItemId: "MAT-2026-LON-001" }],
+        ["GET", "/api/v2/sector/rules", undefined],
+        ["GET", "/api/v2/sector/legal/matters", undefined],
+        ["POST", "/api/v2/sector/legal/fatigue-check", { matterId: "MAT-2026-LON-001" }]
+      ] as const;
+      await resetSectors(); // earlier checks moved the tenants to other sectors
+      try {
+        // Tenant B chose the alternative legal-uk-bar pack: pausing it must not touch tenant A
+        await setPackSwitch("legal-uk-bar", true);
+        assert.strictEqual((await call("GET", "/api/v2/sector/rules", tokenB)).status, 503);
+        assert.strictEqual((await call("GET", "/api/v2/sector/rules", tokenA)).status, 200);
+        await setPackSwitch("legal-uk-bar", false);
+
+        await setPackSwitch("legal-uk-sra", true);
+        for (const [method, path, body] of sectorRoutes) {
+          const r = await call(method, path, tokenA, body);
+          assert.strictEqual(r.status, 503, `${method} ${path} should be 503 while pack:legal-uk-sra is on`);
+        }
+        const profile = await call("GET", "/api/v2/tenant/sector-profile", tokenA);
+        assert.strictEqual(profile.status, 200);
+        assert.strictEqual(profile.body.packPaused, true);
+      } finally {
+        await setPackSwitch("legal-uk-sra", false);
+        await setPackSwitch("legal-uk-bar", false);
+      }
+      assert.strictEqual((await call("GET", "/api/v2/sector/rules", tokenA)).status, 200, "restoring the switch restores the routes");
+    });
+
+    await it("review fix: fatigue checks say whether they ran on caller intervals or the synthetic default", async () => {
+      const synthetic = await call("POST", "/api/v2/sector/work-items/fatigue-check", tokenA, { workItemId: "MAT-2026-LON-001" });
+      assert.strictEqual(synthetic.status, 200);
+      assert.strictEqual(synthetic.body.intervalsSource, "SYNTHETIC_DEFAULT");
+      const caller = await call("POST", "/api/v2/sector/work-items/fatigue-check", tokenA, {
+        workItemId: "MAT-2026-LON-001",
+        intervals: [{ startUtc: "2026-03-02T09:00:00Z", endUtc: "2026-03-02T17:00:00Z" }]
+      });
+      assert.strictEqual(caller.body.intervalsSource, "CALLER");
+      assert.strictEqual(caller.body.hasFatigueSurge, false);
+      const legal = await call("POST", "/api/v2/sector/legal/fatigue-check", tokenA, { matterId: "MAT-2026-LON-001" });
+      assert.strictEqual(legal.body.intervalsSource, "SYNTHETIC_DEFAULT");
+    });
+
+    await it("review fix: consultation attestations are readable by governance read roles only, with a bounded list", async () => {
+      // A cohort member (MEMBER role only) is not a governance reader and must not see named signers
+      const memberToken = createDevToken({ tenantId: tenantA, subject: "auth0|user-tenant-a-member-002", role: "MEMBER", purpose: "WORKPLACE_RISK_ASSESSMENT" });
+      assert.strictEqual((await call("GET", "/api/v2/sector/consultations", memberToken)).status, 403);
+      const ok = await call("GET", "/api/v2/sector/consultations?limit=5", tokenA);
+      assert.strictEqual(ok.status, 200);
+      assert.ok(Array.isArray(ok.body.items) && ok.body.items.length <= 5);
+      assert.strictEqual((await call("GET", "/api/v2/sector/consultations?limit=0", tokenA)).status, 400);
+    });
+
+    await it("review fix: a chosen pack that is no longer launched falls back to the neutral baseline", async () => {
+      // SYNTHETIC_TEST (registered above) is a FIXTURE pack: allowed only under the test flag
+      await withTenant(tenantB, (tx) => setTenantSectorSetting(tx, { tenantId: tenantB, sectorKey: "SYNTHETIC_TEST", packKey: "synthetic-test-pack" }));
+      const previous = process.env.ABATE_ALLOW_PREVIEW_PACK_TESTS;
+      try {
+        const allowed = await withTenant(tenantB, (tx) => resolveTenantSectorProfile(tx, tenantB));
+        assert.strictEqual(allowed.sectorKey, "SYNTHETIC_TEST", "with the test flag a non-launched pack still resolves");
+        delete process.env.ABATE_ALLOW_PREVIEW_PACK_TESTS;
+        const withdrawn = await withTenant(tenantB, (tx) => resolveTenantSectorProfile(tx, tenantB));
+        assert.strictEqual(withdrawn.packActive, false, "a pack that is not launched must not apply to tenants");
+        assert.match(String(withdrawn.inactiveReason), /synthetic-test-pack.*fixture/i);
+        assert.strictEqual((await call("GET", "/api/v2/sector/rules", tokenB)).status, 403);
+      } finally {
+        if (previous !== undefined) process.env.ABATE_ALLOW_PREVIEW_PACK_TESTS = previous;
+        await resetSectors();
       }
     });
 

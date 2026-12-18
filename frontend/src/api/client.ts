@@ -2172,6 +2172,8 @@ export interface SectorFatigueAssessmentView {
   regulatoryNotice: string;
   ruleFindings?: SectorRuleFindingView[];
   jurisdictionOverlay?: JurisdictionOverlayView;
+  /** SYNTHETIC_DEFAULT: no intervals were sent, so the check ran on built-in sample evenings, not real activity. */
+  intervalsSource?: "CALLER" | "SYNTHETIC_DEFAULT";
 }
 
 export async function fetchSectorWorkItems(token?: string): Promise<SectorWorkItemView[]> {
@@ -2399,6 +2401,10 @@ export interface TenantSectorProfile {
     displayName: string;
     status: "BASELINE" | "LAUNCHED" | "PREVIEW" | "FIXTURE";
   }>;
+  /** True while the pack's emergency kill switch is on; sector routes return 503. */
+  packPaused?: boolean;
+  /** Why the chosen pack is not in use, for example it is no longer launched. */
+  inactiveReason?: string | null;
 }
 
 export async function fetchTenantSectorProfile(token: string): Promise<TenantSectorProfile> {

@@ -1026,6 +1026,11 @@ export function HazardControlTab({
                   </div>
                   <span className="badge badge-dark">Gate: {fatigueAssessment.applicableGate}</span>
                 </div>
+                {fatigueAssessment.intervalsSource === "SYNTHETIC_DEFAULT" && (
+                  <p role="note" style={{ fontSize: "0.8rem", color: "#8A4B00", margin: "0 0 0.5rem" }}>
+                    Sample result: no work sessions were supplied, so this check ran on built-in sample evenings, not recorded activity.
+                  </p>
+                )}
                 <div style={{ fontSize: "0.85rem", color: "var(--graphite)", marginBottom: "0.5rem" }}>
                   {fatigueAssessment.regulatoryNotice}
                 </div>
