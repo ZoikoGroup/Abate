@@ -1092,6 +1092,8 @@ export default function App() {
                 <BoundedAiTab
                   currentTenant={currentTenant}
                   token={token}
+                  tenantName={tenantInfo?.name ?? null}
+                  displayTimezone={tenantInfo?.display_timezone ?? null}
                   devTokenEnabled={devTokenEnabled}
                   actionProviderMode={oidcConfig?.actionProviderMode ?? "simulation"}
                 />
@@ -1101,6 +1103,9 @@ export default function App() {
                 <OutcomesAiChangeTab
                   currentTenant={currentTenant}
                   token={token}
+                  tenantName={tenantInfo?.name ?? null}
+                  displayTimezone={tenantInfo?.display_timezone ?? null}
+                  devTokenEnabled={devTokenEnabled}
                 />
               )}
 

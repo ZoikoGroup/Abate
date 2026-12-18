@@ -50,7 +50,11 @@ import { StateView, type ViewState } from "../StateView";
 import { SectorPackSelector } from "../SectorPackSelector";
 import { ConfirmWithReasonDialog } from "../Admin/AdminDialogs";
 import { OnboardingWizardPanel } from "./OnboardingWizardPanel";
-import { COMMON_TIMEZONES, DEFAULT_TENANT_TIMEZONE, formatTenantDateTime } from "../../utils/datetime";
+import { Badge, PageHeader } from "../ui";
+import { TenantAdminAccountPanel } from "./tenant-admin/TenantAdminAccountPanel";
+import { TenantAdminLifecyclePanel } from "./tenant-admin/TenantAdminLifecyclePanel";
+import { TenantAdminAuditPanel, TenantAdminUsagePanel } from "./tenant-admin/TenantAdminAuditUsagePanel";
+import { DEFAULT_TENANT_TIMEZONE } from "../../utils/datetime";
 
 interface TenantAdminTabProps {
   currentTenant: typeof PRESET_TENANTS[0];
@@ -499,14 +503,34 @@ export function TenantAdminTab({
   return (
     <div className="tab-pane">
       <div className="card">
-        <div className="card-header">
-          <div>
-            <h2>Tenant Admin Console — {currentTenant.name}</h2>
-            <p className="card-desc">
-              Customer administration strictly isolated to your tenant. Cannot see other tenants, cannot change the privacy floor, and does not grant hazard or control approval authority from the admin role alone.
-            </p>
+        <PageHeader
+          headingLevel="h2"
+          title={`Tenant Admin Console — ${currentTenant.name}`}
+          description="Customer administration strictly isolated to your tenant. Cannot see other tenants, cannot change the privacy floor, and does not grant hazard or control approval authority from the admin role alone."
+          badge={<Badge tone="aubergine">TENANT ISOLATED (FORCE RLS)</Badge>}
+        />
+
+        <div className="ds-kpi-grid" style={{ margin: "0.85rem 0 1rem 0" }}>
+          <div className="ds-kpi-card">
+            <span className="ds-kpi-label">Workspace People</span>
+            <span className="ds-kpi-value">{users.length}</span>
+            <span className="ds-kpi-meta">{users.filter((u) => u.active).length} active</span>
           </div>
-          <span className="badge badge-aubergine">TENANT ISOLATED (FORCE RLS)</span>
+          <div className="ds-kpi-card">
+            <span className="ds-kpi-label">OIDC Invitations</span>
+            <span className="ds-kpi-value">{invitations.length}</span>
+            <span className="ds-kpi-meta">{invitations.filter((i) => i.status === "PENDING").length} pending</span>
+          </div>
+          <div className="ds-kpi-card">
+            <span className="ds-kpi-label">Org Units</span>
+            <span className="ds-kpi-value">{organizations.length}</span>
+            <span className="ds-kpi-meta">Scoped under Forced RLS</span>
+          </div>
+          <div className="ds-kpi-card">
+            <span className="ds-kpi-label">Connections</span>
+            <span className="ds-kpi-value">{connections.length}</span>
+            <span className="ds-kpi-meta">{connections.filter((c) => c.state === "ACTIVE" || c.state === "RESUMED").length} ingestable</span>
+          </div>
         </div>
 
         <div className="tabs-navigation" role="tablist" aria-label="Tenant Admin Sections" style={{ marginBottom: "1rem", padding: 0 }}>
@@ -552,41 +576,14 @@ export function TenantAdminTab({
           )}
 
           {section === "account" && (
-            <div style={{ display: "grid", gap: "1rem" }}>
-              <section className="card" aria-labelledby="tenant-tz-heading">
-                <h3 id="tenant-tz-heading" style={{ marginTop: 0 }}>Tenant Display Time Zone (en-GB)</h3>
-                <p className="card-desc">
-                  Timestamps across the workspace are displayed in <code>en-GB</code> format with the active zone name.
-                </p>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center" }}>
-                  <label htmlFor="tenant-timezone-select" className="text-sm">
-                    Display Time Zone
-                  </label>
-                  <select
-                    id="tenant-timezone-select"
-                    className="form-input"
-                    value={selectedTimezone}
-                    onChange={(e) => setSelectedTimezone(e.target.value)}
-                  >
-                    {COMMON_TIMEZONES.map((tz) => (
-                      <option key={tz.value} value={tz.value}>{tz.label}</option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={savingTimezone}
-                    onClick={() => void handleSaveTimezone()}
-                  >
-                    {savingTimezone ? "Saving..." : "Save Time Zone"}
-                  </button>
-                  <span className="text-sm text-muted">
-                    Preview: <strong>{formatTenantDateTime(previewTimestamp, selectedTimezone)}</strong>
-                  </span>
-                </div>
-              </section>
-              <OnboardingWizardPanel token={token} mode="account" />
-            </div>
+            <TenantAdminAccountPanel
+              token={token}
+              selectedTimezone={selectedTimezone}
+              onChangeSelectedTimezone={setSelectedTimezone}
+              savingTimezone={savingTimezone}
+              previewTimestamp={previewTimestamp}
+              onSaveTimezone={handleSaveTimezone}
+            />
           )}
 
           {section === "offboarding" && (
@@ -1124,208 +1121,72 @@ export function TenantAdminTab({
           )}
 
           {section === "lifecycle" && (
-            <section>
-              <h3>Data Lifecycle: Retention, Legal Holds &amp; Rights Requests</h3>
-              <div className="callout-info" style={{ marginBottom: "1rem" }}>
-                <strong>Placeholder Retention Notice:</strong> Default retention bounds (90–730 days) remain labelled as synthetic placeholders until formal legal &amp; DPO sign-off.
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem", marginBottom: "1rem" }}>
-                <form
-                  className="card"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!token || !holdRef.trim() || holdReason.trim().length < 5) return;
-                    void runAction("Legal hold placed", async () => {
-                      await placeLegalHold({ dataCategory: "WORK_FACT", caseRef: holdRef.trim(), reason: holdReason.trim() }, newKey(), token);
-                      setHoldRef("");
-                      setHoldReason("");
+            <TenantAdminLifecyclePanel
+              retention={retention}
+              rightsHistory={rightsHistory}
+              holdRef={holdRef}
+              onChangeHoldRef={setHoldRef}
+              holdReason={holdReason}
+              onChangeHoldReason={setHoldReason}
+              rightsSubjectRef={rightsSubjectRef}
+              onChangeRightsSubjectRef={setRightsSubjectRef}
+              busy={busy}
+              formatDate={fmt}
+              onPlaceHold={(e) => {
+                e.preventDefault();
+                if (!token || !holdRef.trim() || holdReason.trim().length < 5) return;
+                void runAction("Legal hold placed", async () => {
+                  await placeLegalHold({ dataCategory: "WORK_FACT", caseRef: holdRef.trim(), reason: holdReason.trim() }, newKey(), token);
+                  setHoldRef("");
+                  setHoldReason("");
+                  await reload();
+                  return `Placed legal hold for reference ${holdRef.trim()}.`;
+                });
+              }}
+              onSubmitRights={(e) => {
+                e.preventDefault();
+                if (!token || !rightsSubjectRef.trim()) return;
+                void runAction("Rights request submitted", async () => {
+                  await submitRightsRequest(rightsSubjectRef.trim(), newKey(), token);
+                  setRightsSubjectRef("");
+                  await reload();
+                  return `Submitted erasure rights request.`;
+                });
+              }}
+              onRequestReleaseHold={(h) =>
+                setConfirmDialog({
+                  title: `Release Legal Hold (${h.case_ref || h.id.slice(0, 8)})`,
+                  impactText: "Releasing this hold allows eligible expired records to follow standard retention rules.",
+                  confirmLabel: "Release Hold",
+                  onConfirm: async (reason) => {
+                    setConfirmDialog(null);
+                    if (!token) return;
+                    await runAction("Legal hold released", async () => {
+                      await releaseLegalHold(h.id, reason, newKey(), token);
                       await reload();
-                      return `Placed legal hold for reference ${holdRef.trim()}.`;
+                      return `Released legal hold ${h.id.slice(0, 8)}...`;
                     });
-                  }}
-                >
-                  <h4>Place Legal Hold</h4>
-                  <label htmlFor="ta-hold-ref" className="context-label">Case / Reference ID</label>
-                  <input id="ta-hold-ref" className="select-control" style={{ width: "100%", marginBottom: "0.5rem" }} value={holdRef} onChange={(e) => setHoldRef(e.target.value)} required />
-                  <label htmlFor="ta-hold-reason" className="context-label">Reason (min 5)</label>
-                  <input id="ta-hold-reason" className="select-control" style={{ width: "100%", marginBottom: "0.5rem" }} value={holdReason} onChange={(e) => setHoldReason(e.target.value)} minLength={5} required />
-                  <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>Place Hold</button>
-                </form>
-
-                <form
-                  className="card"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!token || !rightsSubjectRef.trim()) return;
-                    void runAction("Rights request submitted", async () => {
-                      await submitRightsRequest(rightsSubjectRef.trim(), newKey(), token);
-                      setRightsSubjectRef("");
-                      await reload();
-                      return `Submitted erasure rights request.`;
-                    });
-                  }}
-                >
-                  <h4>Submit Data Subject Rights Request</h4>
-                  <label htmlFor="ta-rr-psn" className="context-label">Subject Pseudonym Reference</label>
-                  <input id="ta-rr-psn" className="select-control" style={{ width: "100%", marginBottom: "0.5rem" }} value={rightsSubjectRef} onChange={(e) => setRightsSubjectRef(e.target.value)} placeholder="psn-..." required />
-                  <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>Submit Erasure Request</button>
-                </form>
-              </div>
-
-              <h4>Active Legal Holds ({retention?.holds?.length ?? 0})</h4>
-              <table className="data-table" style={{ marginBottom: "1rem" }}>
-                <thead><tr><th>Reference</th><th>Category</th><th>Placed At</th><th>Action</th></tr></thead>
-                <tbody>
-                  {(retention?.holds ?? []).map((h) => (
-                    <tr key={h.id}>
-                      <td><code>{h.case_ref || h.id.slice(0, 8)}</code></td>
-                      <td>{h.data_category}</td>
-                      <td>{fmt(h.placed_at)}</td>
-                      <td>
-                        {!h.released_at && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() =>
-                              setConfirmDialog({
-                                title: `Release Legal Hold (${h.case_ref || h.id.slice(0, 8)})`,
-                                impactText: "Releasing this hold allows eligible expired records to follow standard retention rules.",
-                                confirmLabel: "Release Hold",
-                                onConfirm: async (reason) => {
-                                  setConfirmDialog(null);
-                                  if (!token) return;
-                                  await runAction("Legal hold released", async () => {
-                                    await releaseLegalHold(h.id, reason, newKey(), token);
-                                    await reload();
-                                    return `Released legal hold ${h.id.slice(0, 8)}...`;
-                                  });
-                                }
-                              })
-                            }
-                          >
-                            Release Hold
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-
-              <h4>Rights Requests History ({rightsHistory.length})</h4>
-              <StateView state={rightsHistory.length === 0 ? { kind: "empty", reason: "No rights requests recorded for this tenant." } : { kind: "ok" }}>
-                <table className="data-table">
-                  <thead><tr><th>ID</th><th>Type</th><th>Status</th><th>Created</th></tr></thead>
-                  <tbody>
-                    {rightsHistory.map((rr: any) => (
-                      <tr key={rr.id}>
-                        <td className="monospace-badge">{String(rr.id).slice(0, 12)}...</td>
-                        <td>{rr.request_type || "ERASURE"}</td>
-                        <td>{rr.status || "COMPLETED"}</td>
-                        <td>{fmt(rr.created_at || rr.requested_at)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </StateView>
-            </section>
+                  }
+                })
+              }
+            />
           )}
 
           {section === "audit" && (
-            <section>
-              <h3>Own Tenant Audit Log (Strictly Tenant-Scoped)</h3>
-              <form onSubmit={handleSearchAudit} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "end", marginBottom: "1rem" }}>
-                <div>
-                  <label htmlFor="ta-audit-q" className="context-label">Search</label>
-                  <input id="ta-audit-q" className="select-control" value={auditQuery} onChange={(e) => setAuditQuery(e.target.value)} placeholder="command, resource, evidence..." />
-                </div>
-                <div>
-                  <label htmlFor="ta-audit-cmd" className="context-label">Command Filter</label>
-                  <input id="ta-audit-cmd" className="select-control" value={auditCommand} onChange={(e) => setAuditCommand(e.target.value)} placeholder="tenant.membership..." />
-                </div>
-                <button type="submit" className="btn btn-secondary" disabled={busy}>Search Own Audit</button>
-              </form>
-
-              <StateView state={auditItems.length === 0 ? { kind: "empty", reason: "No matching audit records for this tenant." } : { kind: "ok" }}>
-                <table className="data-table">
-                  <thead><tr><th>ID</th><th>Occurred</th><th>Command</th><th>Resource</th><th>Result</th></tr></thead>
-                  <tbody>
-                    {auditItems.map((e) => (
-                      <tr key={e.id}>
-                        <td className="monospace-badge">#{e.id}</td>
-                        <td>{fmt(e.occurred_at)}</td>
-                        <td><code>{e.command}</code></td>
-                        <td className="monospace-badge">{e.resource_type} / {e.resource_id.slice(0, 8)}...</td>
-                        <td><span className="badge badge-success">{e.result}</span></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </StateView>
-            </section>
+            <TenantAdminAuditPanel
+              auditItems={auditItems}
+              auditQuery={auditQuery}
+              onChangeAuditQuery={setAuditQuery}
+              auditCommand={auditCommand}
+              onChangeAuditCommand={setAuditCommand}
+              busy={busy}
+              formatDate={fmt}
+              onSearchAudit={handleSearchAudit}
+            />
           )}
 
           {section === "usage" && (
-            <section>
-              <h3>Tenant Usage, AI Quota &amp; Connector Freshness</h3>
-              {usage ? (
-                <>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "1rem", marginBottom: "1rem" }}>
-                    <div className="metric-card">
-                      <div className="metric-label">AI Monthly Budget Cap</div>
-                      <div className="metric-value">{usage.aiQuota.totalBudgetMinor}</div>
-                      <small>Spent: {usage.aiQuota.totalSpentMinor} · Remaining: {usage.aiQuota.totalRemainingMinor}</small>
-                    </div>
-                    <div className="metric-card">
-                      <div className="metric-label">AI Kill Switch</div>
-                      <div className="metric-value">{usage.aiQuota.allAiDisabled ? "PAUSED" : "NORMAL"}</div>
-                      <small>Reset: {fmt(usage.aiQuota.resetAt)}</small>
-                    </div>
-                    <div className="metric-card">
-                      <div className="metric-label">Connections</div>
-                      <div className="metric-value">{usage.connections.length}</div>
-                      <small>{usage.connections.filter((c) => c.health === "FRESH").length} fresh</small>
-                    </div>
-                  </div>
-
-                  <h4>Connector Freshness</h4>
-                  <table className="data-table" style={{ marginBottom: "1rem" }}>
-                    <thead><tr><th>Source</th><th>State</th><th>Health</th><th>Last Sync</th></tr></thead>
-                    <tbody>
-                      {usage.connections.map((c) => (
-                        <tr key={c.id}>
-                          <td>{c.source}</td>
-                          <td>{c.state}</td>
-                          <td><span className={`badge ${c.health === "FRESH" ? "badge-success" : "badge-dark"}`}>{c.health}</span></td>
-                          <td>{fmt(c.lastSuccessAt)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-
-                  <h4>Platform Entitlement Overrides</h4>
-                  <table className="data-table">
-                    <thead><tr><th>Feature Key</th><th>Enabled</th><th>Notes</th></tr></thead>
-                    <tbody>
-                      {usage.platformEntitlements.length === 0 ? (
-                        <tr><td colSpan={3} className="muted">Using standard tenant tier entitlements.</td></tr>
-                      ) : (
-                        usage.platformEntitlements.map((e) => (
-                          <tr key={e.featureKey}>
-                            <td><code>{e.featureKey}</code></td>
-                            <td>{e.enabled ? "ENABLED" : "OFF"}</td>
-                            <td>{e.notes || "—"}</td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </>
-              ) : (
-                <StateView state={{ kind: "empty", reason: "Usage summary unavailable." }} />
-              )}
-            </section>
+            <TenantAdminUsagePanel usage={usage} formatDate={fmt} />
           )}
         </StateView>
       </div>

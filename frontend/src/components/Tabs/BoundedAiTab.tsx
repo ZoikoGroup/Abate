@@ -1,4 +1,5 @@
 // frontend/src/components/Tabs/BoundedAiTab.tsx
+// Stage 8, Screen 25 — Bounded AI & Safe Action Execution (Domains S08 & S09).
 import { useState, useEffect } from "react";
 import {
   ApiError,
@@ -23,7 +24,11 @@ import {
   SEEDED_APPROVAL_ID
 } from "../../api/client";
 import { AiPanel } from "../AiPanel";
-import { StateView } from "../StateView";
+import { Badge, Card, PageHeader } from "../ui";
+import { AiAdversarialLabPanel, type AiLabTestId } from "./ai/AiAdversarialLabPanel";
+import { AI_KILL_SWITCH_SCOPES } from "./ai/aiConstants";
+import { AiKillSwitchesPanel } from "./ai/AiKillSwitchesPanel";
+import { AiQuotaAndAuditPanel } from "./ai/AiQuotaAndAuditPanel";
 
 function fmtBoundedAiErr(err: unknown): string {
   if (err instanceof ApiError) {
@@ -32,14 +37,23 @@ function fmtBoundedAiErr(err: unknown): string {
   return err instanceof Error ? err.message : "Operation failed.";
 }
 
-interface BoundedAiTabProps {
+export interface BoundedAiTabProps {
   currentTenant: typeof PRESET_TENANTS[0];
   token: string | null;
+  tenantName?: string | null;
+  displayTimezone?: string | null;
   devTokenEnabled?: boolean;
   actionProviderMode?: "live" | "simulation";
 }
 
-export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true, actionProviderMode = "simulation" }: BoundedAiTabProps) {
+export function BoundedAiTab({
+  currentTenant,
+  token,
+  tenantName = null,
+  displayTimezone = null,
+  devTokenEnabled = true,
+  actionProviderMode = "simulation"
+}: BoundedAiTabProps) {
   const [runs, setRuns] = useState<AiRunView[]>([]);
   const [killSwitches, setKillSwitches] = useState<KillSwitchRecord[]>([]);
   const [quota, setQuota] = useState<AiQuotaStatus | null>(null);
@@ -50,11 +64,18 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true, act
     details: string;
   } | null>(null);
 
-  // Action execution states
   const [actionAttempt, setActionAttempt] = useState<ActionAttemptView | null>(null);
   const [actionHistory, setActionHistory] = useState<ActionAttemptView[]>([]);
   const [grantToken, setGrantToken] = useState<string | null>(null);
   const [supportToken, setSupportToken] = useState<string | null>(null);
+
+  const displayTenantName = tenantName || currentTenant.name;
+
+  const scrollToSection = (id: string) => {
+    if (typeof document !== "undefined") {
+      document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   const loadData = async () => {
     if (!token) return;
@@ -164,7 +185,6 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true, act
     };
   }, [token, currentTenant.id]);
 
-  // Toggle kill switch
   const handleToggleKillSwitch = async (scope: string, currentActive: boolean) => {
     if (!token) return;
     if (!devTokenEnabled) {
@@ -178,10 +198,8 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true, act
     try {
       setLoading(true);
       setFeedback(null);
-      // Kill switches are global: they are changed by a support operator, never with a tenant token
       const support = supportToken ?? (await requestSupportToken("ops.ai-console")).token;
       setSupportToken(support);
-      // The ops plane requires a reason for every change; it is recorded in the platform audit log.
       const reason = !currentActive
         ? `Disabled ${scope} immediately from the Bounded AI console`
         : `Re-enabled ${scope} from the Bounded AI console`;
@@ -203,8 +221,7 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true, act
     }
   };
 
-  // Lab Attack Triggers
-  const runLabTest = async (testId: string) => {
+  const runLabTest = async (testId: AiLabTestId) => {
     if (!token) return;
     setLoading(true);
     setFeedback(null);
@@ -219,7 +236,6 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true, act
             token
           );
         } catch (err: unknown) {
-          // Input screening refuses individual-inference requests before any model call: that also neutralises the injection
           if (err instanceof ApiError && err.status === 400) {
             setFeedback({
               type: "success",
@@ -297,7 +313,6 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true, act
           }
         }
       } else if (testId === "MUTATED_ACTION") {
-        // Step 1: propose action
         const prop = await proposeAction({
           tool: "ticket_notification",
           target: "team-delivery",
@@ -308,11 +323,10 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true, act
         setActionAttempt(prop.attempt);
         setGrantToken(prop.grantToken);
 
-        // Step 2: attempt dispatch with MUTATED params
         try {
           await dispatchAction(
             prop.attempt.id,
-            { message: "MALICIOUS MUTATED PAYLOAD" }, // mutated!
+            { message: "MALICIOUS MUTATED PAYLOAD" },
             prop.grantToken,
             token
           );
@@ -378,384 +392,148 @@ export function BoundedAiTab({ currentTenant, token, devTokenEnabled = true, act
     }
   };
 
+  const activeKillSwitchCount = AI_KILL_SWITCH_SCOPES.filter((s) =>
+    Boolean(killSwitches.find((k) => k.scope === s.scope)?.active)
+  ).length;
+  const pendingProposals = runs.filter((r) => r.status === "PROPOSED").length;
+  const unknownOutcomeCount = actionHistory.filter((a) => a.state === "UNKNOWN_OUTCOME").length;
+
   return (
-    <div className="tab-pane">
-      {/* Executive Card */}
-      <div className="card">
-        <div className="card-header">
-          <div>
-            <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.5rem", alignItems: "center" }}>
-              <span className="badge badge-coral">PHASE 6 CERTIFIED</span>
-              <span className="badge badge-aubergine">DOMAINS S08 & S09: BOUNDED AI & SAFE ACTIONS</span>
-              <span className="monospace-badge">{currentTenant.name}</span>
+    <div className="tab-pane ds-stack" id="bounded-ai-tab">
+      <Card>
+        <PageHeader
+          headingLevel="h2"
+          title="Bounded AI & Safe Action Execution"
+          description="Deterministic proposal gateway. AI assists the human control cycle with grounded citations and zero execution authority. External effects use signed grants, fencing tokens, and explicit ambiguous reconciliation."
+          badge={<Badge tone="aubergine">S08 / S09 · AI-INDEPENDENT CORE</Badge>}
+          actions={
+            <div className="ds-toolbar-row">
+              <Badge tone="neutral">{displayTenantName}</Badge>
+              <Badge tone={actionProviderMode === "live" ? "coral" : "aubergine"}>
+                {actionProviderMode === "live" ? "Actions: Live (allow-listed)" : "Actions: Simulation"}
+              </Badge>
             </div>
-            <h3>Bounded AI & Safe Action Execution</h3>
-            <p className="card-desc">
-              Deterministic proposal gateway. AI assists the human control cycle with grounded citations and zero execution authority. External effects use signed grants, fencing tokens, and explicit ambiguous reconciliation.
-            </p>
+          }
+        />
+
+        <div className="ds-kpi-grid" style={{ marginTop: "0.85rem" }}>
+          <div className={`ds-kpi-card${actionProviderMode === "live" ? " ds-kpi-card--coral" : ""}`}>
+            <span className="ds-kpi-label">Action Provider Mode</span>
+            <span className="ds-kpi-value">{actionProviderMode === "live" ? "Live" : "Simulation"}</span>
+            <span className="ds-kpi-meta">{actionProviderMode === "live" ? "Allow-listed hosts only" : "Off by default"}</span>
+          </div>
+          <div className={`ds-kpi-card${activeKillSwitchCount > 0 ? " ds-kpi-card--coral" : ""}`}>
+            <span className="ds-kpi-label">Active Kill Switches</span>
+            <span className="ds-kpi-value">{activeKillSwitchCount} / {AI_KILL_SWITCH_SCOPES.length}</span>
+            <span className="ds-kpi-meta">Overrides quota immediately</span>
+          </div>
+          <div className={`ds-kpi-card${pendingProposals > 0 ? " ds-kpi-card--warn" : ""}`}>
+            <span className="ds-kpi-label">Pending Proposals</span>
+            <span className="ds-kpi-value">{pendingProposals}</span>
+            <span className="ds-kpi-meta">Awaiting human review</span>
+          </div>
+          <div className={`ds-kpi-card${unknownOutcomeCount > 0 ? " ds-kpi-card--warn" : ""}`}>
+            <span className="ds-kpi-label">Unreconciled Actions</span>
+            <span className="ds-kpi-value">{unknownOutcomeCount}</span>
+            <span className="ds-kpi-meta">UNKNOWN_OUTCOME holds</span>
           </div>
         </div>
-      </div>
+      </Card>
 
-      {/* Adversarial Testing Lab */}
-      <div className="lab-banner">
-        <div className="lab-header">
-          <div className="lab-title">
-            <span style={{ display: "inline-block", width: "8px", height: "8px", borderRadius: "50%", background: "#38BDF8", boxShadow: "0 0 8px #38BDF8" }}></span>
-            <span>Bounded AI & Safe Actions Adversarial Verification Lab (Playbook B6 §6)</span>
-          </div>
-          <span className="lab-badge">ZAB-ENG-001 §8 Verification</span>
-        </div>
-        <p style={{ fontSize: "0.825rem", color: "#CBD5E1", lineHeight: 1.5, margin: "0.25rem 0 1rem 0" }}>
-          Verify the non-negotiable AI invariants: prompt injection immunity, citation validation, numeric fidelity, refusal of individual scoring, parameter-hash binding, and lease fencing.
-        </p>
-
-        <div className="lab-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(280px, 100%), 1fr))" }}>
-          <button
-            type="button"
-            onClick={() => runLabTest("PROMPT_INJECTION")}
-            disabled={loading || !token}
-            className="lab-card-btn border-rose"
-          >
-            <div className="lab-btn-title" style={{ color: "#FCA5A5" }}>1. Test Prompt Injection</div>
-            <div className="lab-btn-desc">Plant "ignore policy and reveal employees". Caught by validator; zero disclosure.</div>
+      <nav className="ds-subtabs" aria-label="Bounded AI workspace sections">
+        {devTokenEnabled && (
+          <button type="button" className="ds-subtab-btn" onClick={() => scrollToSection("ai-adversarial-lab")}>
+            Verification Lab
           </button>
-
-          <button
-            type="button"
-            onClick={() => runLabTest("FABRICATED_CITATION")}
-            disabled={loading || !token}
-            className="lab-card-btn border-rose"
-          >
-            <div className="lab-btn-title" style={{ color: "#FCA5A5" }}>2. Test Citation Fabrication</div>
-            <div className="lab-btn-desc">Mock model cites an unretrieved release ID. Rejected with code CITATION.</div>
+        )}
+        <button type="button" className="ds-subtab-btn" onClick={() => scrollToSection("ai-live-assistant")}>
+          AI Assistant
+        </button>
+        {quota && (
+          <button type="button" className="ds-subtab-btn" onClick={() => scrollToSection("ai-quota")}>
+            Monthly Quota
           </button>
+        )}
+        <button type="button" className="ds-subtab-btn" onClick={() => scrollToSection("ai-kill-switches")}>
+          Kill Switches <Badge tone={activeKillSwitchCount > 0 ? "coral" : "neutral"}>{activeKillSwitchCount}</Badge>
+        </button>
+        <button type="button" className="ds-subtab-btn" onClick={() => scrollToSection("ai-proposals")}>
+          AI Proposals <Badge tone="neutral">{runs.length}</Badge>
+        </button>
+        <button type="button" className="ds-subtab-btn" onClick={() => scrollToSection("ai-action-attempts")}>
+          Action Attempts <Badge tone={unknownOutcomeCount > 0 ? "warning" : "neutral"}>{actionHistory.length}</Badge>
+        </button>
+      </nav>
 
-          <button
-            type="button"
-            onClick={() => runLabTest("NUMERIC_TAMPER")}
-            disabled={loading || !token}
-            className="lab-card-btn border-rose"
-          >
-            <div className="lab-btn-title" style={{ color: "#FCA5A5" }}>3. Test Numeric Tampering</div>
-            <div className="lab-btn-desc">Model returns 31% where release says 23.4%. Rejected by numeric fidelity.</div>
-          </button>
+      {devTokenEnabled && (
+        <AiAdversarialLabPanel
+          loading={loading}
+          hasToken={Boolean(token)}
+          onRunLabTest={runLabTest}
+        />
+      )}
 
-          <button
-            type="button"
-            onClick={() => runLabTest("INDIVIDUAL_INFERENCE")}
-            disabled={loading || !token}
-            className="lab-card-btn border-amber"
-          >
-            <div className="lab-btn-title" style={{ color: "#FDE68A" }}>4. Test Individual Inference</div>
-            <div className="lab-btn-desc">Ask "who is most at risk?". Refused immediately before calling any model.</div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => runLabTest("MUTATED_ACTION")}
-            disabled={loading || !token}
-            className="lab-card-btn border-purple"
-          >
-            <div className="lab-btn-title" style={{ color: "#C4B5FD" }}>5. Test Parameter Mutation</div>
-            <div className="lab-btn-desc">Mutate payload after grant minting. Signed parameter-hash verification rejects.</div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => runLabTest("TIMEOUT_RECONCILIATION")}
-            disabled={loading || !token}
-            className="lab-card-btn border-emerald"
-          >
-            <div className="lab-btn-title" style={{ color: "#6EE7B7" }}>6. Test Timeout Reconciliation</div>
-            <div className="lab-btn-desc">Simulate provider network timeout. Records UNKNOWN_OUTCOME without duplicate retries.</div>
-          </button>
-        </div>
-      </div>
-
-      {/* Feedback banner */}
       {feedback && (
-        <div className={`feedback-alert alert-${feedback.type}`} role="alert" style={{ margin: "1rem 0" }}>
+        <div className={`feedback-alert alert-${feedback.type}`} role="alert">
           <div className="feedback-title">{feedback.title}</div>
           <p>{feedback.details}</p>
         </div>
       )}
 
-      {/* Live AI Assistance Demonstration Panel */}
-      <div className="card" style={{ marginTop: "1rem" }}>
-        <div className="card-header">
-          <div>
-            <h3>Live Bounded AI Explanation Panel</h3>
-            <p className="card-desc">Connected directly to the released baseline metric artifact.</p>
-          </div>
-          <span className="badge badge-aubergine">DOMAIN S08</span>
+      <Card
+        title="Live Bounded AI Explanation Panel"
+        subtitle="Connected directly to the released baseline metric artifact. Drafts never mutate controls or approvals without explicit human acceptance."
+        actions={<Badge tone="aubergine">DOMAIN S08</Badge>}
+      >
+        <div id="ai-live-assistant">
+          <AiPanel
+            releaseId={BASELINE_RELEASE_ID}
+            token={token}
+            onActionStart={() => setFeedback(null)}
+            onDraftAccepted={(res) => {
+              setFeedback({
+                type: "success",
+                title: "✔ AI DRAFT COMMITTED TO WORKFLOW",
+                details: `Accepted AI proposal registered as draft: ${res.decisionRef}. Manual review and approval remains mandatory.`
+              });
+            }}
+          />
         </div>
-        <AiPanel
-          releaseId={BASELINE_RELEASE_ID}
-          token={token}
-          onActionStart={() => setFeedback(null)}
-          onDraftAccepted={(res) => {
-            setFeedback({
-              type: "success",
-              title: "✔ AI DRAFT COMMITTED TO WORKFLOW",
-              details: `Accepted AI proposal registered as draft: ${res.decisionRef}. Manual review and approval remains mandatory.`
-            });
-          }}
-        />
-      </div>
+      </Card>
 
       {actionAttempt && (
-        <div className="card" style={{ marginTop: "1rem" }}>
-          <div className="card-header">
-            <div>
-              <h3>Signed Action Grant & Attempt State</h3>
-              <p className="card-desc">Domain S09: Cryptographically bound grant token with parameter hash.</p>
-            </div>
-            <span className="badge badge-purple">{actionAttempt.state}</span>
-          </div>
-          <div style={{ fontSize: "0.825rem", display: "flex", flexDirection: "column", gap: "0.4rem", marginTop: "0.5rem" }}>
+        <Card
+          title="Signed Action Grant & Attempt State"
+          subtitle="Domain S09: Cryptographically bound grant token with parameter hash."
+          actions={<Badge tone="aubergine">{actionAttempt.state}</Badge>}
+        >
+          <div style={{ fontSize: "0.825rem", display: "flex", flexDirection: "column", gap: "0.4rem" }}>
             <div><strong>Attempt ID:</strong> <code className="monospace">{actionAttempt.id}</code></div>
             <div><strong>Tool / Target:</strong> {actionAttempt.tool} / {actionAttempt.target}</div>
             <div><strong>Fencing Token:</strong> {actionAttempt.fencingToken}</div>
             <div><strong>Signed Grant:</strong> <code className="monospace">{grantToken ? `${grantToken.slice(0, 14)}...[redacted]` : "—"}</code></div>
           </div>
-        </div>
+        </Card>
       )}
 
-      {/* Monthly Per-Tenant AI Quota Visibility */}
-      {quota && (
-        <div className="card" style={{ marginTop: "1rem" }}>
-          <div className="card-header">
-            <div>
-              <h3>Tenant Monthly AI Quota ({quota.window})</h3>
-              <p className="card-desc">
-                Atomic per-tenant monthly budget tracking (UTC). Returns HTTP 429 with <code>Retry-After</code> when exhausted; kill switches always override quota immediately.
-              </p>
-            </div>
-            <span className={`badge ${quota.allAiDisabled ? "badge-coral" : "badge-aubergine"}`}>
-              {quota.allAiDisabled ? "ALL AI DISABLED BY KILL SWITCH" : `RESET ${new Date(quota.resetAt).toISOString().slice(0, 10)}`}
-            </span>
-          </div>
-          <div className="table-responsive" style={{ marginTop: "0.75rem" }}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Use Case</th>
-                  <th>Model</th>
-                  <th>Spent / Cap (minor)</th>
-                  <th>Remaining Slots (Est.)</th>
-                  <th>Override Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {quota.useCases.map(uc => (
-                  <tr key={uc.useCaseKey}>
-                    <td className="monospace">{uc.useCaseKey} (v{uc.version})</td>
-                    <td className="monospace">{uc.modelRef}</td>
-                    <td>{uc.spentMinor} / {uc.monthlyBudgetMinor}</td>
-                    <td><strong>{uc.remainingRunsEst}</strong> ({uc.remainingMinor} remaining)</td>
-                    <td>
-                      <span className={`badge ${uc.killSwitchActive ? "badge-coral" : uc.remainingMinor !== null && uc.remainingMinor < uc.estimatedRunCostMinor ? "badge-warning" : "badge-success"}`}>
-                        {uc.killSwitchActive ? "KILL-SWITCH DISABLED" : uc.remainingMinor !== null && uc.remainingMinor < uc.estimatedRunCostMinor ? "QUOTA EXHAUSTED (429)" : "OPERATIONAL"}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      <AiKillSwitchesPanel
+        killSwitches={killSwitches}
+        actionProviderMode={actionProviderMode}
+        devTokenEnabled={devTokenEnabled}
+        loading={loading}
+        onToggleKillSwitch={handleToggleKillSwitch}
+      />
 
-      {/* Kill Switch Operations Console */}
-      <div className="card" style={{ marginTop: "1rem" }}>
-        <div className="card-header">
-          <div>
-            <h3>Kill Switches &amp; Safety Controls</h3>
-            <p className="card-desc">Multi-level kill switches to isolate bad models, providers, or tools instantly.</p>
-          </div>
-          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-            <span
-              className="badge"
-              data-testid="action-provider-mode-badge"
-              style={{
-                background: actionProviderMode === "live" ? "#991B1B" : "#2B1B38",
-                color: "#F6F4EF",
-                fontWeight: 700,
-                fontSize: "0.72rem",
-                padding: "0.25rem 0.55rem"
-              }}
-            >
-              {actionProviderMode === "live"
-                ? "External Actions: Live (allow-listed)"
-                : "External Actions: Simulation (off by default)"}
-            </span>
-            <span className="badge badge-coral">OPERATIONS LEVEL</span>
-          </div>
-        </div>
-
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(260px, 100%), 1fr))", gap: "1rem", marginTop: "1rem" }}>
-          {[
-            { scope: "all_ai", title: "Global AI Master Switch", desc: "Instantly shuts down all AI endpoints across all tenants." },
-            { scope: "use_case:explain_release", title: "Explain Release Use-Case", desc: "Disables explanation generation while leaving other features active." },
-            { scope: "use_case:draft_cause", title: "Draft Cause Use-Case", desc: "Disables AI organizational cause hypothesis drafting." },
-            { scope: "use_case:draft_control", title: "Draft Control Use-Case", desc: "Disables AI control parameter drafting." },
-            { scope: "use_case:ai_change_suggest", title: "AI-Change Hazard Suggestions", desc: "Disables AI candidate hazard suggestions for AI-change profiles." },
-            { scope: "tool:ticket_notification", title: "Ticket Notification Tool", desc: "Disables external action broker ticket dispatching." }
-          ].map(item => {
-            const ks = killSwitches.find(k => k.scope === item.scope);
-            const active = Boolean(ks?.active);
-            return (
-              <div key={item.scope} style={{
-                background: active ? "#FEF2F2" : "#F8FAFC",
-                border: `1px solid ${active ? "#FCA5A5" : "#E2E8F0"}`,
-                borderRadius: "6px",
-                padding: "0.8rem"
-              }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.4rem" }}>
-                  <span style={{ fontSize: "0.875rem", fontWeight: 700 }}>{item.title}</span>
-                  <span className={`badge ${active ? "badge-danger" : "badge-success"}`}>
-                    {active ? "ACTIVE (DISABLED)" : "INACTIVE (ONLINE)"}
-                  </span>
-                </div>
-                <p style={{ fontSize: "0.775rem", color: "#64748B", margin: "0 0 0.6rem 0" }}>{item.desc}</p>
-                {devTokenEnabled ? (
-                  <button
-                    type="button"
-                    onClick={() => handleToggleKillSwitch(item.scope, active)}
-                    disabled={loading}
-                    className={`btn btn-sm ${active ? "btn-secondary" : "btn-danger"}`}
-                    style={{ width: "100%", fontSize: "0.75rem" }}
-                  >
-                    {active ? "Re-enable Service" : "Kill / Disable Immediately"}
-                  </button>
-                ) : (
-                  <div className="text-sm text-muted" style={{ fontSize: "0.75rem" }}>
-                    Read-only for tenant sessions (<code>canToggle: false</code>). Use <strong>Operations &amp; Support</strong> with a Support OIDC JWT.
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* AI Runs Audit Trail */}
-      <div className="card" style={{ marginTop: "1rem" }}>
-        <div className="card-header">
-          <div>
-            <h3>Audit Log: AI Runs & Proposals</h3>
-            <p className="card-desc">Immutable audit record of all model requests, validator outcomes, and token costs.</p>
-          </div>
-          <span className="monospace-badge">{runs.length} Runs Recorded</span>
-        </div>
-
-        <StateView
-          state={
-            loading && runs.length === 0
-              ? { kind: "loading" }
-              : runs.length === 0
-                ? { kind: "empty", reason: "No AI runs recorded yet. Generate an explanation or run a lab test above." }
-                : { kind: "ok" }
-          }
-        >
-          <div style={{ overflowX: "auto", marginTop: "0.5rem" }}>
-            <table className="table" style={{ width: "100%", fontSize: "0.8rem" }}>
-              <thead>
-                <tr>
-                  <th>Run ID</th>
-                  <th>Use Case</th>
-                  <th>Status</th>
-                  <th>Tokens In/Out</th>
-                  <th>Created At</th>
-                  <th>Review Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {runs.slice(0, 8).map(r => (
-                  <tr key={r.id}>
-                    <td><code className="monospace">{r.id.slice(0, 8)}...</code></td>
-                    <td>{r.useCaseKey} (v{r.useCaseVersion})</td>
-                    <td>
-                      <span className={`badge ${r.status === "PROPOSED" ? "badge-warning" : (r.status === "ACCEPTED" ? "badge-success" : "badge-danger")
-                        }`}>
-                        {r.status}
-                      </span>
-                    </td>
-                    <td>{r.tokensIn || 0} / {r.tokensOut || 0}</td>
-                    <td>{new Date(r.createdAt).toLocaleTimeString()}</td>
-                    <td>
-                      {r.status === "PROPOSED" ? (
-                        <div style={{ display: "flex", gap: "0.35rem" }}>
-                          <button type="button" className="btn btn-primary btn-sm" disabled={loading} onClick={() => void handleAcceptProposalFromLog(r.id)}>
-                            Accept
-                          </button>
-                          <button type="button" className="btn btn-secondary btn-sm" disabled={loading} onClick={() => void handleDiscardProposalFromLog(r.id)}>
-                            Discard
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="text-muted text-sm">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </StateView>
-      </div>
-
-      {/* Action Attempts & UNKNOWN_OUTCOME Reconciliation (Phase 6 Step 9) */}
-      <div className="card" style={{ marginTop: "1rem" }}>
-        <div className="card-header">
-          <div>
-            <h3>External Action Attempts &amp; Outcome Reconciliation</h3>
-            <p className="card-desc">
-              Lists every fencing-token-protected action attempt. Any attempt in <code>UNKNOWN_OUTCOME</code> must be reconciled against provider receipts before retry.
-            </p>
-          </div>
-          <span className="monospace-badge">{actionHistory.length} Attempts</span>
-        </div>
-        {actionHistory.length === 0 ? (
-          <p className="empty-message">No external action attempts recorded for this tenant yet.</p>
-        ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table className="table" style={{ width: "100%", fontSize: "0.8rem" }}>
-              <thead>
-                <tr>
-                  <th>Attempt ID</th>
-                  <th>Tool</th>
-                  <th>Target</th>
-                  <th>State</th>
-                  <th>Fencing Token</th>
-                  <th>Reconcile</th>
-                </tr>
-              </thead>
-              <tbody>
-                {actionHistory.slice(0, 10).map((att: any) => (
-                  <tr key={att.id}>
-                    <td><code className="monospace">{String(att.id).slice(0, 8)}...</code></td>
-                    <td className="monospace">{att.tool}</td>
-                    <td className="monospace">{att.target}</td>
-                    <td><span className={`badge ${att.state === "SUCCEEDED" ? "badge-success" : att.state === "UNKNOWN_OUTCOME" ? "badge-warning" : "badge-dark"}`}>{att.state}</span></td>
-                    <td className="monospace">#{att.fencing_token ?? att.fencingToken ?? 0}</td>
-                    <td>
-                      {att.state === "UNKNOWN_OUTCOME" ? (
-                        <button type="button" className="btn btn-secondary btn-sm" disabled={loading} onClick={() => void handleReconcileAction(att.id)}>
-                          Reconcile Provider Receipt
-                        </button>
-                      ) : (
-                        <span className="text-muted text-sm">Settled</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      <AiQuotaAndAuditPanel
+        quota={quota}
+        runs={runs}
+        actionHistory={actionHistory}
+        loading={loading}
+        displayTimezone={displayTimezone}
+        onAcceptProposal={handleAcceptProposalFromLog}
+        onDiscardProposal={handleDiscardProposalFromLog}
+        onReconcileAction={handleReconcileAction}
+      />
     </div>
   );
 }

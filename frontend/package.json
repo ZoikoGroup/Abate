@@ -12,7 +12,7 @@
     "build:app": "tsc -b tsconfig.app.json tsconfig.node.json && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node ../backend/node_modules/tsx/dist/cli.mjs tests/components.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/sector-pack.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/auth-lifecycle.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/url-architecture.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/sidebar.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/design-system.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/workspace-stage4.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/analytics-stage5.test.tsx"
+    "test": "node ../backend/node_modules/tsx/dist/cli.mjs tests/components.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/sector-pack.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/auth-lifecycle.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/url-architecture.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/sidebar.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/design-system.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/workspace-stage4.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/analytics-stage5.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/ai-stage8.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/outcomes-stage9.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/admin-ops-stage10.test.tsx && node ../backend/node_modules/tsx/dist/cli.mjs tests/demo-stage-e.test.tsx"
   },
   "dependencies": {
     "react": "^19.3.1",

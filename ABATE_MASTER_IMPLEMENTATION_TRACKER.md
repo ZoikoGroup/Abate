@@ -3,10 +3,10 @@
 > **Single Source of Truth** for the Abate complete project completion and frontend redesign (Stages 1–12, Phases B0–B8).
 > Supersedes older point-in-time status trackers (`ABATE_COMPLETE_IMPLEMENTATION_TRACKER.md`, `ABATE_BACKEND_IMPLEMENTATION_TRACKER.md`, `ABATE_FRONTEND_IMPLEMENTATION_TRACKER.md`, `ABATE_API_INTEGRATION_TRACKER.md`, `WHAT_IS_DONE_TILL_NOW.md`).
 
-- **Audit Date:** 2026-12-17
+- **Audit Date:** 2026-12-18
 - **Repository:** `c:\Users\aparaziitha nitta\Abate`
-- **Branch:** `Aditya` (matches target branch)
-- **HEAD Commit:** `2144b2e` (`Merge pull request #57 from ZoikoGroup/fix/governance-decisions`)
+- **Branch:** `Aditya` (synced with `d61fc58` / PR #59)
+- **HEAD Commit:** `d61fc58` (`Merge pull request #59 from ZoikoGroup/fix/phase8-ops-guards`)
 - **Working Tree:** Dirty (32 modified files, 2 untracked files from prior hardening + sidebar upgrades, plus `docs/endpoint-checks/2026-12-17.md` generated during this audit). Nothing committed or pushed.
 - **Controlling Specs Status:** Standalone `ZAB-BE-001`–`010` specification documents are **NOT present** in this repository (confirmed by recursive file search and `docs/governance/be-spec-reconciliation.md:5`). Where derived PDF guides conflict with inline code/ADR references, `CR-01`–`CR-05` remain flagged for Architecture Owner review (`G-04` / `G9`).
 - **Live PostgreSQL Status (This Environment):** **UNREACHABLE** — Docker daemon pipe not running (`//./pipe/docker_engine` unavailable) and `127.0.0.1:5432` returned `ECONNREFUSED`. **No item below is marked `VERIFIED` for PostgreSQL/RLS parity based on `memDb` runs.**
@@ -23,7 +23,7 @@
 
 ---
 
-## 1. 12-Stage Master Execution Checklist (`7 / 12` Completed)
+## 1. 12-Stage Master Execution Checklist (`10 / 12` Completed; Stage 11 Local Matrix Verified, Live PG & Stage 12 External)
 
 | Stage | Scope | Status | Key Deliverable / Exit Criteria |
 | :---: | :--- | :---: | :--- |
@@ -34,11 +34,11 @@
 | **5** | **Analytics** | `VERIFIED` | Screens 15–17 split from `CohortAnalyticsTab.tsx` (689 lines) into `analytics/AnalyticsOverviewPanel.tsx`, `MetricDetailsPanel.tsx`, `PrivacyReleasePanel.tsx`, and `analyticsHelpers.ts`. Removed hardcoded `00000000-0000-4000-*` cohort/release UUIDs, hardcoded `2026-03-02`..`2026-03-30` dates, and fabricated fallback metric definitions; dynamic org dropdown + rolling 28-day window; accurate `STALE -> SUPERSEDED` recalculate copy; `analytics-stage5.test.tsx` (`5/5`), `test-privacy` (`memDb`). *(Live PG & Playwright E2E remain in Stage 11; backend `B3` stays `IMPLEMENTED_NOT_VERIFIED`.)* |
 | **6** | **Hazards and controls** | `VERIFIED` | Upgraded `HazardControlTab.tsx` (Stage 2 `PageHeader`/`Card`/`Badge`, replaced `PHASE 4 CERTIFIED` badge with `PLANE A · AI-INDEPENDENT`, added accessible `ds-subtabs` stage filter for screens 18–23, responsive grid, gated pre-filled demo form defaults and `HazardRefusalLabCard` behind `devTokenEnabled`) and `AuditVerifierTab.tsx` (screen 24 `PageHeader`/epistemic boundary callout). `test-control` (`memDb`) & `verify-evidence` verified. *(Live PG & Playwright E2E remain in Stage 11; backend `B4` stays `IMPLEMENTED_NOT_VERIFIED`.)* |
 | **7** | **Governance and lifecycle** | `VERIFIED` | Upgraded `RetentionTab.tsx` (Stage 2 `PageHeader`/`Card`/`Badge`, 4-card KPI strip for retention days, active legal holds, verified tombstones, pending corrections, accessible section jump bar with `id` anchors, `tenantName` prop) and `SectorPackTab.tsx` (Stage 2 `PageHeader`/`Card`/`Badge`, 100% source-neutral). `test-retention` (`13/13`, `memDb`), `sector-pack.test.tsx`, `lint:sector-neutrality` passed. *(Live PG & Playwright E2E remain in Stage 11; backend `B5` stays `IMPLEMENTED_NOT_VERIFIED`.)* |
-| **8** | **AI and actions** | `IMPLEMENTED_NOT_VERIFIED` | Redesigned AI Assistant, proposals, action permissions, `Simulation` vs `Live (allow-listed)` indicator, kill switches (`ACTION_PROVIDER_MODE` off by default). |
-| **9** | **Outcomes** | `IMPLEMENTED_NOT_VERIFIED` | Redesigned Outcomes (Plane B) and AI-change assessment behind feature flags with strict Plane A/B visual & API separation. |
-| **10** | **Administration** | `IMPLEMENTED_NOT_VERIFIED` | Decompose `TenantAdminTab.tsx` (1,345 lines) & `SuperAdminConsole.tsx` (1,956 lines) into focused screens (28–52) + Demo/Ops screens (53–58). |
-| **11** | **Integration testing** | `NOT_STARTED` | Full live-PostgreSQL suite (`migrate`, `db:audit`, `test-pg-parity`, `verify-pg`, `test-explain`, all domain suites), OpenAPI check, Playwright E2E + Axe across all screens & 10 states. |
-| **12** | **Deployment and release** | `BLOCKED_EXTERNAL` | Fresh Docker Compose fullstack boot, CI green on `Aditya`/`main`, staging host decisions (`8/8`), measured SLOs, timed PITR restore, external challenge, `sign-dossier`. |
+| **8** | **AI and actions** | `VERIFIED` | Modularized `BoundedAiTab.tsx` (761 lines) into `ai/AiAdversarialLabPanel.tsx` (gated behind `devTokenEnabled`), `ai/AiKillSwitchesPanel.tsx` (`External Actions: Simulation` vs `Live (allow-listed)` indicator + read-only OIDC `canToggle: false`), and `ai/AiQuotaAndAuditPanel.tsx` (quota table, proposal Accept/Discard, `UNKNOWN_OUTCOME` reconciliation, tenant timezone); upgraded header to Stage 2 `PageHeader` + 4-card KPI strip + accessible jump nav; `ai-stage8.test.tsx` (`5/5`), `test-ai` (`19/19`, `memDb`). *(Live PG & Playwright E2E remain in Stage 11; backend `B6` stays `IMPLEMENTED_NOT_VERIFIED`.)* |
+| **9** | **Outcomes** | `VERIFIED` | Split `OutcomesAiChangeTab.tsx` (1,185 lines) into `outcomes/OutcomesPlaneBPanel.tsx` (Screen 26, Plane B standing rule + feature-flag gate), `outcomes/AiChangeAssessmentPanel.tsx` (Screen 27, 8-stage stepper + Two-Plane Co-Display Guard), `outcomes/OutcomesAdversarialLabPanel.tsx` (gated behind `devTokenEnabled`), and `outcomes/outcomesConstants.ts`; removed both hardcoded `00000000-0000-4000-*` hazard/control UUIDs and hardcoded dates (now resolves live tenant hazards/controls and rolling 35d window); upgraded to Stage 2 `PageHeader` + 4-card KPI strip + accessible jump nav; `outcomes-stage9.test.tsx` (`5/5`), `test-planes` (`11/11`, `memDb`). *(Live PG & Playwright E2E remain in Stage 11; backend `B7` stays `IMPLEMENTED_NOT_VERIFIED`.)* |
+| **10** | **Administration** | `VERIFIED` | Decomposed `TenantAdminTab.tsx` (extracted `tenant-admin/TenantAdminAccountPanel.tsx`, `TenantAdminLifecyclePanel.tsx`, `TenantAdminAuditUsagePanel.tsx` + Stage 2 `PageHeader` & KPI strip), `SuperAdminConsole.tsx` (extracted `panels/SuperAdminOverviewPanel.tsx`, `SuperAdminGovernancePanel.tsx`, `SuperAdminAuditEvidencePanel.tsx`), and `OperationsTab.tsx` (extracted `operations/OperationsDossierPanel.tsx`, `OperationsSupportLookupPanel.tsx` + Stage 2 `PageHeader` & KPI strip); fixed `docker-compose.yml` `migrator` `DATABASE_URL_PUBLIC_INTAKE` (`F-07`); `admin-ops-stage10.test.tsx` (`6/6`), `test-super-admin` (`13/13`), `test-admin-matrix` (`5/5`), `test-slo` (`9/9`). |
+| **11** | **Integration testing** | `IMPLEMENTED_NOT_VERIFIED` | All **39/39** runnable backend suites + static/OpenAPI/wording/boundary/neutrality/gate/challenge/drill suites PASSED on `memDb` (0 failures, 193 OpenAPI paths / 187 client call sites with 0 drift), plus all **11/11** frontend unit suites, `oxlint` (0 warnings/0 errors), and `tsc -b && vite build` PASSED. Live PostgreSQL (`migrate`, `db:audit -- --require-live`, `test-pg-parity -- --require-live`, `verify-pg -- --require-live`, `test-explain -- --require-live`) and full live-PG Playwright E2E + Axe run via GitHub Actions CI (Docker/PG unavailable locally). |
+| **12** | **Deployment and release** | `BLOCKED_EXTERNAL` | Fresh Docker Compose fullstack boot (`DATABASE_URL_PUBLIC_INTAKE` fixed on `migrator`), CI green on `Aditya`/`main`, staging host decisions (`8/8`), measured SLOs, timed PITR restore, external challenge (`evidence/external-challenge-report.json`), 44 open sign-off fields in `docs/governance/open-signoffs.md`, and Release Authority `sign-dossier`. |
 
 ---
 
@@ -151,8 +151,8 @@
 | # | Target Screen | Coverage | Existing Component(s) | Primary Backend API(s) | Status |
 | :---: | :--- | :---: | :--- | :--- | :---: |
 | 53 | Live Demo Console | `Dedicated` | `Demo/LiveDemoConsole.tsx` (+ `ProofBadge`, `RequestInspector`, `WhatHappened`) | 12-step guided HTTP flow across `/api/v2/*` | `IMPLEMENTED_NOT_VERIFIED` |
-| 54 | 30-Day Simulation | `Partial` | Sidebar link `30-Day Simulation (Simulation)` opens Demo Console; backend CLI `sim-30d` exists | `backend/tools/simulate-30d-http.ts` (no dedicated UI runner view) | `IN_PROGRESS` |
-| 55 | Demo data management | `Missing` | None (CLI `seed-demo` only; dev-mode `IsolationTab` / `OutboxTab` exist separately) | No dedicated reset/reseed endpoint | `NOT_STARTED` |
+| 54 | 30-Day Simulation | `Dedicated` | `Demo/Simulation30dPanel.tsx` (inside `LiveDemoConsole`, gated behind `devTokenEnabled`) + CLI `sim-30d` | Live Phases 0–8 HTTP runner (`GET /api/health`, `/organizations`, `/zoikotime/batches`, `/releases/query`, `/hazards`, `/audit-events`, `/release/dossier`) | `VERIFIED` |
+| 55 | Demo data management | `Dedicated` | `Demo/DemoDataManagementPanel.tsx` (inside `LiveDemoConsole`, gated behind `devTokenEnabled`) | Session reset/key regeneration, seeded tenant RLS check, `POST /outbox/drain`, `GET /api/health` (no destructive HTTP reset) | `VERIFIED` |
 | 56 | System status | `Bundled` | `OperationsTab.tsx` & `Navbar.tsx` health pill | `GET /api/health`, `/api/info`, `/ops/slo`, `/ops/alerts` | `IMPLEMENTED_NOT_VERIFIED` |
 | 57 | API reference | `Bundled` | `HelpDocsTab.tsx` (self-hosted OpenAPI 3.1 viewer) | `GET /api/v2/contracts/openapi.json` | `IMPLEMENTED_NOT_VERIFIED` |
 | 58 | Help and documentation | `Dedicated` | `HelpDocsTab.tsx` (Glossary, "What We Never Collect", API Docs) | Static in-app + OpenAPI JSON | `IMPLEMENTED_NOT_VERIFIED` |
@@ -184,14 +184,14 @@
 
 ---
 
-## 7. Latest Executed Verification Summary (2026-12-17)
+## 7. Latest Executed Verification Summary (2026-12-18)
 
-- **Backend (`memDb` — NOT live PostgreSQL):**
-  - **PASS:** `build`, `typecheck:tools`, `generate:openapi` (`193` paths), `test-fast` (`24/24`), `test-auth-lifecycle` (`8/8`), `test-registration-onboarding` (`15/15`), `test-ai` (`19/19`), `test-boundaries` (`58/58`), `test-ingest` (`9/9`), `test-privacy` (`10/10`), `test-control` (`12/12`), `test-retention` (`13/13`), `test-planes` (`11/11`), `test-slo` (`8/8`), `test-super-admin` (`13/13`), `test-admin-matrix` (`5/5`), `test-worker` (`9/9`), `verify-evidence`, `lint:wording` (`0/211`), `lint:boundaries` (`0/191`), `lint:sector-neutrality` (`14 allowed/190`), `check:gates` (`4 PASS / 6 PENDING / 0 FAIL`).
-  - **FAIL (2 regressions to fix first):** `test-completion` (`400 !== 202`), `check:endpoints` (`22/24`, 2 P0 failures on `GET /api/v2/jobs/:id` -> `docs/endpoint-checks/2026-12-17.md`).
+- **Backend (`memDb` — NOT live PostgreSQL; 39/39 runnable suites PASSED):**
+  - **Static, Contract & Lints:** `build`, `typecheck:tools`, `generate:openapi` (`193` paths / `187` client call sites, `0` drift), `lint:wording` (`0/247`), `lint:boundaries` (`0/227`), `lint:sector-neutrality` (`14 allowed/226`), `check:gates` (`4 PASS / 6 PENDING / 0 FAIL`), `check:endpoints` (`24/24`, `docs/endpoint-checks/2026-12-18.md`), `verify-evidence` (Merkle self-test PASS).
+  - **Core Domain Suites:** `test-fast` (`24/24`), `test-auth-lifecycle` (`8/8`), `test-registration-onboarding` (`15/15`), `test-super-admin` (`13/13`), `test-admin-matrix` (`5/5`), `test-ingest` (`9/9`), `test-privacy` (`10/10`), `test-control` (`12/12`), `test-retention` (`13/13`), `test-ai` (`19/19`), `test-ai-evals` (0 safety failures), `test-planes` (`11/11`), `test-slo` (`9/9`), `test-worker` (`9/9`).
+  - **Extended, Sector, Challenge & Drills:** `test-boundaries` (`58/58`), `test-completion` (`12/12`), `test-additive` (`6/6`), `test-properties` (`10/10`), `test-minimization` (`6/6`, 0 traces), `test-pilot` (`5/5`), `test-legal` (`11/11`), `test-sector-registry` (`18/18`), `test-sector-work` (`12/12`), `test-sector-rules` (`6/6`), `test-hold-reference` (`5/5`), `drill-kill-switches`, `drill:incident` (0 decoy leaks), `rehearse:key-rotation` (`4/4`), `challenge` (`7/7`, `P0=0`), `demo-cycle` (Phases 0–7 + B8), `sim-30d` (scripted 30-day HTTP simulation).
 - **Frontend:**
-  - **PASS:** `npm run test` (`5/5` suites), `npm run lint` (`oxlint`: `0` warnings, `0` errors), `npm run build` (`tsc -b && vite build`).
-- **Not yet run (blocked locally by missing Docker/PG):**
-  - Live PostgreSQL (`migrate`, `db:audit -- --require-live`, `test-pg-parity -- --require-live`, `verify-pg -- --require-live`, `test-explain -- --require-live`, `measure-restore`, `rehearse:pitr`).
-  - Playwright E2E + Axe (`18` E2E specs + `1` a11y spec in `tests/`).
-  - Remaining `memDb` suites (`test-properties`, `test-additive`, `test-pilot`, `test-legal`, `test-sector-registry`, `test-sector-work`, `test-sector-rules`, `test-hold-reference`, `test-ai-evals`, `drill-kill-switches`, `drill:incident`, `rehearse:key-rotation`, `challenge`, `sim-30d`).
+  - **PASS:** `npm run lint` (`oxlint`: `0` warnings, `0` errors), `npm run build` (`tsc -b && vite build`), `npm test` (`12/12` suites: `components`, `sector-pack`, `auth-lifecycle`, `url-architecture`, `sidebar`, `design-system`, `workspace-stage4`, `analytics-stage5`, `ai-stage8`, `outcomes-stage9`, `admin-ops-stage10`, `demo-stage-e`).
+- **Remaining CI / External-Host Checks (blocked locally by missing Docker/PostgreSQL & external sign-offs):**
+  - Live PostgreSQL (`migrate`, `db:audit -- --require-live`, `test-pg-parity -- --require-live`, `verify-pg -- --require-live`, `test-explain -- --require-live`, `measure-restore`, `rehearse:pitr`) + full live-PG Playwright E2E + Axe (`61` tests in CI).
+  - External governance/staging gates (`G3`, `G5`, `G7`, `G8`, `G9`, `G10`).
