@@ -100,7 +100,11 @@ function main() {
   }
 
   const dossier = JSON.parse(fs.readFileSync(evidencePath, "utf8"));
-  if (decisionRaw !== "NO_GO" && dossier.decision?.outcome === "BLOCKED_FAILING_GATES") {
+  const failingGates =
+    dossier.decision?.outcome === "BLOCKED_FAILING_GATES" ||
+    dossier.status === "BLOCKED" ||
+    !(typeof dossier.defects?.p0FailedSuites === "number" && dossier.defects.p0FailedSuites === 0);
+  if (decisionRaw !== "NO_GO" && failingGates) {
     console.error("ERROR: Cannot sign GO or CONDITIONAL_GO on a dossier with failing verification gates.");
     process.exit(1);
   }

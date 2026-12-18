@@ -6,7 +6,8 @@
 import { execSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { canonicalJson, sha256Hex } from "../src/platform/canonical";
+import { sha256Hex } from "../src/platform/canonical";
+import { computeDossierHash, evaluatePriorSignoff, sbomContentSha256 } from "./dossier-signoff";
 import { runRecoveryRehearsal } from "./reconcile-after-restore";
 import { runKillSwitchDrill } from "./drill-kill-switches";
 import { run30DayHttpSimulation } from "./simulate-30d-http";
@@ -236,7 +237,7 @@ export async function assembleDossier() {
     }
   }
 
-  let sbomSummary: { path: string; sha256: string; componentCount: number } | null = null;
+  let sbomSummary: { path: string; sha256: string; contentSha256: string; componentCount: number } | null = null;
   const sbomPath = path.join(repoRoot, "evidence/sbom.json");
   if (fs.existsSync(sbomPath)) {
     try {
@@ -254,6 +255,7 @@ export async function assembleDossier() {
       sbomSummary = {
         path: "evidence/sbom.json",
         sha256: sha256Hex(sbomRaw),
+        contentSha256: sbomContentSha256(sbomParsed),
         componentCount
       };
     } catch {
@@ -337,55 +339,45 @@ export async function assembleDossier() {
     }
   };
 
-  const dossierHash = sha256Hex(canonicalJson(coreEvidencePayload));
+  // Covers the evidence only, not build timestamps or durations, so a rebuild of the same evidence keeps the same hash
+  const dossierHash = computeDossierHash(coreEvidencePayload);
 
-  // 4. Strictly validate prior sign-off: MUST match exact dossierHash, commitSha, imageDigests, and unexpired expiresAt.
-  // Any code or image change automatically invalidates prior approval back to READY FOR REVIEW.
+  // 4. Validate any prior sign-off against this exact evidence (dossierHash, commitSha, imageDigests).
+  // GO / CONDITIONAL_GO also needs an unexpired expiresAt and green gates; NO_GO stays in force for the same evidence.
   const signoffPath = path.join(repoRoot, "evidence/dossier-signoff.json");
-  let existingSignoff: any = null;
-  let invalidationReason: string | null = null;
+  let priorCandidate: any = null;
+  let unreadableSignoff = false;
   if (fs.existsSync(signoffPath)) {
     try {
-      const candidate = JSON.parse(fs.readFileSync(signoffPath, "utf8"));
-      const hasSigner = typeof candidate?.signedBy === "string" && candidate.signedBy.trim().length >= 3;
-      const hasScope = typeof candidate?.scope === "string" && candidate.scope.trim().length > 0;
-      const hashMatches = candidate?.dossierHash === dossierHash;
-      const shaMatches = candidate?.commitSha === commitSha;
-      const digestsMatch = canonicalJson(candidate?.imageDigests ?? null) === canonicalJson(imageDigests ?? null);
-      const expiryMs = typeof candidate?.expiresAt === "string" ? Date.parse(candidate.expiresAt) : NaN;
-      const notExpired = Number.isFinite(expiryMs) && expiryMs > Date.now();
-
-      const validDecision = candidate?.decision === "GO" || candidate?.decision === "CONDITIONAL_GO";
-      if (candidate?.status === "RATIFIED" && validDecision && hasSigner && hasScope && hashMatches && shaMatches && digestsMatch && notExpired && allGatesGreen) {
-        existingSignoff = candidate;
-      } else {
-        invalidationReason = !validDecision
-          ? `signoff decision is ${candidate?.decision ?? "missing"}`
-          : !hashMatches
-          ? "dossierHash changed"
-          : !shaMatches
-            ? "commitSha changed"
-            : !digestsMatch
-              ? "imageDigests changed"
-              : !notExpired
-                ? "signoff missing valid future expiresAt"
-                : !hasScope
-                  ? "signoff missing explicit scope"
-                  : "gates not green";
-      }
+      priorCandidate = JSON.parse(fs.readFileSync(signoffPath, "utf8"));
     } catch {
-      existingSignoff = null;
-      invalidationReason = "unreadable signoff JSON";
+      unreadableSignoff = true;
     }
   }
+  const prior = evaluatePriorSignoff(priorCandidate, { dossierHash, commitSha, imageDigests, allGatesGreen });
+  const existingSignoff: any = prior.kind === "RATIFIED" ? prior.signoff : null;
+  const rejectedSignoff: any = prior.kind === "REJECTED_NO_GO" ? prior.signoff : null;
+  const invalidationReason: string | null = unreadableSignoff
+    ? "unreadable signoff JSON"
+    : prior.kind === "NONE"
+      ? prior.invalidationReason
+      : null;
 
   const isRatified = Boolean(existingSignoff && allGatesGreen);
-  const outcome = !allGatesGreen ? "BLOCKED_FAILING_GATES" : isRatified ? (existingSignoff.decision || "APPROVED") : "READY FOR REVIEW";
+  const outcome = rejectedSignoff
+    ? "NO_GO"
+    : !allGatesGreen
+      ? "BLOCKED_FAILING_GATES"
+      : isRatified
+        ? (existingSignoff.decision || "APPROVED")
+        : "READY FOR REVIEW";
 
   const dossier = {
     ...coreEvidencePayload,
-    status: isRatified ? "RATIFIED" : allGatesGreen ? "READY FOR REVIEW" : "BLOCKED",
-    signOff: isRatified
+    status: rejectedSignoff ? "REJECTED_NO_GO" : isRatified ? "RATIFIED" : allGatesGreen ? "READY FOR REVIEW" : "BLOCKED",
+    signOff: rejectedSignoff
+      ? rejectedSignoff
+      : isRatified
       ? existingSignoff
       : {
         schema: "abate.dossier-signoff.v1",
@@ -406,7 +398,9 @@ export async function assembleDossier() {
     decision: {
       outcome,
       authorityRequired: "Named Accountable Signer (tools/sign-dossier.ts)",
-      rationale: allGatesGreen
+      rationale: rejectedSignoff
+        ? `NO_GO signed by ${rejectedSignoff.signedBy} (${rejectedSignoff.role}) for this evidence; release withheld.`
+        : allGatesGreen
         ? isRatified
           ? `Signed by ${existingSignoff.signedBy} (${existingSignoff.role}) matching dossierHash.`
           : "All automated test suites, live operational drills, and constitutional checks passed; awaiting explicit named human sign-off."
@@ -433,7 +427,8 @@ export async function assembleDossier() {
 if (require.main === module) {
   assembleDossier()
     .then((d) => {
-      process.exit(d.decision.outcome === "BLOCKED_FAILING_GATES" ? 1 : 0);
+      // Failing gates fail the build even when a NO_GO sign-off sets the outcome
+      process.exit(d.defects.p0FailedSuites > 0 ? 1 : 0);
     })
     .catch((err) => {
       console.error("[FAILED] build-dossier crashed:", err);

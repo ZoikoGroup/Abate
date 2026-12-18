@@ -287,6 +287,11 @@ export function validateRuntimeConfig(cfg: AppConfig, inputEnv: NodeJS.ProcessEn
     problems.push("AUTH_SECRET, SUPPORT_AUTH_SECRET and ACTION_GRANT_SECRET must all be different");
   }
 
+  // Optional, but when set it grants /metrics access on its own, so it must be as strong as a signing secret
+  if (cfg.metricsAuthToken && cfg.metricsAuthToken.length < MIN_SECRET_LENGTH) {
+    problems.push(`METRICS_AUTH_TOKEN must be at least ${MIN_SECRET_LENGTH} characters when set`);
+  }
+
   const urls: Array<[string, string, string]> = [
     ["DATABASE_URL_MIGRATOR", cfg.databaseUrlMigrator, DEV_DEFAULTS.databaseUrlMigrator],
     ["DATABASE_URL_APP", cfg.databaseUrlApp, DEV_DEFAULTS.databaseUrlApp],
