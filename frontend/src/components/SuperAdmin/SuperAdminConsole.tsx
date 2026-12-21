@@ -494,8 +494,9 @@ export function SuperAdminConsole({
     }
   };
 
-  const isNavVisible = (key: AdminSection): boolean => !me?.allowedNav || me.allowedNav.includes(key);
-  const canAction = (actionKey: string): boolean => !me?.allowedActions || me.allowedActions.includes(actionKey);
+  // Fail closed until GET /api/v2/admin/me explicitly provides allowedNav and allowedActions
+  const isNavVisible = (key: AdminSection): boolean => Boolean(me?.allowedNav && me.allowedNav.includes(key));
+  const canAction = (actionKey: string): boolean => Boolean(me?.allowedActions && me.allowedActions.includes(actionKey));
 
   const handleCreateTenant = (e: FormEvent) => {
     e.preventDefault();

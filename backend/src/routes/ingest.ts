@@ -17,6 +17,7 @@ import {
 } from "../domains/ingest";
 import { verifyConnectorWebhookRequest } from "../domains/ingest/webhook-auth";
 import { applyCursorPagination, setPaginationHeaders, validateAllowedQueryParams } from "../platform/pagination";
+import { emitStaleConnectorNotification } from "../domains/notifications";
 import { getHeader, parseLimit } from "./helpers";
 
 export function registerIngestRoutes(app: Express): void {
@@ -158,6 +159,16 @@ export function registerIngestRoutes(app: Express): void {
       const sourceFilter = typeof req.query.source === "string" ? req.query.source.trim().toLowerCase() : "";
 
       const conns = await listConnections({ who, actor });
+      for (const c of conns as any[]) {
+        if (String(c.state || "").toUpperCase() === "ACTIVE" && String(c.health || "").toUpperCase() === "STALE") {
+          void emitStaleConnectorNotification({
+            tenantId: who.tenantId,
+            connectionId: String(c.id),
+            source: String(c.source || "connector"),
+            fallbackPrincipalId: actor.principalId
+          });
+        }
+      }
       const filtered = conns.filter((c: any) => {
         if (stateFilter && String(c.state || "").toUpperCase() !== stateFilter) return false;
         if (sourceFilter && String(c.source || "").toLowerCase() !== sourceFilter) return false;

@@ -22,6 +22,7 @@ import {
 import { materialHash, computeAllowedActions, exportEvidencePackage, evaluateSuggestion, assertVerificationConcludable } from "../domains/control";
 import { getReleaseTx } from "../domains/privacy";
 import { resolvePolicy, recordDecisionEnvelope } from "../domains/lifecycle";
+import { emitControlApprovalRequested, emitControlOverdueNotification } from "../domains/notifications";
 import { getHeader, parseLimit } from "./helpers";
 
 export function registerControlRoutes(app: Express): void {
@@ -529,6 +530,18 @@ export function registerControlRoutes(app: Express): void {
         limit,
         getKey: (c: any) => String(c.id)
       });
+      const todayIso = new Date().toISOString().slice(0, 10);
+      for (const ctrl of page.items) {
+        const due = ctrl.dueDate ? String(ctrl.dueDate).slice(0, 10) : "";
+        if (due && due < todayIso && ctrl.state !== "CLOSED" && ctrl.state !== "CANCELLED" && ctrl.ownerPrincipalId) {
+          void emitControlOverdueNotification({
+            tenantId: who.tenantId,
+            ownerPrincipalId: String(ctrl.ownerPrincipalId),
+            controlId: String(ctrl.id),
+            dueDate: due
+          });
+        }
+      }
       setPaginationHeaders(res, page);
       res.status(200).json(page.items);
     } catch (err) {
@@ -581,6 +594,13 @@ export function registerControlRoutes(app: Express): void {
 
         const control = await loadControl(tx, controlId);
         return await buildControlDetailView(tx, control, role, true);
+      });
+
+      void emitControlApprovalRequested({
+        tenantId: who.tenantId,
+        controlId: out.id,
+        version: Number(out.version || 1),
+        fallbackPrincipalId: actor.principalId
       });
 
       res.status(201).json(out);
@@ -675,11 +695,21 @@ export function registerControlRoutes(app: Express): void {
         await auditControlCommand(tx, actor, who.purpose, hasMaterialChanged ? "control.edit.material" : "control.edit", "intervention", current.id, Number(updated.version), [
           `intervention/${current.id}`
         ]);
-        return await buildControlDetailView(tx, updated, role, updated.owner_principal_id === actor.principalId);
+        const detail = await buildControlDetailView(tx, updated, role, updated.owner_principal_id === actor.principalId);
+        return { detail, hasMaterialChanged };
       });
 
-      res.setHeader("ETag", out.etag);
-      res.status(200).json(out);
+      if (out.hasMaterialChanged) {
+        void emitControlApprovalRequested({
+          tenantId: who.tenantId,
+          controlId: out.detail.id,
+          version: Number(out.detail.version || 1),
+          fallbackPrincipalId: actor.principalId
+        });
+      }
+
+      res.setHeader("ETag", out.detail.etag);
+      res.status(200).json(out.detail);
     } catch (err) {
       toErrorResponse(err, res);
     }

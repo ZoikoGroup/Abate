@@ -5,6 +5,7 @@
 
 import crypto from "node:crypto";
 import { withWorker, withOps, checkPgHealth } from "../platform/db/with-tenant";
+import { memDb } from "../platform/db/mem-db";
 import { deriveConnectionHealth } from "../domains/ingest/freshness";
 import { setStaleConnectorCount } from "../platform/monitoring";
 import { runScheduledRetentionPass } from "./retention-executor";
@@ -15,7 +16,8 @@ export type ScheduledJobKey =
   | "retention_sweep"
   | "outbox_prune"
   | "connector_freshness_check"
-  | "rate_limit_prune";
+  | "rate_limit_prune"
+  | "token_and_session_cleanup";
 
 export interface ScheduledJobView {
   jobKey: string;
@@ -124,6 +126,25 @@ const memJobs = new Map<string, ScheduledJobView>([
       errorCode: null,
       requestId: null
     }
+  ],
+  [
+    "token_and_session_cleanup",
+    {
+      jobKey: "token_and_session_cleanup",
+      description: "Prune expired/revoked auth sessions and expired single-use verification tokens",
+      intervalSeconds: 3600,
+      enabled: true,
+      state: "IDLE",
+      lockedBy: null,
+      leaseExpiresAt: null,
+      lastRunAt: null,
+      nextRunAt: new Date().toISOString(),
+      lastStatus: null,
+      lastDurationMs: null,
+      lastSummary: {},
+      errorCode: null,
+      requestId: null
+    }
   ]
 ]);
 
@@ -154,6 +175,61 @@ export async function runConnectorFreshnessCheck(): Promise<{ checked: number; s
   return { checked: rows.length, stale, delayed, fresh };
 }
 
+export async function runTokenAndSessionCleanup(
+  now: Date = new Date()
+): Promise<{ prunedSessions: number; prunedVerificationTokens: number }> {
+  const cutoff24hMs = now.getTime() - 24 * 3600 * 1000;
+  const cutoff7dMs = now.getTime() - 7 * 24 * 3600 * 1000;
+
+  if (!(await checkPgHealth())) {
+    let prunedSessions = 0;
+    for (const [id, s] of memDb.authSessions.entries()) {
+      const absMs = s.absolute_expires_at ? Date.parse(String(s.absolute_expires_at)) : NaN;
+      const idleMs = s.idle_expires_at ? Date.parse(String(s.idle_expires_at)) : NaN;
+      const revMs = s.revoked_at ? Date.parse(String(s.revoked_at)) : NaN;
+      if (
+        (!Number.isNaN(absMs) && absMs < cutoff24hMs) ||
+        (!Number.isNaN(idleMs) && idleMs < cutoff24hMs) ||
+        (!Number.isNaN(revMs) && revMs < cutoff7dMs)
+      ) {
+        memDb.authSessions.delete(id);
+        prunedSessions++;
+      }
+    }
+    let prunedVerificationTokens = 0;
+    for (const [id, tok] of memDb.emailVerificationTokens.entries()) {
+      const expMs = tok.expires_at ? Date.parse(String(tok.expires_at)) : NaN;
+      const usedMs = tok.used_at ? Date.parse(String(tok.used_at)) : NaN;
+      if (
+        (!Number.isNaN(expMs) && expMs < cutoff24hMs) ||
+        (!Number.isNaN(usedMs) && usedMs < cutoff7dMs)
+      ) {
+        memDb.emailVerificationTokens.delete(id);
+        prunedVerificationTokens++;
+      }
+    }
+    return { prunedSessions, prunedVerificationTokens };
+  }
+
+  return await withWorker(async (tx) => {
+    const sessRes = await tx.q(
+      `DELETE FROM auth_session
+       WHERE absolute_expires_at < now() - interval '24 hours'
+          OR idle_expires_at < now() - interval '24 hours'
+          OR (revoked_at IS NOT NULL AND revoked_at < now() - interval '7 days')`
+    );
+    const tokRes = await tx.q(
+      `DELETE FROM email_verification_token
+       WHERE expires_at < now() - interval '24 hours'
+          OR (used_at IS NOT NULL AND used_at < now() - interval '7 days')`
+    );
+    return {
+      prunedSessions: Number(sessRes.rowCount || 0),
+      prunedVerificationTokens: Number(tokRes.rowCount || 0)
+    };
+  });
+}
+
 async function executeScheduledJobHandler(
   jobKey: ScheduledJobKey,
   opts: { outboxPruneOlderThanHours?: number }
@@ -172,6 +248,9 @@ async function executeScheduledJobHandler(
     }
     case "rate_limit_prune": {
       return await pruneExpiredRateLimitBuckets();
+    }
+    case "token_and_session_cleanup": {
+      return await runTokenAndSessionCleanup();
     }
   }
 }
@@ -328,7 +407,8 @@ export async function runDueScheduledJobs(opts: {
     "retention_sweep",
     "outbox_prune",
     "connector_freshness_check",
-    "rate_limit_prune"
+    "rate_limit_prune",
+    "token_and_session_cleanup"
   ];
   const executed: ScheduledJobTickResult["executed"] = [];
 

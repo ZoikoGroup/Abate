@@ -230,7 +230,8 @@ export default function App() {
   const oidcConfigRef = useRef<OidcConfig | null>(null);
   const cookieSessionActiveRef = useRef(false);
 
-  const devTokenEnabled = oidcConfig ? oidcConfig.devTokenEnabled : true;
+  // Fail closed before /api/v2/auth/oidc/config resolves so demo/dev controls never flash in hardened deployments.
+  const devTokenEnabled = oidcConfig ? oidcConfig.devTokenEnabled : false;
 
   const [showDemoConsole, setShowDemoConsole] = useState(() => {
     if (typeof window !== "undefined") {
@@ -805,9 +806,10 @@ export default function App() {
     (!devTokenEnabled && requiresOidcLogin);
 
   const isTabAllowedByNav = (tab: TabKey): boolean => {
-    if (!allowedNav) return true;
+    if (!allowedNav) return false;
     const keys = TAB_TO_NAV_KEY[tab];
-    if (!keys) return true;
+    if (!keys) return false;
+    if ((tab === "isolation" || tab === "outbox") && !devTokenEnabled) return false;
     return keys.some((k) => allowedNav.includes(k));
   };
 
@@ -986,7 +988,9 @@ export default function App() {
             )}
 
             <Suspense fallback={<StateView state={{ kind: "loading", message: "Loading workspace view..." }} />}>
-              {!isTabAllowedByNav(activeTab) ? (
+              {allowedNav === null ? (
+                <StateView state={{ kind: "loading", message: "Loading authorized workspace..." }} />
+              ) : !isTabAllowedByNav(activeTab) ? (
                 <StateView state={{ kind: "unauthorized" }} />
               ) : (
                 <>

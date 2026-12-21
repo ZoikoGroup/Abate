@@ -73,6 +73,17 @@ async function main() {
       await runCheck("Hardened env disables /api/v2/auth/token (404)", async () => {
         assert.strictEqual(devRes.status, 404, `Expected 404 in hardened env, got ${devRes.status}`);
       });
+      await runCheck("Hardened env disables /api/v2/auth/support-token and /super-admin-token (404)", async () => {
+        const supRes = await req("POST", "/api/v2/auth/support-token", { body: { operator: "smoke-probe" } });
+        assert.strictEqual(supRes.status, 404, `Expected 404 for /support-token, got ${supRes.status}`);
+        const admRes = await req("POST", "/api/v2/auth/super-admin-token", { body: { operator: "smoke-probe" } });
+        assert.strictEqual(admRes.status, 404, `Expected 404 for /super-admin-token, got ${admRes.status}`);
+      });
+      await runCheck("Hardened env reports devTokenEnabled=false on /api/v2/auth/oidc/config", async () => {
+        const cfgRes = await req("GET", "/api/v2/auth/oidc/config");
+        assert.strictEqual(cfgRes.status, 200, `Expected 200 from /oidc/config, got ${cfgRes.status}`);
+        assert.strictEqual(cfgRes.body?.devTokenEnabled, false, "Expected devTokenEnabled === false in hardened env");
+      });
       console.log("  \x1b[33m[INFO]\x1b[0m Provide SMOKE_BEARER_TOKEN to run authenticated tenant smoke checks.");
       return;
     }
@@ -82,7 +93,7 @@ async function main() {
       throw new Error(`No SMOKE_BEARER_TOKEN provided and /api/v2/auth/token returned ${devRes.status}`);
     }
   } else if (EXPECT_HARDENED) {
-    await runCheck("Hardened env disables /api/v2/auth/token (404)", async () => {
+    await runCheck("Hardened env disables /api/v2/auth/token, /support-token, /super-admin-token (404) and devTokenEnabled=false", async () => {
       const devRes = await req("POST", "/api/v2/auth/token", {
         body: {
           tenantId: GOLDEN_01.tenantA.id,
@@ -91,6 +102,13 @@ async function main() {
         }
       });
       assert.strictEqual(devRes.status, 404, `Expected 404 in hardened env, got ${devRes.status}`);
+      const supRes = await req("POST", "/api/v2/auth/support-token", { body: { operator: "smoke-probe" } });
+      assert.strictEqual(supRes.status, 404, `Expected 404 for /support-token, got ${supRes.status}`);
+      const admRes = await req("POST", "/api/v2/auth/super-admin-token", { body: { operator: "smoke-probe" } });
+      assert.strictEqual(admRes.status, 404, `Expected 404 for /super-admin-token, got ${admRes.status}`);
+      const cfgRes = await req("GET", "/api/v2/auth/oidc/config");
+      assert.strictEqual(cfgRes.status, 200, `Expected 200 from /oidc/config, got ${cfgRes.status}`);
+      assert.strictEqual(cfgRes.body?.devTokenEnabled, false, "Expected devTokenEnabled === false in hardened env");
     });
   }
 

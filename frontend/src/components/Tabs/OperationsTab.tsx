@@ -24,10 +24,11 @@ import {
   type SafeErrorLogEntry,
   type OpsRequestRecord,
   type DiagnosticReceipt,
-  type KillSwitchRecord
+  type KillSwitchRecord,
+  type ScheduledJobSummary
 } from "../../api/client";
 import { StateView } from "../StateView";
-import { Badge, Card, PageHeader } from "../ui";
+import { Badge, Card, DataTable, PageHeader, type DataTableColumn } from "../ui";
 import { OperationsDossierPanel } from "./operations/OperationsDossierPanel";
 import { OperationsSupportLookupPanel } from "./operations/OperationsSupportLookupPanel";
 
@@ -410,49 +411,71 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
           {opsJobs?.scheduledJobs && opsJobs.scheduledJobs.length > 0 && (
             <div style={{ marginBottom: "1rem" }}>
               <h4 style={{ marginBottom: "0.5rem" }}>Scheduled Background Jobs (Lease-Locked)</h4>
-              <div className="table-responsive">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Job</th>
-                      <th>State</th>
-                      <th>Last Run</th>
-                      <th>Next Run</th>
-                      <th>Last Status</th>
-                      <th>Safe Reference</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {opsJobs.scheduledJobs.map((sj) => (
-                      <tr key={sj.jobKey}>
-                        <td>
-                          <strong className="monospace text-sm">{sj.jobKey}</strong>
-                          <div className="text-xs text-muted">{sj.description}</div>
-                        </td>
-                        <td>
-                          <span className={`badge ${sj.state === "RUNNING" ? "badge-success" : sj.state === "FAILED" ? "badge-coral" : "badge-dark"}`}>
-                            {sj.state}
-                          </span>
-                        </td>
-                        <td className="text-sm">{fmt(sj.lastRunAt)}</td>
-                        <td className="text-sm">{fmt(sj.nextRunAt)}</td>
-                        <td className="text-sm">
-                          {sj.lastStatus ? (
-                            <span className={`badge ${sj.lastStatus === "SUCCESS" ? "badge-success" : "badge-coral"}`}>
-                              {sj.lastStatus}
-                            </span>
-                          ) : (
-                            <span className="text-muted">Not run yet</span>
-                          )}
-                        </td>
-                        <td className="monospace text-xs">
-                          {sj.errorCode ? `${sj.errorCode} (${sj.requestId || "—"})` : sj.requestId || "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <DataTable
+                caption="Lease-Locked Scheduled Background Jobs"
+                rows={opsJobs.scheduledJobs}
+                getRowKey={(sj) => sj.jobKey}
+                state={{ kind: "ok" }}
+                defaultSortKey="jobKey"
+                defaultSortDir="asc"
+                columns={[
+                  {
+                    key: "jobKey",
+                    header: "Job",
+                    sortValue: (sj) => sj.jobKey,
+                    render: (sj) => (
+                      <>
+                        <strong className="monospace text-sm">{sj.jobKey}</strong>
+                        <div className="text-xs text-muted">{sj.description}</div>
+                      </>
+                    )
+                  },
+                  {
+                    key: "state",
+                    header: "State",
+                    sortValue: (sj) => sj.state,
+                    render: (sj) => (
+                      <span className={`badge ${sj.state === "RUNNING" ? "badge-success" : sj.state === "FAILED" ? "badge-coral" : "badge-dark"}`}>
+                        {sj.state}
+                      </span>
+                    )
+                  },
+                  {
+                    key: "lastRunAt",
+                    header: "Last Run",
+                    className: "text-sm",
+                    sortValue: (sj) => (sj.lastRunAt ? Date.parse(sj.lastRunAt) || 0 : 0),
+                    render: (sj) => <>{fmt(sj.lastRunAt)}</>
+                  },
+                  {
+                    key: "nextRunAt",
+                    header: "Next Run",
+                    className: "text-sm",
+                    sortValue: (sj) => (sj.nextRunAt ? Date.parse(sj.nextRunAt) || 0 : 0),
+                    render: (sj) => <>{fmt(sj.nextRunAt)}</>
+                  },
+                  {
+                    key: "lastStatus",
+                    header: "Last Status",
+                    className: "text-sm",
+                    sortValue: (sj) => sj.lastStatus || "",
+                    render: (sj) =>
+                      sj.lastStatus ? (
+                        <span className={`badge ${sj.lastStatus === "SUCCESS" ? "badge-success" : "badge-coral"}`}>
+                          {sj.lastStatus}
+                        </span>
+                      ) : (
+                        <span className="text-muted">Not run yet</span>
+                      )
+                  },
+                  {
+                    key: "reference",
+                    header: "Safe Reference",
+                    className: "monospace text-xs",
+                    render: (sj) => <>{sj.errorCode ? `${sj.errorCode} (${sj.requestId || "—"})` : sj.requestId || "—"}</>
+                  }
+                ] as DataTableColumn<ScheduledJobSummary>[]}
+              />
             </div>
           )}
 

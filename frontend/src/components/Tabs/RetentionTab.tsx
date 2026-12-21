@@ -31,7 +31,8 @@ import {
 } from "../../api/client";
 import { StateView } from "../StateView";
 import { CorrectionBanner } from "../CorrectionBanner";
-import { Badge, Card, PageHeader } from "../ui";
+import { TenantExportsPanel } from "./TenantExportsPanel";
+import { Badge, Card, DataTable, PageHeader, type DataTableColumn } from "../ui";
 
 function formatRetentionError(err: unknown): string {
   if (err instanceof ApiError) {
@@ -489,43 +490,71 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
         <button type="button" className="btn btn-warning" disabled={busy || !caseRef.trim() || holdReason.trim().length < 5} onClick={handlePlaceHold}>Place legal hold</button>
 
         {state && state.holds.length > 0 && (
-          <div className="table-responsive">
-            <table className="data-table">
-              <thead><tr><th>Reference</th><th>Scope</th><th>Reason</th><th>Placed</th><th>Status</th><th></th></tr></thead>
-              <tbody>
-                {state.holds.map(h => (
-                  <tr key={h.id}>
-                    <td className="monospace">{h.case_ref ?? h.matter_ref}</td>
-                    <td>{h.scope_connection_id ? `connection …${h.scope_connection_id.slice(-12)}` : "all work facts"}</td>
-                    <td>{h.reason}</td>
-                    <td>{fmt(h.placed_at)}</td>
-                    <td>{h.released_at ? `Released ${fmt(h.released_at)}` : "ACTIVE"}</td>
-                    <td>
-                      {!h.released_at && (
-                        <div className="button-group">
-                          <input
-                            className="text-control"
-                            aria-label={`Release reason for ${h.case_ref ?? h.matter_ref}`}
-                            placeholder="Release reason"
-                            value={releaseReasons[h.id] ?? ""}
-                            onChange={e => setReleaseReasons(r => ({ ...r, [h.id]: e.target.value }))}
-                          />
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            disabled={busy || (releaseReasons[h.id] ?? "").trim().length < 5}
-                            onClick={() => handleReleaseHold(h.id)}
-                          >
-                            Release
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            caption="Scoped Legal Holds"
+            rows={state.holds}
+            getRowKey={(h) => h.id}
+            state={{ kind: "ok" }}
+            defaultSortKey="placed_at"
+            defaultSortDir="desc"
+            columns={[
+              {
+                key: "ref",
+                header: "Reference",
+                className: "monospace",
+                sortValue: (h) => h.case_ref ?? h.matter_ref ?? "",
+                render: (h) => <>{h.case_ref ?? h.matter_ref}</>
+              },
+              {
+                key: "scope",
+                header: "Scope",
+                render: (h) => <>{h.scope_connection_id ? `connection …${h.scope_connection_id.slice(-12)}` : "all work facts"}</>
+              },
+              {
+                key: "reason",
+                header: "Reason",
+                render: (h) => <>{h.reason}</>
+              },
+              {
+                key: "placed_at",
+                header: "Placed",
+                sortValue: (h) => Date.parse(h.placed_at) || 0,
+                render: (h) => <>{fmt(h.placed_at)}</>
+              },
+              {
+                key: "status",
+                header: "Status",
+                sortValue: (h) => (h.released_at ? "RELEASED" : "ACTIVE"),
+                render: (h) => <>{h.released_at ? `Released ${fmt(h.released_at)}` : "ACTIVE"}</>
+              },
+              {
+                key: "actions",
+                header: "Release",
+                render: (h) =>
+                  !h.released_at ? (
+                    <div className="button-group">
+                      <input
+                        className="text-control"
+                        aria-label={`Release reason for ${h.case_ref ?? h.matter_ref}`}
+                        placeholder="Release reason"
+                        value={releaseReasons[h.id] ?? ""}
+                        onChange={(e) => setReleaseReasons((r) => ({ ...r, [h.id]: e.target.value }))}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={busy || (releaseReasons[h.id] ?? "").trim().length < 5}
+                        onClick={() => handleReleaseHold(h.id)}
+                      >
+                        Release
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-muted text-sm">—</span>
+                  )
+              }
+            ] as DataTableColumn<RetentionState["holds"][number]>[]}
+          />
         )}
       </div>
 
@@ -798,6 +827,7 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
           </div>
         )}
       </div>
+      <TenantExportsPanel token={token} tenantKey={currentTenant.id} />
     </div>
   );
 }

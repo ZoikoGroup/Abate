@@ -19,6 +19,7 @@ import {
 } from "./outbox-publisher";
 import { runScheduledRetentionPass } from "./retention-executor";
 import { runDueScheduledJobs, type ScheduledJobKey } from "./scheduler";
+import { processPendingTenantExports } from "../domains/lifecycle/export-jobs";
 
 export interface WorkerMetrics {
   workerId: string;
@@ -244,9 +245,15 @@ export async function runWorkerDaemon(opts: WorkerOptions = {}): Promise<void> {
       try {
         const result = await drainBatch(opts);
 
-        const scheduledKeys: ScheduledJobKey[] = ["connector_freshness_check"];
+        const scheduledKeys: ScheduledJobKey[] = [
+          "connector_freshness_check",
+          "rate_limit_prune",
+          "token_and_session_cleanup"
+        ];
         if (opts.enableRetentionExecutor) scheduledKeys.push("retention_sweep");
         if (opts.enableOutboxPrune) scheduledKeys.push("outbox_prune");
+
+        await processPendingTenantExports(10).catch(() => ({ processed: 0, failed: 0 }));
 
         const schedTick = await runDueScheduledJobs({
           workerId: globalMetrics.workerId,

@@ -5,6 +5,7 @@
 import crypto from "node:crypto";
 import { withTenant, withWorker, memDb, checkPgHealth } from "../platform/db/with-tenant";
 import { runRetention } from "../domains/lifecycle/retention";
+import { purgeExpiredTenantExports } from "../domains/lifecycle/export-jobs";
 import { Actor } from "../platform/command";
 import { GOLDEN_01 } from "../fixtures/golden01";
 
@@ -98,6 +99,11 @@ export async function runScheduledRetentionPass(opts: {
     runsExecuted++;
     totalPurged += Number(res.body.purged || 0);
     totalHeld += Number(res.body.held || 0);
+
+    // Propagate retention & legal-hold rules to derived tenant export copies
+    const expPurge = await purgeExpiredTenantExports(tenantId, now).catch(() => ({ purged: 0, held: 0 }));
+    totalPurged += expPurge.purged;
+    totalHeld += expPurge.held;
     if (res.body.status === "BLOCKED") totalBlocked++;
   }
 

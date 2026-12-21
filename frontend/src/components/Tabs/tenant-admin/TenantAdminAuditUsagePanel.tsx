@@ -2,7 +2,7 @@
 // Stage 10, Screens 36 & 38 — Own Tenant Audit Log & Usage / AI Quotas / Connector Freshness.
 import type { FormEvent } from "react";
 import type { AuditEvent, TenantUsageOverview } from "../../../api/client";
-import { Badge, StateView } from "../../ui";
+import { Badge, DataTable, StateView, type DataTableColumn } from "../../ui";
 
 export interface TenantAdminAuditPanelProps {
   auditItems: AuditEvent[];
@@ -52,30 +52,48 @@ export function TenantAdminAuditPanel({
         <button type="submit" className="btn btn-secondary" disabled={busy}>Search Own Audit</button>
       </form>
 
-      <StateView state={auditItems.length === 0 ? { kind: "empty", reason: "No matching audit records for this tenant." } : { kind: "ok" }}>
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th scope="col">ID</th>
-              <th scope="col">Occurred</th>
-              <th scope="col">Command</th>
-              <th scope="col">Resource</th>
-              <th scope="col">Result</th>
-            </tr>
-          </thead>
-          <tbody>
-            {auditItems.map((e) => (
-              <tr key={e.id}>
-                <td className="monospace-badge">#{e.id}</td>
-                <td>{formatDate(e.occurred_at)}</td>
-                <td><code>{e.command}</code></td>
-                <td className="monospace-badge">{e.resource_type} / {e.resource_id.slice(0, 8)}...</td>
-                <td><Badge tone="success">{e.result}</Badge></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </StateView>
+      <DataTable
+        caption="Own Tenant Audit Log"
+        rows={auditItems}
+        getRowKey={(e) => String(e.id)}
+        state={auditItems.length === 0 ? { kind: "empty", reason: "No matching audit records for this tenant." } : { kind: "ok" }}
+        defaultSortKey="occurred_at"
+        defaultSortDir="desc"
+        columns={[
+          {
+            key: "id",
+            header: "ID",
+            className: "monospace-badge",
+            sortValue: (e) => Number(e.id) || e.id,
+            render: (e) => <>#{e.id}</>
+          },
+          {
+            key: "occurred_at",
+            header: "Occurred",
+            sortValue: (e) => Date.parse(e.occurred_at) || 0,
+            render: (e) => <>{formatDate(e.occurred_at)}</>
+          },
+          {
+            key: "command",
+            header: "Command",
+            sortValue: (e) => e.command,
+            render: (e) => <code>{e.command}</code>
+          },
+          {
+            key: "resource",
+            header: "Resource",
+            className: "monospace-badge",
+            sortValue: (e) => `${e.resource_type}/${e.resource_id}`,
+            render: (e) => <>{e.resource_type} / {e.resource_id.slice(0, 8)}...</>
+          },
+          {
+            key: "result",
+            header: "Result",
+            sortValue: (e) => e.result,
+            render: (e) => <Badge tone="success">{e.result}</Badge>
+          }
+        ] as DataTableColumn<AuditEvent>[]}
+      />
     </section>
   );
 }

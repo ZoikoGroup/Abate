@@ -7,6 +7,7 @@ import { WhatHappened } from "./WhatHappened";
 import { Simulation30dPanel } from "./Simulation30dPanel";
 import { DemoDataManagementPanel } from "./DemoDataManagementPanel";
 import { PRESET_TENANTS } from "../../api/client";
+import { formatTenantDateTime } from "../../utils/datetime";
 import "./Demo.css";
 
 interface StepConfig {
@@ -1300,7 +1301,7 @@ export const LiveDemoConsole: React.FC<LiveDemoConsoleProps> = ({ onClose, initi
                 <div><strong>Command:</strong> <code>{testReportData.command}</code></div>
                 <div><strong>Role:</strong> <code>{testReportData.role}</code></div>
                 <div><strong>Execution Duration:</strong> <code>{testReportData.durationMs} ms</code></div>
-                <div><strong>Timestamp:</strong> <code>{new Date(testReportData.timestamp).toLocaleString()}</code></div>
+                <div><strong>Timestamp:</strong> <code>{formatTenantDateTime(testReportData.timestamp)}</code></div>
               </div>
               <div className="test-items-scroll">
                 <table className="test-table">

@@ -1,6 +1,7 @@
 // frontend/src/components/Tabs/hazards/HazardCausesCard.tsx
 import type { FormEvent } from "react";
 import type { Cause } from "../../../api/client";
+import { formatTenantDateTime } from "../../../utils/datetime";
 
 export interface HazardCausesCardProps {
   causes: Cause[];
@@ -73,7 +74,7 @@ export function HazardCausesCard({
               )}
               {c.reviewed_at && (
                 <>
-                  {" | "}Reviewed at: {new Date(c.reviewed_at).toLocaleString()}
+                  {" | "}Reviewed at: {formatTenantDateTime(c.reviewed_at)}
                 </>
               )}
             </div>
