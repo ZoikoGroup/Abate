@@ -11,6 +11,7 @@ export interface ObjectStore {
   readonly mode: "memory" | "s3";
   put(key: string, body: string): Promise<void>;
   get(key: string): Promise<string | null>;
+  del?(key: string): Promise<void>;
   list?(prefix: string): Promise<string[]>;
   health(): Promise<{ ok: boolean; detail: string }>;
   getBucketVersioning?(): Promise<"Enabled" | "Suspended" | "Disabled" | "Memory">;
@@ -28,6 +29,10 @@ class MemoryObjectStore implements ObjectStore {
 
   async get(key: string): Promise<string | null> {
     return memoryObjectStore.get(key) ?? null;
+  }
+
+  async del(key: string): Promise<void> {
+    memoryObjectStore.delete(key);
   }
 
   async list(prefix: string): Promise<string[]> {
@@ -248,6 +253,14 @@ export class S3ObjectStore implements ObjectStore {
     const res = await this.request("PUT", key, body, undefined, Object.keys(sseHeaders).length ? sseHeaders : undefined);
     if (!res.ok) {
       throw new AppError("UNAVAILABLE", `Object store write failed (${res.status}).`);
+    }
+  }
+
+  async del(key: string): Promise<void> {
+    await this.ensureBucket();
+    const res = await this.request("DELETE", key);
+    if (!res.ok && res.status !== 404) {
+      throw new AppError("UNAVAILABLE", `Object store delete failed (${res.status}).`);
     }
   }
 

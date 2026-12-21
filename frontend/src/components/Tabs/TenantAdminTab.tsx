@@ -51,6 +51,7 @@ import { SectorPackSelector } from "../SectorPackSelector";
 import { ConfirmWithReasonDialog } from "../Admin/AdminDialogs";
 import { OnboardingWizardPanel } from "./OnboardingWizardPanel";
 import { Badge, PageHeader } from "../ui";
+import { formatTenantDate } from "../../utils/datetime";
 import { TenantAdminAccountPanel } from "./tenant-admin/TenantAdminAccountPanel";
 import { TenantAdminLifecyclePanel } from "./tenant-admin/TenantAdminLifecyclePanel";
 import { TenantAdminAuditPanel, TenantAdminUsagePanel } from "./tenant-admin/TenantAdminAuditUsagePanel";
@@ -115,9 +116,8 @@ const roleLabel = (role: string) => ROLE_INFO[role]?.label ?? role;
 
 const fmt = (iso: string | null | undefined) =>
   iso ? new Date(iso).toISOString().slice(0, 19).replace("T", " ") + " UTC" : "—";
-/** A date a person can read at a glance, such as "2 Dec 2025". The exact UTC time stays in the tooltip via fmt. */
-const fmtDay = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+/** A date a person can read at a glance in en-GB tenant/UTC format. The exact time stays in the tooltip via fmt. */
+const fmtDay = (iso: string) => formatTenantDate(iso, "UTC");
 /** "auth0|user-123" -> { name: "user-123", provider: "auth0" }: the provider says how the person signs in. */
 const splitSubject = (subject: string) => {
   const bar = subject.indexOf("|");
@@ -884,10 +884,10 @@ export function TenantAdminTab({
                         <td>
                           <span
                             className={`badge ${inv.deliveryStatus === "DELIVERED" || inv.deliveryStatus === "SENT"
-                                ? "badge-success"
-                                : inv.deliveryStatus === "BOUNCED" || inv.deliveryStatus === "FAILED"
-                                  ? "badge-coral"
-                                  : "badge-dark"
+                              ? "badge-success"
+                              : inv.deliveryStatus === "BOUNCED" || inv.deliveryStatus === "FAILED"
+                                ? "badge-coral"
+                                : "badge-dark"
                               }`}
                           >
                             {inv.deliveryStatus || "PENDING"}

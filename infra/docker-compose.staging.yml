@@ -55,6 +55,7 @@ services:
       OBJECT_STORE_BUCKET: ${OBJECT_STORE_BUCKET:-abate-artifacts}
       ABATE_SECRETS_FILE: /run/secrets/abate-secrets.json
       ABATE_ENABLE_RETENTION_EXECUTOR: "1"
+      ABATE_ENABLE_OUTBOX_PRUNE: "1"
     volumes:
       - ${ABATE_STAGING_SECRETS_FILE:-../ops/pilot-secrets.example.json}:/run/secrets/abate-secrets.json:ro
 

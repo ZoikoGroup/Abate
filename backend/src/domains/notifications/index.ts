@@ -356,3 +356,171 @@ export async function markAllNotificationsRead(
     return { updated: res.rowCount || 0 };
   });
 }
+
+/**
+ * Resolves active principal IDs holding any of the target roles in a tenant
+ * (under FORCE RLS via withTenant) and dispatches privacy-safe notifications.
+ * Best-effort: never throws to abort the primary domain mutation.
+ */
+export async function notifyTenantRoles(input: {
+  tenantId: string;
+  roles: string[];
+  fallbackPrincipalIds?: string[];
+  eventType: NotificationEventType;
+  severity?: NotificationSeverity;
+  title: string;
+  body: string;
+  resourceType?: string | null;
+  resourceId?: string | null;
+  actionPath?: string | null;
+  dedupeKey?: string | null;
+}): Promise<number> {
+  try {
+    assertSafeNotificationContent(input.title, input.body);
+    const recipients = new Set<string>(input.fallbackPrincipalIds ?? []);
+    const roleSet = new Set(input.roles.map((r) => r.toUpperCase()));
+    const nowMs = Date.now();
+
+    try {
+      const memberIds = await withTenant(input.tenantId, async (tx) => {
+        const res = await tx.q(
+          "SELECT principal_id, domain_role, valid_from, valid_to FROM effective_membership WHERE tenant_id = $1",
+          [input.tenantId]
+        );
+        const ids: string[] = [];
+        for (const r of res.rows) {
+          if (!roleSet.has(String(r.domain_role || "").toUpperCase())) continue;
+          const vf = r.valid_from ? Date.parse(String(r.valid_from)) : NaN;
+          const vt = r.valid_to ? Date.parse(String(r.valid_to)) : NaN;
+          if (!Number.isNaN(vf) && vf > nowMs) continue;
+          if (!Number.isNaN(vt) && vt <= nowMs) continue;
+          if (r.principal_id) ids.push(String(r.principal_id));
+        }
+        return ids;
+      });
+      for (const id of memberIds) recipients.add(id);
+    } catch {
+      // Fall back to fallbackPrincipalIds if membership query is unavailable in minimal unit fixtures
+    }
+
+    let createdCount = 0;
+    for (const principalId of recipients) {
+      const created = await createNotification({
+        tenantId: input.tenantId,
+        recipientPrincipalId: principalId,
+        eventType: input.eventType,
+        severity: input.severity,
+        title: input.title,
+        body: input.body,
+        resourceType: input.resourceType,
+        resourceId: input.resourceId,
+        actionPath: input.actionPath,
+        dedupeKey: input.dedupeKey
+      });
+      if (created) createdCount++;
+    }
+    return createdCount;
+  } catch {
+    return 0;
+  }
+}
+
+export async function emitControlApprovalRequested(args: {
+  tenantId: string;
+  controlId: string;
+  version: number;
+  fallbackPrincipalId?: string;
+}): Promise<number> {
+  const shortId = args.controlId.slice(0, 8);
+  return notifyTenantRoles({
+    tenantId: args.tenantId,
+    roles: ["APPROVER", "RISK_OWNER"],
+    fallbackPrincipalIds: args.fallbackPrincipalId ? [args.fallbackPrincipalId] : [],
+    eventType: "APPROVAL_REQUESTED",
+    severity: "WARNING",
+    title: "Control approval requested",
+    body: `Control ${shortId} (v${args.version}) requires human approval before implementation.`,
+    resourceType: "intervention",
+    resourceId: args.controlId,
+    actionPath: "/app/risk-assurance",
+    dedupeKey: `approval-requested:${args.controlId}:v${args.version}`
+  });
+}
+
+export async function emitControlOverdueNotification(args: {
+  tenantId: string;
+  ownerPrincipalId: string;
+  controlId: string;
+  dueDate: string;
+}): Promise<NotificationRecord | null> {
+  const shortId = args.controlId.slice(0, 8);
+  const dayKey = new Date().toISOString().slice(0, 10);
+  try {
+    return await createNotification({
+      tenantId: args.tenantId,
+      recipientPrincipalId: args.ownerPrincipalId,
+      eventType: "CONTROL_OVERDUE",
+      severity: "WARNING",
+      title: "Control past due date",
+      body: `Control ${shortId} passed due date ${args.dueDate.slice(0, 10)} and remains open.`,
+      resourceType: "intervention",
+      resourceId: args.controlId,
+      actionPath: "/app/risk-assurance",
+      dedupeKey: `control-overdue:${args.controlId}:${dayKey}`
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function emitStaleConnectorNotification(args: {
+  tenantId: string;
+  connectionId: string;
+  source: string;
+  fallbackPrincipalId?: string;
+}): Promise<number> {
+  const shortId = args.connectionId.slice(0, 8);
+  const safeSource = args.source.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40) || "connector";
+  const dayKey = new Date().toISOString().slice(0, 10);
+  return notifyTenantRoles({
+    tenantId: args.tenantId,
+    roles: ["EMPLOYER_ADMIN", "RISK_OWNER"],
+    fallbackPrincipalIds: args.fallbackPrincipalId ? [args.fallbackPrincipalId] : [],
+    eventType: "CONNECTOR_STALE",
+    severity: "WARNING",
+    title: "Source connector is stale",
+    body: `Connection ${shortId} (${safeSource}) missed its expected sync cadence. Review ingestion health.`,
+    resourceType: "source_connection",
+    resourceId: args.connectionId,
+    actionPath: "/app/ingestion",
+    dedupeKey: `connector-stale:${args.connectionId}:${dayKey}`
+  });
+}
+
+export async function emitJobFailedNotification(args: {
+  tenantId: string;
+  recipientPrincipalId: string;
+  jobId: string;
+  jobType: string;
+  errorCode: string;
+}): Promise<NotificationRecord | null> {
+  const shortId = args.jobId.slice(0, 8);
+  const safeType = args.jobType.replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 48) || "async_job";
+  const safeErr = args.errorCode.replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 48) || "JOB_FAILED";
+  try {
+    return await createNotification({
+      tenantId: args.tenantId,
+      recipientPrincipalId: args.recipientPrincipalId,
+      eventType: "JOB_FAILED",
+      severity: "CRITICAL",
+      title: "Background job failed",
+      body: `Job ${shortId} (${safeType}) failed with code ${safeErr}.`,
+      resourceType: "async_job",
+      resourceId: args.jobId,
+      actionPath: "/app/operations",
+      dedupeKey: `job-failed:${args.jobId}`
+    });
+  } catch {
+    return null;
+  }
+}

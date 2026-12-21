@@ -34,6 +34,8 @@ import {
 } from "../domains/lifecycle";
 import {
   createTenantExportInTx,
+  enqueueTenantExportInTx,
+  executeQueuedTenantExport,
   listTenantExportsInTx,
   getTenantExportInTx,
   mintSignedExportDownloadLink,
@@ -398,7 +400,8 @@ export function registerLifecycleRoutes(app: Express): void {
   const CreateExportBody = z
     .object({
       exportType: z.enum(["AUDIT_LOG", "EVIDENCE_PACKAGE"]),
-      packageId: z.string().uuid().optional()
+      packageId: z.string().uuid().optional(),
+      async: z.boolean().optional()
     })
     .strict();
 
@@ -422,12 +425,19 @@ export function registerLifecycleRoutes(app: Express): void {
         requestHash: computeRequestHash(input),
         actor,
         body: async (tx) => {
-          const artifact = await createTenantExportInTx(tx, {
-            tenantId: who.tenantId,
-            requestedBy: actor.principalId,
-            exportType: input.exportType,
-            packageId: input.packageId
-          });
+          const artifact = input.async
+            ? await enqueueTenantExportInTx(tx, {
+                tenantId: who.tenantId,
+                requestedBy: actor.principalId,
+                exportType: input.exportType,
+                packageId: input.packageId
+              })
+            : await createTenantExportInTx(tx, {
+                tenantId: who.tenantId,
+                requestedBy: actor.principalId,
+                exportType: input.exportType,
+                packageId: input.packageId
+              });
           return {
             result: artifact,
             audit: {
@@ -437,12 +447,21 @@ export function registerLifecycleRoutes(app: Express): void {
               resourceId: artifact.id,
               resourceVersion: 1,
               result: "SUCCESS" as const,
-              evidenceRefs: [`export:${artifact.id}`, `sha256:${artifact.sha256}`]
+              evidenceRefs: artifact.sha256 ? [`export:${artifact.id}`, `sha256:${artifact.sha256}`] : [`export:${artifact.id}`, `job:${artifact.jobId}`]
             },
             events: []
           };
         }
       });
+
+      if (input.async && cmd.body?.state === "QUEUED") {
+        const queuedId = String(cmd.body.id);
+        setImmediate(() => {
+          void executeQueuedTenantExport(who.tenantId, queuedId).catch(() => undefined);
+        });
+        res.status(202).json(cmd.body);
+        return;
+      }
 
       res.status(201).json(cmd.body);
     } catch (err) {
@@ -490,6 +509,9 @@ export function registerLifecycleRoutes(app: Express): void {
         const artifact = await getTenantExportInTx(tx, who.tenantId, exportId);
         if (!artifact) {
           throw new AppError("NOT_FOUND", "Export artifact not found.");
+        }
+        if (artifact.state !== "COMPLETED" || !artifact.sha256) {
+          throw new AppError("CONFLICT", `Export artifact is in state ${artifact.state} and not ready for download.`);
         }
         return mintSignedExportDownloadLink(artifact, 300);
       });

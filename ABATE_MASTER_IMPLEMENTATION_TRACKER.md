@@ -3,11 +3,10 @@
 > **Single Source of Truth** for the Abate complete project completion and frontend redesign (Stages 1–12, Phases B0–B8).
 > Supersedes older point-in-time status trackers (`ABATE_COMPLETE_IMPLEMENTATION_TRACKER.md`, `ABATE_BACKEND_IMPLEMENTATION_TRACKER.md`, `ABATE_FRONTEND_IMPLEMENTATION_TRACKER.md`, `ABATE_API_INTEGRATION_TRACKER.md`, `WHAT_IS_DONE_TILL_NOW.md`).
 
-- **Audit Date:** 2026-12-18
+- **Audit Date:** 2026-12-21
 - **Repository:** `c:\Users\aparaziitha nitta\Abate`
-- **Branch:** `Aditya` (synced with `d61fc58` / PR #59)
-- **HEAD Commit:** `d61fc58` (`Merge pull request #59 from ZoikoGroup/fix/phase8-ops-guards`)
-- **Working Tree:** Dirty (32 modified files, 2 untracked files from prior hardening + sidebar upgrades, plus `docs/endpoint-checks/2026-12-17.md` generated during this audit). Nothing committed or pushed.
+- **Branch:** `Aditya` (base `e2b18ef` / PR #63 + local PRs 1–6 & worker/audit hardening, uncommitted)
+- **Overall Status:** **Feature-complete for the pilot scope on synthetic data, verification pending** (live-PostgreSQL CI run on push, staging deployment & evidence, and named human/governance sign-offs remain open).
 - **Controlling Specs Status:** Standalone `ZAB-BE-001`–`010` specification documents are **NOT present** in this repository (confirmed by recursive file search and `docs/governance/be-spec-reconciliation.md:5`). Where derived PDF guides conflict with inline code/ADR references, `CR-01`–`CR-05` remain flagged for Architecture Owner review (`G-04` / `G9`).
 - **Live PostgreSQL Status (This Environment):** **UNREACHABLE** — Docker daemon pipe not running (`//./pipe/docker_engine` unavailable) and `127.0.0.1:5432` returned `ECONNREFUSED`. **No item below is marked `VERIFIED` for PostgreSQL/RLS parity based on `memDb` runs.**
 
@@ -184,14 +183,15 @@
 
 ---
 
-## 7. Latest Executed Verification Summary (2026-12-18)
+## 7. Latest Executed Verification Summary (2026-12-21)
 
-- **Backend (`memDb` — NOT live PostgreSQL; 39/39 runnable suites PASSED):**
-  - **Static, Contract & Lints:** `build`, `typecheck:tools`, `generate:openapi` (`193` paths / `187` client call sites, `0` drift), `lint:wording` (`0/247`), `lint:boundaries` (`0/227`), `lint:sector-neutrality` (`14 allowed/226`), `check:gates` (`4 PASS / 6 PENDING / 0 FAIL`), `check:endpoints` (`24/24`, `docs/endpoint-checks/2026-12-18.md`), `verify-evidence` (Merkle self-test PASS).
-  - **Core Domain Suites:** `test-fast` (`24/24`), `test-auth-lifecycle` (`8/8`), `test-registration-onboarding` (`15/15`), `test-super-admin` (`13/13`), `test-admin-matrix` (`5/5`), `test-ingest` (`9/9`), `test-privacy` (`10/10`), `test-control` (`12/12`), `test-retention` (`13/13`), `test-ai` (`19/19`), `test-ai-evals` (0 safety failures), `test-planes` (`11/11`), `test-slo` (`9/9`), `test-worker` (`9/9`).
-  - **Extended, Sector, Challenge & Drills:** `test-boundaries` (`58/58`), `test-completion` (`12/12`), `test-additive` (`6/6`), `test-properties` (`10/10`), `test-minimization` (`6/6`, 0 traces), `test-pilot` (`5/5`), `test-legal` (`11/11`), `test-sector-registry` (`18/18`), `test-sector-work` (`12/12`), `test-sector-rules` (`6/6`), `test-hold-reference` (`5/5`), `drill-kill-switches`, `drill:incident` (0 decoy leaks), `rehearse:key-rotation` (`4/4`), `challenge` (`7/7`, `P0=0`), `demo-cycle` (Phases 0–7 + B8), `sim-30d` (scripted 30-day HTTP simulation).
-- **Frontend:**
-  - **PASS:** `npm run lint` (`oxlint`: `0` warnings, `0` errors), `npm run build` (`tsc -b && vite build`), `npm test` (`12/12` suites: `components`, `sector-pack`, `auth-lifecycle`, `url-architecture`, `sidebar`, `design-system`, `workspace-stage4`, `analytics-stage5`, `ai-stage8`, `outcomes-stage9`, `admin-ops-stage10`, `demo-stage-e`).
+- **Post-Audit Hardening Implemented (Migrations `0001`–`0107`, Uncommitted Local Working Tree):**
+  - **PR 1:** Wired real privacy-safe notification producers (`APPROVAL_REQUESTED`, `CONTROL_OVERDUE`, `CONNECTOR_STALE`, `JOB_FAILED`) into `control.ts`, `ingest.ts`, and `export-jobs.ts`.
+  - **PR 2:** Fail-closed initial `devTokenEnabled` & `allowedNav` boot guards (`App.tsx`, `SuperAdminConsole.tsx`), stricter hardened email-provider validation (`config.ts`), and expanded `SMOKE_EXPECT_HARDENED=1` (`6/6` checks).
+  - **PR 3:** Added migration `0107_token_session_cleanup.sql` (column-scoped expiry `SELECT` + RLS-scoped `DELETE` for `abate_worker`) and `token_and_session_cleanup` scheduled job (`scheduler.ts`, `daemon.ts`), plus `docker-compose.yml` worker pool/object-store wiring & `db-audit.ts` checks through `0107`.
+  - **PR 4:** Added async worker execution (`QUEUED -> RUNNING -> COMPLETED/FAILED`) for tenant exports (`POST /api/v2/exports` `{ async: true }` → `202`) + export history `DataTable` in `AuditTab.tsx`.
+  - **PR 5:** Migrated AI Runs, Tenant Admin Audit, Super Admin Audit, and Operations Scheduled Jobs onto shared `DataTable`; replaced all remaining `.toLocaleString()`/`.toLocaleDateString()` calls (`0` left) with `formatTenantDateTime`/`formatTenantDate`.
+  - **PR 6:** Added Playwright + Axe coverage for all 9 previously uncovered screens (`tests/e2e/screens-coverage.spec.ts` + `Dashboard` & `HelpDocsTab` in `tests/a11y/pages.spec.ts`, bringing CI suite to `69` tests) and synced `docs/button-and-endpoint-checklist.md` & `docs/guides/`.
 - **Remaining CI / External-Host Checks (blocked locally by missing Docker/PostgreSQL & external sign-offs):**
-  - Live PostgreSQL (`migrate`, `db:audit -- --require-live`, `test-pg-parity -- --require-live`, `verify-pg -- --require-live`, `test-explain -- --require-live`, `measure-restore`, `rehearse:pitr`) + full live-PG Playwright E2E + Axe (`61` tests in CI).
+  - Live PostgreSQL (`migrate` through `0107` + upgrade `0001..0083 -> 0107`, `db:audit -- --require-live`, `test-pg-parity -- --require-live`, `verify-pg -- --require-live`, `test-explain -- --require-live`, `measure-restore`, `rehearse:pitr`) + full live-PG Playwright E2E + Axe (`69` tests in CI).
   - External governance/staging gates (`G3`, `G5`, `G7`, `G8`, `G9`, `G10`).

@@ -292,6 +292,31 @@ const AUDIT_QUERIES: AuditQuery[] = [
         AND grantee = 'abate_public_intake'
         AND privilege_type <> 'INSERT'
     `
+  },
+  {
+    name: "16. abate_worker has unexpected table-level SELECT or unapproved column grants on auth_session/email_verification_token (0107)",
+    sql: `
+      SELECT grantee, table_name, privilege_type, NULL::text AS column_name
+      FROM information_schema.role_table_grants
+      WHERE table_schema = 'public'
+        AND grantee = 'abate_worker'
+        AND table_name IN ('auth_session', 'email_verification_token')
+        AND privilege_type <> 'DELETE'
+      UNION ALL
+      SELECT grantee, table_name, privilege_type, column_name
+      FROM information_schema.role_column_grants
+      WHERE table_schema = 'public'
+        AND grantee = 'abate_worker'
+        AND table_name = 'auth_session'
+        AND (privilege_type <> 'SELECT' OR column_name NOT IN ('id', 'idle_expires_at', 'absolute_expires_at', 'revoked_at'))
+      UNION ALL
+      SELECT grantee, table_name, privilege_type, column_name
+      FROM information_schema.role_column_grants
+      WHERE table_schema = 'public'
+        AND grantee = 'abate_worker'
+        AND table_name = 'email_verification_token'
+        AND (privilege_type <> 'SELECT' OR column_name NOT IN ('id', 'expires_at', 'used_at'))
+    `
   }
 ];
 
@@ -338,7 +363,15 @@ function runStaticMigrationAudit(): void {
     { label: "abate_public_intake insert-only grant on access_request (0096)", re: /GRANT INSERT ON access_request TO abate_public_intake/i },
     { label: "tenant_onboarding FORCE RLS (0096)", re: /ALTER TABLE tenant_onboarding FORCE ROW LEVEL SECURITY/i },
     { label: "terms_acceptance FORCE RLS (0096)", re: /ALTER TABLE terms_acceptance FORCE ROW LEVEL SECURITY/i },
-    { label: "tenant_offboarding_request FORCE RLS (0096)", re: /ALTER TABLE tenant_offboarding_request FORCE ROW LEVEL SECURITY/i }
+    { label: "tenant_offboarding_request FORCE RLS (0096)", re: /ALTER TABLE tenant_offboarding_request FORCE ROW LEVEL SECURITY/i },
+    { label: "scheduled_job lease table (0098)", re: /CREATE TABLE IF NOT EXISTS scheduled_job/i },
+    { label: "notification FORCE RLS (0100)", re: /ALTER TABLE notification FORCE ROW LEVEL SECURITY/i },
+    { label: "tenant_export_artifact FORCE RLS (0101)", re: /ALTER TABLE tenant_export_artifact FORCE ROW LEVEL SECURITY/i },
+    { label: "durable rate_limit_bucket table (0104)", re: /CREATE TABLE IF NOT EXISTS rate_limit_bucket/i },
+    { label: "rate_limit_prune scheduled job (0106)", re: /'rate_limit_prune'/i },
+    { label: "auth_session_worker_prune RLS policy (0107)", re: /CREATE POLICY auth_session_worker_prune ON auth_session\s+FOR DELETE TO abate_worker/i },
+    { label: "email_verification_token FORCE RLS & worker prune policy (0107)", re: /ALTER TABLE email_verification_token FORCE ROW LEVEL SECURITY/i },
+    { label: "token_and_session_cleanup scheduled job (0107)", re: /'token_and_session_cleanup'/i }
   ];
 
   let failures = 0;

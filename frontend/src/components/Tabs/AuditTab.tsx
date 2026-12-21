@@ -4,9 +4,11 @@ import {
   ApiError,
   fetchAuditEventsPage,
   createTenantExport,
+  fetchTenantExports,
   mintExportDownloadLink,
   downloadSignedExportBundle,
   type AuditEvent,
+  type TenantExportArtifact,
   PRESET_TENANTS
 } from "../../api/client";
 import { DataTable, type DataTableColumn } from "../DataTable";
@@ -30,6 +32,8 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportsList, setExportsList] = useState<TenantExportArtifact[]>([]);
+  const [loadingExports, setLoadingExports] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorState, setErrorState] = useState<{ message: string; requestId: string } | null>(null);
 
@@ -90,6 +94,19 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
     [token, onRefresh, commandFilter, resourceTypeFilter, actorFilter, resultFilter, fromFilter, toFilter, currentTenant.name]
   );
 
+  const loadExports = useCallback(async () => {
+    if (!token) return;
+    setLoadingExports(true);
+    try {
+      const page = await fetchTenantExports(token, { limit: 25 });
+      setExportsList(page.items);
+    } catch {
+      // Export list requires evidence.export permission; leave empty quietly for read-only roles
+    } finally {
+      setLoadingExports(false);
+    }
+  }, [token]);
+
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
@@ -107,10 +124,73 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
           setErrorState({ message: err.message, requestId: err.requestId });
         }
       });
+    fetchTenantExports(token, { limit: 25 })
+      .then((page) => {
+        if (!cancelled) setExportsList(page.items);
+      })
+      .catch(() => {
+        // Export list requires evidence.export permission; leave empty quietly for read-only roles
+      });
     return () => {
       cancelled = true;
     };
   }, [token, currentTenant.id]);
+
+  const handleDownloadExistingExport = async (artifact: TenantExportArtifact) => {
+    if (!token || artifact.state !== "COMPLETED") return;
+    setExporting(true);
+    setErrorState(null);
+    try {
+      const link = await mintExportDownloadLink(token, artifact.id);
+      const bundleText = await downloadSignedExportBundle(token, artifact.id, link.token);
+      if (typeof window !== "undefined") {
+        const blob = new Blob([bundleText], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `abate-export-${artifact.exportType.toLowerCase()}-${artifact.id.slice(0, 8)}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+      setStatusMsg(`Downloaded signed export ${artifact.id.slice(0, 8)} (SHA-256: ${artifact.sha256.slice(0, 16)}...).`);
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setErrorState({ message: err.message, requestId: err.requestId });
+      } else {
+        setErrorState({
+          message: err instanceof Error ? err.message : "Failed to download signed export.",
+          requestId: "export-download-error"
+        });
+      }
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleQueueExportJob = async () => {
+    if (!token) return;
+    setExporting(true);
+    setErrorState(null);
+    try {
+      const queued = await createTenantExport(token, "AUDIT_LOG", undefined, { async: true });
+      setStatusMsg(`Queued background export job ${queued.jobId.slice(0, 8)} (${queued.state}).`);
+      await loadExports();
+      setTimeout(() => {
+        void loadExports();
+      }, 300);
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setErrorState({ message: err.message, requestId: err.requestId });
+      } else {
+        setErrorState({
+          message: err instanceof Error ? err.message : "Failed to queue export job.",
+          requestId: "export-queue-error"
+        });
+      }
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const handleExportAuditBundle = async () => {
     if (!token) return;
@@ -130,6 +210,7 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
         URL.revokeObjectURL(url);
       }
       setStatusMsg(`Exported signed audit bundle (SHA-256: ${artifact.sha256.slice(0, 16)}...).`);
+      await loadExports();
     } catch (err: unknown) {
       if (err instanceof ApiError) {
         setErrorState({ message: err.message, requestId: err.requestId });
@@ -253,14 +334,24 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
           <h4>Tenant Audit Records ({rows.length} Loaded{hasMore ? "+" : ""})</h4>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             {token && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => void handleExportAuditBundle()}
-                disabled={exporting}
-              >
-                {exporting ? "Exporting..." : "⬇ Export Signed Audit Bundle"}
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void handleExportAuditBundle()}
+                  disabled={exporting}
+                >
+                  {exporting ? "Exporting..." : "⬇ Export Signed Audit Bundle"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void handleQueueExportJob()}
+                  disabled={exporting}
+                >
+                  Queue Async Export Job
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -364,6 +455,90 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
             </form>
           }
         />
+
+        {token && (
+          <section aria-labelledby="tenant-exports-heading" style={{ marginTop: "1.5rem" }}>
+            <div className="table-header-bar">
+              <h4 id="tenant-exports-heading">Tenant Data Export Jobs ({exportsList.length})</h4>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => void loadExports()}
+                disabled={loadingExports}
+              >
+                {loadingExports ? "Refreshing..." : "↻ Refresh Exports"}
+              </button>
+            </div>
+            <DataTable
+              caption="Content-Addressed Tenant Export Jobs"
+              rows={exportsList}
+              getRowKey={(ex) => ex.id}
+              state={
+                loadingExports && exportsList.length === 0
+                  ? { kind: "loading", message: "Loading tenant export jobs..." }
+                  : exportsList.length === 0
+                    ? { kind: "empty", reason: "No tenant export jobs recorded yet." }
+                    : { kind: "ok" }
+              }
+              defaultSortKey="createdAt"
+              defaultSortDir="desc"
+              columns={[
+                {
+                  key: "exportType",
+                  header: "Export Type",
+                  sortValue: (ex) => ex.exportType,
+                  render: (ex) => <span className="command-pill">{ex.exportType}</span>
+                },
+                {
+                  key: "state",
+                  header: "Job State",
+                  sortValue: (ex) => ex.state,
+                  render: (ex) => (
+                    <span className={`badge ${ex.state === "COMPLETED" ? "badge-success" : ex.state === "FAILED" ? "badge-coral" : "badge-dark"}`}>
+                      {ex.state}
+                    </span>
+                  )
+                },
+                {
+                  key: "sha256",
+                  header: "SHA-256 Digest",
+                  className: "monospace text-sm",
+                  render: (ex) => <>{ex.sha256 ? `${ex.sha256.slice(0, 16)}...` : "Pending"}</>
+                },
+                {
+                  key: "createdAt",
+                  header: "Created At",
+                  className: "text-sm",
+                  sortValue: (ex) => Date.parse(ex.createdAt) || 0,
+                  render: (ex) => <>{formatTenantDateTime(ex.createdAt, displayTimezone)}</>
+                },
+                {
+                  key: "expiresAt",
+                  header: "Expires At",
+                  className: "text-sm",
+                  render: (ex) => <>{formatTenantDateTime(ex.expiresAt, displayTimezone)}</>
+                },
+                {
+                  key: "actions",
+                  header: "Download",
+                  render: (ex) =>
+                    ex.state === "COMPLETED" ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={exporting}
+                        onClick={() => void handleDownloadExistingExport(ex)}
+                      >
+                        Download
+                      </button>
+                    ) : (
+                      <span className="text-muted text-sm">{ex.errorCode || ex.state}</span>
+                    )
+                }
+              ] as DataTableColumn<TenantExportArtifact>[]}
+            />
+          </section>
+        )}
       </div>
     </div>
   );

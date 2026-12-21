@@ -141,9 +141,7 @@ function authorizeTenantAdmin(
   mfaVerified?: boolean
 ): void {
   const cfg = loadConfig();
-  if (mfaVerified !== undefined) {
-    assertAdminMfa({ mfaVerified });
-  }
+  assertAdminMfa({ mfaVerified: Boolean(mfaVerified) });
   const effectiveActor = claimedRole && (cfg.appEnv === "local" || cfg.appEnv === "test")
     ? {
       ...actor,

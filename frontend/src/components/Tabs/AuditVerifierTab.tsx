@@ -14,6 +14,7 @@ import {
 } from "../../api/client";
 import { StateView } from "../StateView";
 import { Badge, PageHeader } from "../ui";
+import { formatTenantDate } from "../../utils/datetime";
 
 function fmtVerifierErr(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
@@ -574,7 +575,7 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
                             {p.state || "ISSUED"}
                           </span>
                         </td>
-                        <td className="text-sm">{p.cutoff ? new Date(p.cutoff).toLocaleDateString() : (p.issued_at ? new Date(p.issued_at).toLocaleDateString() : "—")}</td>
+                        <td className="text-sm">{p.cutoff ? formatTenantDate(p.cutoff) : (p.issued_at ? formatTenantDate(p.issued_at) : "—")}</td>
                         <td className="text-sm">
                           {p.superseded_by_id ? (
                             <span style={{ color: "#92400E" }}>

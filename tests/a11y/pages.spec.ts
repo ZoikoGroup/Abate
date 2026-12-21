@@ -8,6 +8,7 @@ import AxeBuilder from "@axe-core/playwright";
 const BASE_URL = process.env.PLAYWRIGHT_TEST_BASE_URL || "http://127.0.0.1:5173";
 
 const TAB_AUDIT_NAMES = [
+  "Dashboard",
   "Organizations & Idempotency",
   "Ingestion & Work Ledger (Phase 2)",
   "Cohort Analytics & Privacy (Phase 3)",
@@ -22,7 +23,8 @@ const TAB_AUDIT_NAMES = [
   "Transactional Outbox",
   "Append-Only Audit Trail",
   "Audit Verifier & Merkle",
-  "Constitutional Invariants"
+  "Constitutional Invariants",
+  "Help, Glossary & API Docs"
 ];
 
 test.describe("WCAG 2.1 AA Accessibility Gates", () => {
@@ -54,6 +56,7 @@ test.describe("WCAG 2.1 AA Accessibility Gates", () => {
   test("no serious or critical a11y violations on Live Demo Console", async ({ page }) => {
     await page.goto(`${BASE_URL}/demo`);
     await page.waitForLoadState("domcontentloaded");
+    await expect(page.getByRole("heading", { name: /Live Demo Console/i })).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(250);
 
     const accessibilityScanResults = await new AxeBuilder({ page })

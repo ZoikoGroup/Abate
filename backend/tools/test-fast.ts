@@ -837,6 +837,200 @@ async function runTests() {
     assert.ok(!rule.allowedRoles.includes("EMPLOYER_ADMIN"), "EMPLOYER_ADMIN must not hold workflow consultation attestation right");
   });
 
+  await it("PR 1–4: Notification producers, unsupported email provider refusal, token/session cleanup job & async tenant export worker", async () => {
+    resetMemoryNotifications();
+    resetMemoryExports();
+
+    // PR 1: Real notification producers (approval requested, overdue control, stale connector, job failed)
+    const {
+      emitControlApprovalRequested,
+      emitControlOverdueNotification,
+      emitStaleConnectorNotification,
+      emitJobFailedNotification
+    } = await import("../src/domains/notifications/index.js");
+    const tA = GOLDEN_01.tenantA.id;
+    const principalA = "00000000-0000-4000-a001-000000000001";
+    const ctrlId = "00000000-0000-4000-a005-000000000099";
+
+    const sentApproval = await emitControlApprovalRequested({
+      tenantId: tA,
+      controlId: ctrlId,
+      version: 1,
+      fallbackPrincipalId: principalA
+    });
+    assert.ok(sentApproval >= 1, "emitControlApprovalRequested must emit at least one notification");
+
+    const overdue = await emitControlOverdueNotification({
+      tenantId: tA,
+      ownerPrincipalId: principalA,
+      controlId: ctrlId,
+      dueDate: "2026-01-01"
+    });
+    assert.ok(overdue && overdue.eventType === "CONTROL_OVERDUE");
+
+    const staleCount = await emitStaleConnectorNotification({
+      tenantId: tA,
+      connectionId: "00000000-0000-4000-a006-000000000077",
+      source: "zoikotime",
+      fallbackPrincipalId: principalA
+    });
+    assert.ok(staleCount >= 1, "emitStaleConnectorNotification must emit notification");
+
+    const jobFail = await emitJobFailedNotification({
+      tenantId: tA,
+      recipientPrincipalId: principalA,
+      jobId: "00000000-0000-4000-a007-000000000088",
+      jobType: "TENANT_EXPORT_AUDIT_LOG",
+      errorCode: "EXPORT_FAILED"
+    });
+    assert.ok(jobFail && jobFail.eventType === "JOB_FAILED");
+
+    const listed = await listNotifications(tA, principalA);
+    assert.ok(listed.unreadCount >= 4, `Expected >= 4 unread notifications, got ${listed.unreadCount}`);
+
+    // PR 2: Unsupported email provider refused in staging/production
+    const unsupportedEmail = validateRuntimeConfig(buildConfig({ APP_ENV: "staging", ABATE_EMAIL_PROVIDER: "mock" }), {
+      APP_ENV: "staging",
+      ABATE_EMAIL_PROVIDER: "mock"
+    });
+    assert.ok(unsupportedEmail.some((p) => p.includes("ABATE_EMAIL_PROVIDER='mock' is unsupported")));
+
+    // PR 3: Scheduled token_and_session_cleanup prunes expired sessions & verification tokens while keeping active ones
+    const { runTokenAndSessionCleanup } = await import("../src/worker/scheduler.js");
+    const { memDb } = await import("../src/platform/db/mem-db.js");
+    const expiredSessId = "00000000-0000-4000-b001-000000000001";
+    const activeSessId = "00000000-0000-4000-b001-000000000002";
+    const expiredTokId = "00000000-0000-4000-b002-000000000001";
+    const activeTokId = "00000000-0000-4000-b002-000000000002";
+    const now = new Date("2026-12-21T10:00:00Z");
+    memDb.authSessions.set(expiredSessId, {
+      id: expiredSessId,
+      tenant_id: tA,
+      idle_expires_at: "2026-12-18T00:00:00Z",
+      absolute_expires_at: "2026-12-18T08:00:00Z",
+      revoked_at: null
+    });
+    memDb.authSessions.set(activeSessId, {
+      id: activeSessId,
+      tenant_id: tA,
+      idle_expires_at: "2026-12-22T00:00:00Z",
+      absolute_expires_at: "2026-12-22T08:00:00Z",
+      revoked_at: null
+    });
+    memDb.emailVerificationTokens.set(expiredTokId, {
+      id: expiredTokId,
+      expires_at: "2026-12-18T00:00:00Z",
+      used_at: null
+    });
+    memDb.emailVerificationTokens.set(activeTokId, {
+      id: activeTokId,
+      expires_at: "2026-12-22T00:00:00Z",
+      used_at: null
+    });
+    const pruned = await runTokenAndSessionCleanup(now);
+    assert.ok(pruned.prunedSessions >= 1, "Expired session must be pruned");
+    assert.ok(pruned.prunedVerificationTokens >= 1, "Expired verification token must be pruned");
+    assert.strictEqual(memDb.authSessions.has(expiredSessId), false);
+    assert.strictEqual(memDb.authSessions.has(activeSessId), true, "Active session must be preserved");
+    assert.strictEqual(memDb.emailVerificationTokens.has(expiredTokId), false);
+    assert.strictEqual(memDb.emailVerificationTokens.has(activeTokId), true, "Active token must be preserved");
+    memDb.authSessions.delete(activeSessId);
+    memDb.emailVerificationTokens.delete(activeTokId);
+
+    // PR 4: Async tenant export queues QUEUED and worker drains to COMPLETED verifiable bundle
+    const { enqueueTenantExportInTx, processPendingTenantExports, getTenantExportInTx } = await import("../src/domains/lifecycle/export-jobs.js");
+    const dummyTx: any = { q: async () => ({ rows: [], rowCount: 0 }) };
+    const queued = await enqueueTenantExportInTx(dummyTx, {
+      tenantId: tA,
+      requestedBy: principalA,
+      exportType: "AUDIT_LOG"
+    });
+    assert.strictEqual(queued.state, "QUEUED");
+    const drained = await processPendingTenantExports(5);
+    assert.strictEqual(drained.processed, 1);
+    assert.strictEqual(drained.failed, 0);
+    const doneExport = await getTenantExportInTx(dummyTx, tA, queued.id);
+    assert.ok(doneExport && doneExport.state === "COMPLETED" && doneExport.sha256.length === 64);
+    const link = mintSignedExportDownloadLink(doneExport, 300);
+    const bundleBytes = await readSignedExportBundle(doneExport, tA, link.token);
+    const verifyAsync = verifyEvidenceBundle(JSON.parse(bundleBytes.toString("utf8")));
+    assert.strictEqual(verifyAsync.valid, true, `Async export bundle must verify: ${verifyAsync.errors.join("; ")}`);
+
+    // Pre-commit audit hardening checks:
+    // 1. Deleted auth_session fails closed (cannot revive)
+    const { validateAndTouchAuthSession } = await import("../src/platform/session-store.js");
+    await assert.rejects(
+      () => validateAndTouchAuthSession(tA, expiredSessId, now),
+      (err: any) => err?.code === "UNAUTHENTICATED",
+      "Deleted session must fail closed with UNAUTHENTICATED"
+    );
+
+    // 2. Notification deduplication: repeated CONNECTOR_STALE (same day) and JOB_FAILED (same jobId) emit only once
+    const beforeCount = (await listNotifications(tA, principalA)).items.length;
+    await emitStaleConnectorNotification({
+      tenantId: tA,
+      connectionId: "00000000-0000-4000-a006-000000000077",
+      source: "zoikotime",
+      fallbackPrincipalId: principalA
+    });
+    await emitJobFailedNotification({
+      tenantId: tA,
+      recipientPrincipalId: principalA,
+      jobId: "00000000-0000-4000-a007-000000000088",
+      jobType: "TENANT_EXPORT_AUDIT_LOG",
+      errorCode: "EXPORT_FAILED"
+    });
+    const afterDedupeCount = (await listNotifications(tA, principalA)).items.length;
+    assert.strictEqual(afterDedupeCount, beforeCount, "Repeated CONNECTOR_STALE and JOB_FAILED must deduplicate");
+
+    // 3. Export forbidden-content scanner & size limit
+    const { assertSafeExportBundle, purgeExpiredTenantExports, MAX_EXPORT_BUNDLE_BYTES } = await import(
+      "../src/domains/lifecycle/export-jobs.js"
+    );
+    assertSafeExportBundle(bundleBytes.toString("utf8"));
+    for (const badPayload of [
+      '{"table":"metric_snapshot"}',
+      '{"table":"disclosure_ledger"}',
+      '{"table":"identity_map"}',
+      '{"id":"psn_abcd1234"}',
+      '{"subject_ref":"emp-1"}',
+      '{"note":"cohort n=4"}'
+    ]) {
+      assert.throws(
+        () => assertSafeExportBundle(badPayload),
+        (err: any) => err?.code === "FORBIDDEN",
+        `Export scanner must reject forbidden payload: ${badPayload}`
+      );
+    }
+    assert.throws(
+      () => assertSafeExportBundle("x".repeat(64), 32),
+      (err: any) => err?.code === "VALIDATION",
+      "Export scanner must enforce MAX_EXPORT_BUNDLE_BYTES ceiling"
+    );
+    assert.strictEqual(MAX_EXPORT_BUNDLE_BYTES, 10 * 1024 * 1024);
+
+    // 4. Derived-copy retention purge deletes expired export from object store + writes tombstone, while respecting active legal holds
+    const holdId = "00000000-0000-4000-c001-000000000001";
+    const futureAfterExpiry = new Date(Date.parse(doneExport.expiresAt) + 3600_000);
+    memDb.legalHolds.set(holdId, {
+      id: holdId,
+      tenant_id: tA,
+      scope_connection_id: null,
+      released_at: null
+    });
+    const heldRes = await purgeExpiredTenantExports(tA, futureAfterExpiry);
+    assert.strictEqual(heldRes.purged, 0, "Active tenant-wide legal hold must prevent purging expired exports");
+    assert.ok(heldRes.held >= 1);
+    memDb.legalHolds.delete(holdId);
+
+    const purgedRes = await purgeExpiredTenantExports(tA, futureAfterExpiry);
+    assert.ok(purgedRes.purged >= 1, "Expired export must be purged once legal hold is released");
+    const afterPurge = await getTenantExportInTx(dummyTx, tA, doneExport.id);
+    assert.strictEqual(afterPurge, null, "Purged export metadata must be removed");
+    const { memoryObjectStore } = await import("../src/platform/object-store.js");
+    assert.strictEqual(memoryObjectStore.has(doneExport.objectKey), false, "Purged export object bytes must be deleted from object store");
+  });
+
   console.log(`\x1b[32m[SUCCESS] ${passed} fast unit and policy tests passed.\x1b[0m`);
 }
 

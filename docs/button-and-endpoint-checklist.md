@@ -1,10 +1,10 @@
 # Abate Button, Demo Step & Endpoint Verification Checklist
 
-> **Verification Date:** 2026-12-10
-> **Verified Against:** Migrations `0001`–`0096` (`11` non-superuser runtime roles including `abate_public_intake`), Registration & Guided Onboarding (`0096`), Four-Tier Admin & Auth Lifecycle (`0094`–`0095`), Phases 0–8, and URL Path Architecture (`ZAB-WEB-URL-001 v1.0`)
-> **Status:** Engineering complete on synthetic data; pilot gates pending (`G3`, `G5`, `G7`, `G8`, `G9`, `G10`)
-> **Playwright & Axe Suite (GitHub Actions CI on Live PostgreSQL 16.2, non-superuser runtime roles):** `57 / 57` specs (`0` failed, `0` skipped on previous baseline; re-verification on `0096`+hardening pending push)
-> **OpenAPI Registry:** `190` paths matching `165` frontend client call sites (`0` drift)
+> **Verification Date:** 2026-12-21
+> **Verified Against:** Migrations `0001`–`0107` (`11` non-superuser runtime roles including `abate_public_intake`), Token/Session Cleanup (`0107`), Notification Producers (`0100`), Async Tenant Exports (`0101`), Registration & Guided Onboarding (`0096`), Four-Tier Admin & Auth Lifecycle (`0094`–`0095`), Phases 0–8, and URL Path Architecture (`ZAB-WEB-URL-001 v1.0`)
+> **Status:** Feature-complete for the pilot scope on synthetic data, verification pending (`G3`, `G5`, `G7`, `G8`, `G9`, `G10`; live-PG CI verification required on push)
+> **Playwright & Axe Suite (GitHub Actions CI on Live PostgreSQL 16.2, non-superuser runtime roles):** `69` specs (`61` prior baseline + `2` Axe tab gates + `6` `screens-coverage.spec.ts` tests covering all 58 screens)
+> **OpenAPI Registry:** `193` paths matching frontend client call sites (`0` drift)
 
 ---
 
@@ -184,6 +184,26 @@ Every `/api/v2/*` route invoked by `frontend/src/api/client.ts`, `LiveDemoConsol
 | **Sector Settings** | `SectorPackSelector` + vocabulary view | `GET/PUT /api/v2/tenant/sector-profile` | Preview packs (`HEALTHCARE`, `SOFTWARE_IT`, `ACCOUNTING`, `FINANCE`) disabled in UI and refused `403` on HTTP route | PASS | `frontend/tests/sector-pack.test.tsx`, `backend/tools/test-super-admin.ts`, `tests/e2e/tenant-admin.spec.ts` (`ok 50`) |
 | **Data Lifecycle** | `Place Hold`, `Release Hold`, `Submit Erasure Request` | `POST /api/v2/legal-holds`, `POST .../release`, `POST /api/v2/lifecycle/rights-requests`, `GET /api/v2/tenant-admin/rights-requests` | Synthetic placeholder retention notice visible; holds & rights requests logged under tenant RLS | PASS | `tests/e2e/tenant-admin.spec.ts` (`ok 50`) |
 | **Own Audit Log & Usage** | `Search Own Audit`, Usage & Connector Freshness view | `GET /api/v2/tenant-admin/audit`, `GET /api/v2/tenant-admin/usage` | Strictly own-tenant audit & usage summary; WCAG 2.1 AA Axe 0 serious/critical violations | PASS | `backend/tools/test-admin-matrix.ts`, `tests/e2e/tenant-admin.spec.ts` (`ok 50`), `tests/a11y/pages.spec.ts` (`ok 10`) |
+
+### F. Additional 58-Screen Coverage Rows (`0096`–`0107`)
+
+| Screen # | Screen | Controls / Views | API call | Playwright + Axe Evidence |
+| :---: | :--- | :--- | :--- | :--- |
+| 3 | Email verification | Standalone verify & resend (`/auth/verify`) | `POST /api/v2/public/email-verification/confirm`, `/resend` | `tests/e2e/auth-recovery-and-inquiries.spec.ts:11`, `tests/e2e/registration-onboarding.spec.ts:13` |
+| 4 | Tenant selection | Workspace chooser (`/select-tenant`) | `GET /api/v2/auth/tenants`, `POST /api/v2/auth/select-tenant` | `tests/e2e/screens-coverage.spec.ts:27` |
+| 5 | Access denied | Safe access-denied screen (`/access-denied`) | `GET /api/v2/me` | `tests/e2e/auth-lifecycle.spec.ts:101` |
+| 6 | Session expired | Refresh / Re-Sign-In / End All Sessions (`/#session-expired`) | `POST /api/v2/auth/session/refresh`, `/logout` | `tests/e2e/screens-coverage.spec.ts:27` |
+| 8 | Notifications | `NotificationCenter` inbox & preferences | `GET /api/v2/notifications`, `POST .../read`, `GET/PUT /api/v2/account/notification-preferences` | `tests/e2e/screens-coverage.spec.ts:41` |
+| 9 | Overview (Dashboard) | `DashboardTab` freshness, audit & workspace tiles | `GET /api/v2/tenants/current`, `/connections`, `/audit-events`, `/api/health` | `tests/e2e/pilot-oidc.spec.ts:53`, `tests/a11y/pages.spec.ts:30` |
+| 30 | Onboarding | 8-step guided onboarding wizard | `GET/POST /api/v2/tenant-admin/onboarding*` | `tests/e2e/registration-onboarding.spec.ts:13` |
+| 38 | Audit Export Jobs | `Queue Async Export Job` + Export History `DataTable` | `POST /api/v2/exports` (`202` async), `GET /api/v2/exports`, `/download-link`, `/download` | `tests/e2e/screens-coverage.spec.ts:96` |
+| 39 | Account & Sessions | Tenant Display Time Zone (`en-GB`) & active sessions | `PUT /api/v2/tenant-admin/timezone`, `GET /api/v2/account/sessions` | `tests/e2e/screens-coverage.spec.ts:56` |
+| 40 | Offboarding | Tenant offboarding request panel (legal-hold aware) | `GET/POST /api/v2/tenant-admin/offboarding*` | `tests/e2e/screens-coverage.spec.ts:56` |
+| 43 | Access requests | Super Admin Access Request Queue | `GET/POST /api/v2/admin/access-requests*` | `tests/e2e/registration-onboarding.spec.ts:13` |
+| 44 | Public inquiries | Super Admin Public Inquiry Queue | `GET/PATCH /api/v2/admin/inquiries*` | `tests/e2e/auth-recovery-and-inquiries.spec.ts:45` |
+| 54 | 30-Day Simulation | `Simulation30dPanel` inside `LiveDemoConsole` (dev only) | Phases 0–8 live HTTP runner | `tests/e2e/screens-coverage.spec.ts:74` |
+| 55 | Demo data management | `DemoDataManagementPanel` inside `LiveDemoConsole` (dev only) | Session reset, RLS probe, `POST /api/v2/outbox/drain` | `tests/e2e/screens-coverage.spec.ts:74` |
+| 57–58 | API Reference & Help Docs | Glossary, "What We Never Collect", OpenAPI 3.1 viewer | `GET /api/openapi.json` | `tests/e2e/screens-coverage.spec.ts:87`, `tests/a11y/pages.spec.ts:30` |
 
 ---
 

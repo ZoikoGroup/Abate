@@ -2277,6 +2277,7 @@ export const openApiSpec = {
         ],
         responses: {
           "201": { description: "Export artifact metadata with SHA-256 and manifestHash" },
+          "202": { description: "Async export job queued (when request body sets async=true)" },
           "400": { description: "Validation error or missing Idempotency-Key" },
           "403": { description: "Forbidden" }
         }

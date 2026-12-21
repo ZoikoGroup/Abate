@@ -2,7 +2,7 @@
 // Stage 10, Screens 51–52 — Immutable Platform Audit Log & Read-Only Release Dossier Evidence.
 import type { FormEvent } from "react";
 import type { AdminPlatformAuditEvent } from "../../../api/client";
-import { Badge, StateView } from "../../ui";
+import { Badge, DataTable, StateView, type DataTableColumn } from "../../ui";
 
 export interface SuperAdminAuditPanelProps {
   auditEvents: AdminPlatformAuditEvent[];
@@ -52,32 +52,58 @@ export function SuperAdminAuditPanel({
         </pre>
       )}
 
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th scope="col">Time</th>
-            <th scope="col">Operator</th>
-            <th scope="col">Approver</th>
-            <th scope="col">Action</th>
-            <th scope="col">Target</th>
-            <th scope="col">Reason</th>
-            <th scope="col">Request ID</th>
-          </tr>
-        </thead>
-        <tbody>
-          {auditEvents.map((a) => (
-            <tr key={a.id}>
-              <td>{formatDate(a.occurred_at)}</td>
-              <td>{a.operator}</td>
-              <td>{a.approver || "—"}</td>
-              <td><code>{a.action}</code></td>
-              <td className="monospace-badge">{a.target_type}: {a.target_id.slice(0, 18)}</td>
-              <td>{a.reason || "—"}</td>
-              <td className="monospace-badge">{a.request_id || "—"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <DataTable
+        caption="Immutable Platform Audit Log"
+        rows={auditEvents}
+        getRowKey={(a) => String(a.id)}
+        state={auditEvents.length === 0 ? { kind: "empty", reason: "No matching platform audit events." } : { kind: "ok" }}
+        defaultSortKey="occurred_at"
+        defaultSortDir="desc"
+        columns={[
+          {
+            key: "occurred_at",
+            header: "Time",
+            sortValue: (a) => Date.parse(a.occurred_at) || 0,
+            render: (a) => <>{formatDate(a.occurred_at)}</>
+          },
+          {
+            key: "operator",
+            header: "Operator",
+            sortValue: (a) => a.operator,
+            render: (a) => <>{a.operator}</>
+          },
+          {
+            key: "approver",
+            header: "Approver",
+            sortValue: (a) => a.approver || "",
+            render: (a) => <>{a.approver || "—"}</>
+          },
+          {
+            key: "action",
+            header: "Action",
+            sortValue: (a) => a.action,
+            render: (a) => <code>{a.action}</code>
+          },
+          {
+            key: "target",
+            header: "Target",
+            className: "monospace-badge",
+            sortValue: (a) => `${a.target_type}:${a.target_id}`,
+            render: (a) => <>{a.target_type}: {a.target_id.slice(0, 18)}</>
+          },
+          {
+            key: "reason",
+            header: "Reason",
+            render: (a) => <>{a.reason || "—"}</>
+          },
+          {
+            key: "request_id",
+            header: "Request ID",
+            className: "monospace-badge",
+            render: (a) => <>{a.request_id || "—"}</>
+          }
+        ] as DataTableColumn<AdminPlatformAuditEvent>[]}
+      />
     </section>
   );
 }

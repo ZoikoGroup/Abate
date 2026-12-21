@@ -349,6 +349,8 @@ export function validateRuntimeConfig(cfg: AppConfig, inputEnv: NodeJS.ProcessEn
   const emailProviderEnv = (env.ABATE_EMAIL_PROVIDER || "").trim().toLowerCase();
   if (emailProviderEnv === "console") {
     problems.push("ABATE_EMAIL_PROVIDER=console is prohibited in staging and production; configure SMTP or HTTP email API");
+  } else if (emailProviderEnv && !["smtp", "http", "disabled"].includes(emailProviderEnv)) {
+    problems.push(`ABATE_EMAIL_PROVIDER='${emailProviderEnv}' is unsupported in staging and production; use smtp, http, or disabled`);
   }
   if (emailProviderEnv === "http" && (!(env.EMAIL_API_URL || "").trim() || !(env.EMAIL_API_KEY || "").trim())) {
     problems.push("ABATE_EMAIL_PROVIDER=http requires EMAIL_API_URL and EMAIL_API_KEY");

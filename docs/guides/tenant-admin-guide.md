@@ -27,10 +27,11 @@ The **Tenant Admin** workspace (`/app/settings/users`) is strictly isolated to y
 
 ---
 
-## 4. Own Audit Trail & Signed Data Exports
+## 4. Own Audit Trail, Notifications & Signed Data Exports
 - Use **Append-Only Audit Trail** (`/app/settings/audit-log`) to filter by `command`, `actor`, `result`, and date range (`from` / `to`) with cursor pagination.
-- Click **Export Signed Audit Bundle** (or **Download Signed** on any stored package in **Audit Verifier & Merkle**) to generate a content-addressed, Merkle-verified `abate.evidence.v1` JSON bundle and download it via a short-lived HMAC-signed link (300s TTL, bound to your tenant).
+- Click **Export Signed Audit Bundle** (immediate) or **Queue Async Export Job** (`202 Accepted` background job processed by `abate_worker`, tracked in the **Tenant Data Export Jobs** table) — or **Download Signed** on any stored package in **Audit Verifier & Merkle** — to generate a content-addressed, Merkle-verified `abate.evidence.v1` JSON bundle and download it via a short-lived HMAC-signed link (300s TTL, bound to your tenant).
 - Foreign tenants attempting to mint or open another tenant's export link are refused fail-closed (`403`/`404`).
+- Open the **Notifications** bell in the top bar to review privacy-safe operational alerts (`APPROVAL_REQUESTED`, `CONTROL_OVERDUE`, `CONNECTOR_STALE`, `JOB_FAILED` — IDs and deep-links only, zero employee PII) and manage your per-event in-app preferences.
 
 ---
 

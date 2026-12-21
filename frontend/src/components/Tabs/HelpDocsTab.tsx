@@ -215,7 +215,7 @@ export function HelpDocsTab() {
           <span className="badge badge-coral">PROHIBITED BY DESIGN</span>
         </div>
 
-        <div className="table-responsive">
+        <div className="table-responsive" tabIndex={0} role="region" aria-label="Categories of data never collected">
           <table className="data-table">
             <caption className="sr-only">Categories of data Zoiko Abate never collects</caption>
             <thead>
@@ -281,7 +281,7 @@ export function HelpDocsTab() {
         </div>
 
         <StateView state={apiViewState}>
-          <div className="table-responsive">
+          <div className="table-responsive" tabIndex={0} role="region" aria-label="OpenAPI Operations Table">
             <table className="data-table">
               <caption className="sr-only">Zoiko Abate API Reference</caption>
               <thead>

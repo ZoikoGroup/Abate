@@ -20,7 +20,7 @@ Platform administration runs in an isolated shell (`SuperAdminConsole`) backed b
 ## 3. Background Worker, Scheduled Jobs & Safe Errors
 - Inspect `GET /api/v2/ops/jobs` (or **Operations & Support**) to monitor:
   - Outbox queue depth, oldest pending lag (`ms`), and unreplayed dead-letter queue (DLQ).
-  - Lease-locked **Scheduled Background Jobs** (`retention_sweep`, `outbox_prune`, `connector_freshness_check`) with `lastRunAt`, `nextRunAt`, `state`, and safe `errorCode` + `requestId` references only (never raw stack traces or tenant payloads).
+  - Lease-locked **Scheduled Background Jobs** (`retention_sweep`, `outbox_prune`, `connector_freshness_check`, `rate_limit_prune`, `token_and_session_cleanup`) with `lastRunAt`, `nextRunAt`, `state`, and safe `errorCode` + `requestId` references only (never raw stack traces or tenant payloads), plus background tenant export draining.
 - Replaying a dead-lettered event requires a support credential and an explicit operator approval reason (`POST /api/v2/ops/dead-letters/:id/replay`).
 
 ---

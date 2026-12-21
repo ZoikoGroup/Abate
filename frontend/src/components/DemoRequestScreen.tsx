@@ -2,6 +2,7 @@
 // Sales-led pilot demo intake form with explicit consent and no-employee-data attestation.
 import { useState, type FormEvent } from "react";
 import { submitDemoRequest, ApiError, type DemoRequestReceipt } from "../api/client";
+import { formatTenantDateTime } from "../utils/datetime";
 
 interface DemoRequestScreenProps {
   onBackToSignIn: () => void;
@@ -96,7 +97,7 @@ export function DemoRequestScreen({ onBackToSignIn }: DemoRequestScreenProps) {
           <div className="success-banner" role="status" style={{ display: "grid", gap: "0.5rem" }}>
             <strong>Demo Request Recorded ({receipt.status})</strong>
             <div>Reference ID: <code>{receipt.id}</code></div>
-            <div>Submitted: {new Date(receipt.createdAt).toLocaleString()}</div>
+            <div>Submitted: {formatTenantDateTime(receipt.createdAt)}</div>
             <div>{receipt.message}</div>
           </div>
         ) : (

@@ -1,6 +1,7 @@
 // frontend/src/components/CorrectionBanner.tsx
 // Zoiko Abate Shared Component - Phase Build Guide Section F.6
 import React from "react";
+import { formatTenantDateTime } from "../utils/datetime";
 
 export interface CorrectionBannerProps {
   revisionNumber: number;
@@ -56,7 +57,7 @@ export const CorrectionBanner: React.FC<CorrectionBannerProps> = ({
           <strong style={{ color: "#2B1B38" }}>Correction Notice (Append-Only Ledger)</strong>
         </div>
         <div>
-          A correction was made after <strong>{new Date(supersededAt).toLocaleString()}</strong>. This result may be out of date; prior records remain preserved in the immutable audit log and are never overwritten.
+          A correction was made after <strong>{formatTenantDateTime(supersededAt)}</strong>. This result may be out of date; prior records remain preserved in the immutable audit log and are never overwritten.
         </div>
         {reason && (
           <div style={{ marginTop: "0.25rem", fontStyle: "italic", opacity: 0.9 }}>

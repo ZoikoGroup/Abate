@@ -437,13 +437,17 @@ export interface TenantExportArtifact {
 export async function createTenantExport(
   token: string,
   exportType: "AUDIT_LOG" | "EVIDENCE_PACKAGE",
-  packageId?: string
+  packageId?: string,
+  opts?: { async?: boolean }
 ): Promise<TenantExportArtifact> {
+  const payload: Record<string, unknown> = { exportType };
+  if (packageId) payload.packageId = packageId;
+  if (opts?.async) payload.async = true;
   return api<TenantExportArtifact>("/api/v2/exports", {
     method: "POST",
     token,
     idempotencyKey: `export-${crypto.randomUUID()}`,
-    body: JSON.stringify(packageId ? { exportType, packageId } : { exportType })
+    body: JSON.stringify(payload)
   });
 }
 

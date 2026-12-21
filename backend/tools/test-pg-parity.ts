@@ -847,6 +847,81 @@ async function main() {
     }
   });
 
+  await check("Migrations 0100/0101/0107: notification & tenant_export_artifact FORCE RLS + abate_worker token_and_session_cleanup least-privilege", async () => {
+    const { runTokenAndSessionCleanup } = await import("../src/worker/scheduler.js");
+
+    // 1. abate_platform_admin cannot query notification or tenant_export_artifact (zero tenant business data)
+    const pa = await platformAdminPool!.connect();
+    try {
+      for (const tbl of ["notification", "tenant_export_artifact"]) {
+        await assert.rejects(
+          () => pa.query(`SELECT count(*) FROM ${tbl}`),
+          /permission denied/i,
+          `abate_platform_admin must not read ${tbl}`
+        );
+      }
+    } finally {
+      pa.release();
+    }
+
+    // 2. abate_worker cannot read sensitive columns (subject, token_hash) on auth_session / email_verification_token (0107)
+    const wk = await workerPool!.connect();
+    try {
+      await assert.rejects(
+        () => wk.query("SELECT subject FROM auth_session LIMIT 1"),
+        /permission denied/i,
+        "abate_worker must not read auth_session.subject"
+      );
+      await assert.rejects(
+        () => wk.query("SELECT token_hash FROM email_verification_token LIMIT 1"),
+        /permission denied/i,
+        "abate_worker must not read email_verification_token.token_hash"
+      );
+    } finally {
+      wk.release();
+    }
+
+    // 3. notification FORCE RLS isolates Tenant A from Tenant B
+    const notifId = crypto.randomUUID();
+    const principalA = await withTenant(tenantA, async (tx) => {
+      const pRes = await tx.q("SELECT id FROM principal WHERE tenant_id = $1 ORDER BY id ASC LIMIT 1", [tenantA]);
+      assert.ok(pRes.rows.length > 0, "Expected seeded principal for tenantA");
+      const pid = String(pRes.rows[0].id);
+      await tx.q(
+        `INSERT INTO notification (id, tenant_id, recipient_principal_id, event_type, severity, title, body)
+         VALUES ($1, $2, $3, 'APPROVAL_REQUESTED', 'INFO', 'Parity check', 'Control parity check')`,
+        [notifId, tenantA, pid]
+      );
+      return pid;
+    });
+    const seenByB = await withTenant(tenantB, async (tx) => {
+      const res = await tx.q("SELECT id FROM notification WHERE id = $1", [notifId]);
+      return res.rows.length;
+    });
+    assert.strictEqual(seenByB, 0, "Tenant B must see 0 rows of Tenant A notifications under FORCE RLS");
+
+    // 4. token_and_session_cleanup prunes expired auth_session while preserving active sessions
+    const expiredSessId = crypto.randomUUID();
+    const activeSessId = crypto.randomUUID();
+    await withTenant(tenantA, async (tx) => {
+      await tx.q(
+        `INSERT INTO auth_session (id, tenant_id, principal_id, subject, role, auth_method, idle_expires_at, absolute_expires_at)
+         VALUES ($1, $2, $3, 'parity-expired', 'VIEWER', 'dev', now() - interval '48 hours', now() - interval '48 hours'),
+                ($4, $2, $3, 'parity-active', 'VIEWER', 'dev', now() + interval '24 hours', now() + interval '48 hours')`,
+        [expiredSessId, tenantA, principalA, activeSessId]
+      );
+    });
+    const cleaned = await runTokenAndSessionCleanup();
+    assert.ok(cleaned.prunedSessions >= 1, "Expected expired session to be pruned by abate_worker");
+    await withTenant(tenantA, async (tx) => {
+      const expRow = await tx.q("SELECT id FROM auth_session WHERE id = $1", [expiredSessId]);
+      const actRow = await tx.q("SELECT id FROM auth_session WHERE id = $1", [activeSessId]);
+      assert.strictEqual(expRow.rows.length, 0, "Expired session must be deleted");
+      assert.strictEqual(actRow.rows.length, 1, "Active session must remain invisible to worker prune");
+      await tx.q("UPDATE auth_session SET revoked_at = now(), revoked_reason = 'PARITY_CLEANUP' WHERE id = $1", [activeSessId]);
+    });
+  });
+
   console.log(`\n\x1b[32m✔ Live PostgreSQL Parity & Role Isolation Suite PASSED (${passed} checks).\x1b[0m\n`);
   process.exit(0);
 }

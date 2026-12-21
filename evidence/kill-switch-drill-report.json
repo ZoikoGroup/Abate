@@ -1,6 +1,6 @@
 {
   "schema": "abate.kill-switch-drill.v1",
-  "executedAt": "2026-12-18T06:32:38.614Z",
+  "executedAt": "2026-12-21T09:14:35.029Z",
   "operator": "ops-killswitch-drill",
   "environmentLabel": "local-workstation",
   "evidenceClassification": "UNCLASSIFIED_LOCAL_PG",
@@ -30,13 +30,13 @@
     },
     {
       "scope": "pack:legal-uk-sra",
-      "testedPath": "GET /api/v2/policy/resolution + resolveTenantCoverage",
+      "testedPath": "GET /api/v2/policy/resolution + resolveTenantCoverage + GET /api/v2/sector/rules",
       "unaffectedPath": "GET /api/v2/connections",
       "blockedStatus": 503,
       "unaffectedStatus": 200,
       "restored": true,
       "passed": true,
-      "detail": "legal-uk-sra marked restricted & NOT_COVERED while connections read stayed 200"
+      "detail": "legal-uk-sra marked restricted & NOT_COVERED and sector rules returned 503 while connections read stayed 200"
     },
     {
       "scope": "all_ai",
