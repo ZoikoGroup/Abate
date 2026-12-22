@@ -235,8 +235,8 @@ async function main() {
     if (pgLive) {
       await withTenant(tenantA, async (tx) => {
         await tx.q(
-          `INSERT INTO legal_hold (id, tenant_id, matter_ref, reason, placed_by, scope_connection_id, placed_at, released_at)
-           VALUES ($1, $2, 'S3-PURGE-HOLD', 'Verify legal hold blocks S3 export purge', $3, NULL, now(), NULL)`,
+          `INSERT INTO legal_hold (id, tenant_id, data_category, matter_ref, reason, placed_by, scope_connection_id, placed_at, released_at)
+           VALUES ($1, $2, 'WORK_FACT', 'S3-PURGE-HOLD', 'Verify legal hold blocks S3 export purge', $3, NULL, now(), NULL)`,
           [holdId, tenantA, principalA]
         );
       });
@@ -256,7 +256,10 @@ async function main() {
 
     if (pgLive) {
       await withTenant(tenantA, async (tx) => {
-        await tx.q("UPDATE legal_hold SET released_at = now() WHERE tenant_id = $1 AND id = $2", [tenantA, holdId]);
+        await tx.q(
+          "UPDATE legal_hold SET released_at = now(), released_by = $3, release_reason = 'S3 purge test release' WHERE tenant_id = $1 AND id = $2",
+          [tenantA, holdId, principalA]
+        );
       });
     } else {
       memDb.legalHolds.delete(holdId);

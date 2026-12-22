@@ -278,14 +278,12 @@ jobs:
           OBJECT_STORE_SECRET_KEY: minioadmin_dev_only
         run: |
           set -euo pipefail
-          mkdir -p /tmp/abate-ci-s3-data
-          trap 'docker rm -f abate-ci-s3 >/dev/null 2>&1 || true; rm -rf /tmp/abate-ci-s3-data' EXIT
+          trap 'docker rm -f abate-ci-s3 >/dev/null 2>&1 || true' EXIT
           docker run -d --rm --name abate-ci-s3 \
             -p 127.0.0.1:9000:9000 \
-            -v /tmp/abate-ci-s3-data:/data \
             -e ROOT_ACCESS_KEY=minioadmin \
             -e ROOT_SECRET_KEY=minioadmin_dev_only \
-            versity/versitygw:latest --port :9000 posix /data
+            versity/versitygw:latest --port :9000 posix /tmp
           for i in $(seq 1 30); do
             if curl -sS -o /dev/null http://127.0.0.1:9000/ 2>/dev/null; then
               break
