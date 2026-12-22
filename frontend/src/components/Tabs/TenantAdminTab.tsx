@@ -273,7 +273,13 @@ export function TenantAdminTab({
       applyAll(data);
     } catch (err: unknown) {
       if (err instanceof ApiError) {
-        if (err.status === 401 || err.status === 403) {
+        if (err.status === 401 && /mfa|multi-factor/i.test(err.message)) {
+          setViewState({
+            kind: "failed",
+            requestId: err.requestId,
+            message: "Multi-factor authentication (MFA) is required for Tenant Admin access. Sign out and re-authenticate with MFA through your identity provider."
+          });
+        } else if (err.status === 401 || err.status === 403) {
           setViewState({ kind: "unauthorized" });
         } else {
           setViewState({ kind: "failed", requestId: err.requestId, message: err.message });
@@ -294,7 +300,13 @@ export function TenantAdminTab({
       .catch((err: unknown) => {
         if (cancelled) return;
         if (err instanceof ApiError) {
-          if (err.status === 401 || err.status === 403) {
+          if (err.status === 401 && /mfa|multi-factor/i.test(err.message)) {
+            setViewState({
+              kind: "failed",
+              requestId: err.requestId,
+              message: "Multi-factor authentication (MFA) is required for Tenant Admin access. Sign out and re-authenticate with MFA through your identity provider."
+            });
+          } else if (err.status === 401 || err.status === 403) {
             setViewState({ kind: "unauthorized" });
           } else {
             setViewState({ kind: "failed", requestId: err.requestId, message: err.message });

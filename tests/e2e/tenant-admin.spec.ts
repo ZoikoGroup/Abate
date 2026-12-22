@@ -30,8 +30,8 @@ test.describe("Tenant Admin Workspace E2E & Accessibility", () => {
     await roleSelect.selectOption("EMPLOYER_ADMIN");
     expect((await tokPromise).status()).toBe(200);
 
-    // Open Tenant Admin tab
-    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Tenant Admin", exact: true }).click();
+    // Open Users & Roles tab
+    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Users & Roles", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Tenant Admin Console/i })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/TENANT ISOLATED \(FORCE RLS\)/i)).toBeVisible();
 

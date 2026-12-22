@@ -10,3 +10,4 @@ export { SearchInput, type SearchInputProps } from "./SearchInput";
 export { WorkspaceStrip, type WorkspaceStripProps } from "./WorkspaceStrip";
 export { DataTable, type DataTableColumn, type DataTableProps, type SortDirection } from "../DataTable";
 export { StateView, type ViewState } from "../StateView";
+export * from "./Icons";

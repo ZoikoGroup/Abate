@@ -11,7 +11,7 @@ test.describe("Phase 2 Ingestion & Connection Lifecycle E2E", () => {
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
 
-    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Ingestion & Work Ledger (Phase 2)", exact: true }).click();
+    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Connections", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: /Ingestion & Work-State Ledger/i })
     ).toBeVisible({ timeout: 10_000 });

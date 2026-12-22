@@ -8,30 +8,30 @@ import { SearchInput } from "./SearchInput";
 
 interface TabMeta {
   tab: SidebarTabKey;
-  navKey: string;
+  navKeys: readonly string[];
   group: "Workspace" | "Administration";
   label: string;
   keywords: string;
 }
 
 const TAB_CATALOG: readonly TabMeta[] = [
-  { tab: "dashboard", navKey: "DASHBOARD", group: "Workspace", label: "Overview", keywords: "dashboard home summary" },
-  { tab: "organizations", navKey: "ORGANIZATIONS", group: "Workspace", label: "Organizations", keywords: "org teams units hierarchy" },
-  { tab: "ingestion", navKey: "INGESTION", group: "Workspace", label: "Connections & Work Ledger", keywords: "connectors sync receipts facts ingestion" },
-  { tab: "analytics", navKey: "COHORT_ANALYTICS", group: "Workspace", label: "Analytics & Privacy Release", keywords: "metrics cohort release privacy csv" },
-  { tab: "hazards", navKey: "HAZARD_CONTROL", group: "Workspace", label: "Hazards & Controls", keywords: "risk causes approval verification intervention" },
-  { tab: "verifier", navKey: "VERIFIER", group: "Workspace", label: "Evidence & Verifier", keywords: "merkle package hash audit verifier" },
-  { tab: "ai", navKey: "BOUNDED_AI", group: "Workspace", label: "AI Assistant", keywords: "bounded ai proposals actions kill switch" },
-  { tab: "outcomes", navKey: "OUTCOMES", group: "Workspace", label: "Outcomes & AI Change", keywords: "plane b work design assessment" },
-  { tab: "sector", navKey: "SECTOR_PACK", group: "Workspace", label: "Policy & Sector", keywords: "sector pack consultation" },
-  { tab: "tenant_admin", navKey: "TENANT_ADMIN", group: "Administration", label: "Tenant Administration", keywords: "users roles invites onboarding usage sessions offboarding" },
-  { tab: "retention", navKey: "RETENTION", group: "Administration", label: "Data Lifecycle & Holds", keywords: "retention erasure rights requests" },
-  { tab: "audit", navKey: "AUDIT", group: "Administration", label: "Audit Log", keywords: "events trail history" },
-  { tab: "operations", navKey: "OPS", group: "Administration", label: "Operations & Support", keywords: "slo health jobs alerts dossier diagnostics" },
-  { tab: "isolation", navKey: "ISOLATION", group: "Administration", label: "Tenant Isolation", keywords: "rls security boundary" },
-  { tab: "outbox", navKey: "OUTBOX", group: "Administration", label: "Transactional Outbox", keywords: "worker queue events drain" },
-  { tab: "constitutional", navKey: "CONSTITUTIONAL", group: "Administration", label: "System Invariants", keywords: "invariants contract" },
-  { tab: "help", navKey: "HELP_DOCS", group: "Administration", label: "Help & API Reference", keywords: "glossary docs openapi never collect" }
+  { tab: "dashboard", navKeys: ["DASHBOARD"], group: "Workspace", label: "Overview", keywords: "dashboard home summary overview" },
+  { tab: "organizations", navKeys: ["ORGANIZATIONS"], group: "Workspace", label: "Organizations", keywords: "org teams units hierarchy memberships" },
+  { tab: "ingestion", navKeys: ["INGESTION"], group: "Workspace", label: "Connections", keywords: "connectors sync receipts facts ingestion work ledger" },
+  { tab: "analytics", navKeys: ["COHORT_ANALYTICS"], group: "Workspace", label: "Analytics & Privacy Release", keywords: "metrics cohort release privacy csv analytics" },
+  { tab: "hazards", navKeys: ["HAZARD_CONTROL"], group: "Workspace", label: "Hazards & Controls", keywords: "risk causes approval verification intervention controls" },
+  { tab: "verifier", navKeys: ["VERIFIER"], group: "Workspace", label: "Evidence", keywords: "merkle package hash audit verifier evidence" },
+  { tab: "ai", navKeys: ["BOUNDED_AI"], group: "Workspace", label: "AI Assistant", keywords: "bounded ai proposals actions kill switch assistant" },
+  { tab: "outcomes", navKeys: ["OUTCOMES"], group: "Workspace", label: "Outcomes & AI Change", keywords: "plane b work design assessment outcomes" },
+  { tab: "tenant_admin", navKeys: ["TENANT_ADMIN"], group: "Administration", label: "Users & Roles", keywords: "users roles invites onboarding usage sessions offboarding tenant admin" },
+  { tab: "retention", navKeys: ["RETENTION"], group: "Administration", label: "Data Lifecycle", keywords: "retention erasure rights requests legal holds lifecycle" },
+  { tab: "sector", navKeys: ["POLICY_SECTOR", "SECTOR_PACK", "LEGAL_PRACTICE"], group: "Administration", label: "Policy & Sector", keywords: "policy sector pack jurisdiction consultation entitlements" },
+  { tab: "audit", navKeys: ["AUDIT"], group: "Administration", label: "Audit Log", keywords: "events trail history exports audit" },
+  { tab: "operations", navKeys: ["OPS"], group: "Administration", label: "Operations & Support", keywords: "slo health jobs alerts dossier diagnostics" },
+  { tab: "isolation", navKeys: ["ISOLATION"], group: "Administration", label: "Tenant Isolation Lab", keywords: "rls security boundary" },
+  { tab: "outbox", navKeys: ["OUTBOX"], group: "Administration", label: "Transactional Outbox", keywords: "worker queue events drain" },
+  { tab: "constitutional", navKeys: ["CONSTITUTIONAL"], group: "Administration", label: "System Invariants", keywords: "invariants contract" },
+  { tab: "help", navKeys: ["HELP_DOCS"], group: "Administration", label: "Help & API Docs", keywords: "glossary docs openapi never collect" }
 ];
 
 export interface WorkspaceStripProps {
@@ -42,6 +42,7 @@ export interface WorkspaceStripProps {
   sectorLabel?: string;
   tenantName?: string;
   onSelectTab: (tab: SidebarTabKey) => void;
+  embeddedInHeader?: boolean;
 }
 
 export function WorkspaceStrip({
@@ -51,7 +52,8 @@ export function WorkspaceStrip({
   sectorPackActive,
   sectorLabel,
   tenantName,
-  onSelectTab
+  onSelectTab,
+  embeddedInHeader = false
 }: WorkspaceStripProps) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -60,11 +62,12 @@ export function WorkspaceStrip({
     if (!allowedNav || allowedNav.length === 0) return [];
     return TAB_CATALOG.filter((entry) => {
       if ((entry.tab === "isolation" || entry.tab === "outbox") && !devTokenEnabled) return false;
-      if (entry.tab === "sector") {
-        return sectorPackActive && allowedNav.includes("SECTOR_PACK");
-      }
-      return allowedNav.includes(entry.navKey);
-    }).map((entry) => (entry.tab === "sector" && sectorLabel ? { ...entry, label: sectorLabel } : entry));
+      return entry.navKeys.some((k) => allowedNav.includes(k));
+    }).map((entry) =>
+      entry.tab === "sector" && sectorPackActive && sectorLabel
+        ? { ...entry, keywords: `${entry.keywords} ${sectorLabel.toLowerCase()}` }
+        : entry
+    );
   }, [allowedNav, devTokenEnabled, sectorPackActive, sectorLabel]);
 
   const currentMeta = allowedEntries.find((e) => e.tab === activeTab) || TAB_CATALOG.find((e) => e.tab === activeTab);
@@ -99,7 +102,10 @@ export function WorkspaceStrip({
   };
 
   return (
-    <div className="ds-workspace-strip" data-testid="workspace-strip">
+    <div
+      className={`ds-workspace-strip${embeddedInHeader ? " ds-workspace-strip--header" : ""}`}
+      data-testid="workspace-strip"
+    >
       <Breadcrumbs items={breadcrumbs} />
       {allowedEntries.length > 0 && (
         <div className="ds-quickjump">
@@ -110,7 +116,7 @@ export function WorkspaceStrip({
               setQuery(next);
               setOpen(true);
             }}
-            placeholder="Jump to view..."
+            placeholder="Search or jump to view..."
             ariaLabel="Jump to workspace view"
             onFocus={() => setOpen(true)}
             onBlur={() => {

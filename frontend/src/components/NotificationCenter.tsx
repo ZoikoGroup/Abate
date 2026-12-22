@@ -1,5 +1,5 @@
 // frontend/src/components/NotificationCenter.tsx
-// Accessible Notification Bell, Unread Badge, Drawer, and Preferences Panel (Item 5).
+// Accessible Notification Bell, Unread Badge, Drawer, and Preferences Panel.
 // Notifications carry IDs and links only — zero personal data or below-floor counts.
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -12,6 +12,7 @@ import {
   type NotificationPreferenceItem
 } from "../api/client";
 import { formatTenantDateTime } from "../utils/datetime";
+import { BellIcon, XIcon } from "./ui/Icons";
 
 interface NotificationCenterProps {
   token: string | null;
@@ -121,40 +122,28 @@ export function NotificationCenter({
   if (!token) return null;
 
   return (
-    <div style={{ position: "relative", display: "inline-block" }}>
+    <div className="notification-center">
       <button
         type="button"
-        className="btn btn-secondary btn-sm"
+        className="header-icon-btn"
         onClick={handleToggleOpen}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : "Notifications"}
       >
-        🔔 {unreadCount > 0 ? `(${unreadCount})` : ""}
+        <BellIcon size={17} />
+        {unreadCount > 0 && <span className="notification-badge">{unreadCount}</span>}
       </button>
 
       {open && (
         <div
           role="dialog"
           aria-label="Notification Centre"
-          style={{
-            position: "absolute",
-            right: 0,
-            top: "calc(100% + 6px)",
-            width: "340px",
-            maxWidth: "90vw",
-            background: "#FFFFFF",
-            color: "#1E293B",
-            border: "1px solid #CBD5E1",
-            borderRadius: "8px",
-            boxShadow: "0 10px 25px rgba(15, 23, 42, 0.18)",
-            zIndex: 1000,
-            padding: "0.75rem"
-          }}
+          className="header-popover notification-popover"
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
-            <strong style={{ fontSize: "0.9rem" }}>Notifications</strong>
-            <div style={{ display: "flex", gap: "0.35rem" }}>
+          <div className="header-popover-top">
+            <strong className="header-popover-title">Notifications</strong>
+            <div className="header-popover-tabs">
               <button
                 type="button"
                 className={`btn btn-sm ${view === "inbox" ? "btn-primary" : "btn-secondary"}`}
@@ -171,11 +160,11 @@ export function NotificationCenter({
               </button>
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="header-icon-btn"
                 onClick={() => setOpen(false)}
                 aria-label="Close notifications"
               >
-                ✕
+                <XIcon size={15} />
               </button>
             </div>
           </div>
@@ -199,23 +188,18 @@ export function NotificationCenter({
                   No notifications yet. Operational alerts carry IDs and links only.
                 </p>
               ) : (
-                <ul style={{ listStyle: "none", margin: 0, padding: 0, maxHeight: "280px", overflowY: "auto", display: "grid", gap: "0.5rem" }}>
+                <ul className="notification-list">
                   {items.map((n) => (
                     <li
                       key={n.id}
-                      style={{
-                        padding: "0.5rem",
-                        borderRadius: "6px",
-                        border: "1px solid #E2E8F0",
-                        background: n.readAt ? "#FFFFFF" : "#F8FAFC"
-                      }}
+                      className={`notification-item${n.readAt ? "" : " notification-item--unread"}`}
                     >
-                      <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", alignItems: "center" }}>
-                        <strong style={{ fontSize: "0.82rem" }}>{n.title}</strong>
-                        <span className="badge badge-dark">{n.severity}</span>
+                      <div className="notification-item-head">
+                        <strong>{n.title}</strong>
+                        <span className="ds-badge ds-badge--aubergine">{n.severity}</span>
                       </div>
-                      <p style={{ margin: "0.25rem 0", fontSize: "0.8rem" }}>{n.body}</p>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.75rem", color: "#64748B" }}>
+                      <p className="notification-item-body">{n.body}</p>
+                      <div className="notification-item-foot">
                         <span>{formatTenantDateTime(n.createdAt, displayTimezone)}</span>
                         <div style={{ display: "flex", gap: "0.35rem" }}>
                           {n.actionPath && onNavigatePath && (
@@ -250,22 +234,34 @@ export function NotificationCenter({
           ) : (
             <div style={{ display: "grid", gap: "0.5rem" }}>
               <p className="text-xs text-muted" style={{ margin: 0 }}>
-                Choose which operational events appear in your in-app Notification Centre.
+                Configure in-app operational alert subscriptions for your principal account.
               </p>
-              {prefs.map((p) => (
-                <label
-                  key={p.eventType}
-                  style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.85rem", padding: "0.35rem 0" }}
-                >
-                  <span>{EVENT_LABELS[p.eventType]}</span>
-                  <input
-                    type="checkbox"
-                    checked={p.inAppEnabled}
-                    disabled={busy}
-                    onChange={(e) => void handleTogglePref(p.eventType, e.target.checked)}
-                  />
-                </label>
-              ))}
+              {(["APPROVAL_REQUESTED", "CONTROL_OVERDUE", "CONNECTOR_STALE", "JOB_FAILED"] as const).map((ev) => {
+                const match = prefs.find((p) => p.eventType === ev);
+                const enabled = match ? match.inAppEnabled : true;
+                return (
+                  <label
+                    key={ev}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      fontSize: "0.82rem",
+                      padding: "0.4rem 0.5rem",
+                      border: "1px solid var(--ds-ivory-200)",
+                      borderRadius: "6px"
+                    }}
+                  >
+                    <span>{EVENT_LABELS[ev]}</span>
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      disabled={busy}
+                      onChange={(e) => void handleTogglePref(ev, e.target.checked)}
+                    />
+                  </label>
+                );
+              })}
             </div>
           )}
         </div>

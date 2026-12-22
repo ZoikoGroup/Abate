@@ -91,8 +91,8 @@ test.describe("Pilot Request Access, Email Verification, Admin Review & Guided O
     await page.getByRole("button", { name: "Accept Invitation & Sign In" }).click();
     await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
-    // Open Tenant Admin -> Onboarding Wizard
-    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Tenant Admin", exact: true }).click();
+    // Open Users & Roles -> Onboarding Wizard
+    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Users & Roles", exact: true }).click();
     await page.getByRole("tab", { name: "Onboarding Wizard" }).click();
     await expect(page.getByText("INGESTION LOCKED UNTIL COMPLETE", { exact: true })).toBeVisible({ timeout: 10_000 });
 

@@ -12,7 +12,7 @@ services:
     ports:
       - "5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -21,21 +21,20 @@ services:
       - ./backend/db/init:/docker-entrypoint-initdb.d:ro
 
   objectstore:
-    image: minio/minio:RELEASE.2024-03-05T04-48-44Z
+    image: versity/versitygw:latest
     container_name: abate-objectstore
     restart: unless-stopped
-    command: server /data --console-address ":9001"
+    command: [ "--port", ":9000", "posix", "/data" ]
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin_dev_only
+      ROOT_ACCESS_KEY: minioadmin
+      ROOT_SECRET_KEY: minioadmin_dev_only
     ports:
       - "9000:9000"
-      - "9001:9001"
     volumes:
       - miniodata:/data
 
   migrator:
-    profiles: ["fullstack"]
+    profiles: [ "fullstack" ]
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -57,11 +56,11 @@ services:
       DATABASE_URL_OPS: postgres://abate_ops:ops_pw@postgres:5432/abate
       DATABASE_URL_PLATFORM_ADMIN: postgres://abate_platform_admin:platform_admin_pw@postgres:5432/abate
       DATABASE_URL_PUBLIC_INTAKE: postgres://abate_public_intake:public_intake_pw@postgres:5432/abate
-    command: ["npm", "run", "migrate"]
+    command: [ "npm", "run", "migrate" ]
     restart: "no"
 
   backend:
-    profiles: ["fullstack"]
+    profiles: [ "fullstack" ]
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -97,14 +96,14 @@ services:
     ports:
       - "5000:5000"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5000/api/health || exit 1"]
+      test: [ "CMD-SHELL", "wget -qO- http://127.0.0.1:5000/api/health || exit 1" ]
       interval: 10s
       timeout: 5s
       retries: 10
     restart: unless-stopped
 
   worker:
-    profiles: ["fullstack"]
+    profiles: [ "fullstack" ]
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -119,17 +118,25 @@ services:
       ABATE_REQUIRE_PG: "1"
       DATABASE_URL_APP: postgres://abate_app:app_pw@postgres:5432/abate
       DATABASE_URL_WORKER: postgres://abate_worker:worker_pw@postgres:5432/abate
+      DATABASE_URL_IDENTITY: postgres://abate_identity:identity_pw@postgres:5432/abate
+      DATABASE_URL_PROTECTED_COMPUTE: postgres://abate_protected_compute:protected_compute_pw@postgres:5432/abate
+      DATABASE_URL_RELEASE_COMPILER: postgres://abate_release_compiler:release_compiler_pw@postgres:5432/abate
+      DATABASE_URL_PERFORMANCE: postgres://abate_performance:performance_pw@postgres:5432/abate
       DATABASE_URL_OPS: postgres://abate_ops:ops_pw@postgres:5432/abate
+      DATABASE_URL_PLATFORM_ADMIN: postgres://abate_platform_admin:platform_admin_pw@postgres:5432/abate
+      DATABASE_URL_PUBLIC_INTAKE: postgres://abate_public_intake:public_intake_pw@postgres:5432/abate
       OBJECT_STORE_ENDPOINT: http://objectstore:9000
       OBJECT_STORE_ACCESS_KEY: minioadmin
       OBJECT_STORE_SECRET_KEY: minioadmin_dev_only
       ABATE_ENABLE_OUTBOX_PRUNE: "1"
+      AUTH_SECRET: compose_dev_auth_secret_key_abate_minimum_32_characters_long
+      SUPPORT_AUTH_SECRET: compose_dev_support_secret_abate_minimum_32_characters_long
       ACTION_GRANT_SECRET: compose_dev_action_grant_secret_abate_minimum_32_chars
-    command: ["npm", "run", "start:worker"]
+    command: [ "npm", "run", "start:worker" ]
     restart: unless-stopped
 
   frontend:
-    profiles: ["fullstack"]
+    profiles: [ "fullstack" ]
     build:
       context: ./frontend
       dockerfile: Dockerfile

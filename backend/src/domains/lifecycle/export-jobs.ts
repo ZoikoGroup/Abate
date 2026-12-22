@@ -199,7 +199,7 @@ export async function createTenantExportInTx(
 
   const objectKey = `t/${args.tenantId}/exports/${bundleSha256}.json`;
   const store = getObjectStore();
-  await putVerified(store, objectKey, bundleStr, "application/json");
+  await putVerified(store, objectKey, bundleStr, bundleSha256);
 
   const record: TenantExportArtifactRecord = {
     id: exportId,
@@ -389,7 +389,7 @@ export async function executeQueuedTenantExport(
           items
         });
         const objectKey = `t/${tenantId}/exports/${bundleSha256}.json`;
-        await putVerified(getObjectStore(), objectKey, bundleStr, "application/json");
+        await putVerified(getObjectStore(), objectKey, bundleStr, bundleSha256);
         rec.objectKey = objectKey;
         rec.sha256 = bundleSha256;
         rec.manifestHash = manifestHash;
@@ -476,7 +476,7 @@ export async function executeQueuedTenantExport(
       });
       const objectKey = `t/${tenantId}/exports/${bundleSha256}.json`;
       const byteSize = Buffer.byteLength(bundleStr, "utf8");
-      await putVerified(getObjectStore(), objectKey, bundleStr, "application/json");
+      await putVerified(getObjectStore(), objectKey, bundleStr, bundleSha256);
       await tx.q(
         `UPDATE tenant_export_artifact
          SET object_key = $3, sha256 = $4, manifest_hash = $5, byte_size = $6, state = 'COMPLETED', error_code = NULL
@@ -578,6 +578,14 @@ export async function processPendingTenantExports(limit = 10): Promise<{ process
 }
 
 /**
+ * Source-identity digest for a purged export artifact. Namespaced so it can never collide with
+ * work-fact record_key_digest values used to refuse re-ingestion of purged records.
+ */
+function exportRecordKeyDigest(artifactId: string): string {
+  return sha256Hex(`TENANT_EXPORT:${artifactId}`);
+}
+
+/**
  * Propagates deletion/retention to derived tenant export copies:
  * - Honors active tenant-wide legal holds (held exports are NOT purged).
  * - Writes a content-free cryptographic tombstone (SHA-256 digest only) before deletion.
@@ -606,13 +614,17 @@ export async function purgeExpiredTenantExports(
     if (hasTenantHold) return { purged: 0, held: expired.length };
 
     let purged = 0;
+    const runId = crypto.randomUUID();
     for (const art of expired) {
       const tombId = crypto.randomUUID();
       memDb.deletionTombstones.set(tombId, {
         id: tombId,
         tenant_id: tenantId,
+        run_id: runId,
         data_category: "TENANT_EXPORT",
+        record_ref: art.id,
         record_digest: art.sha256 || sha256Hex(art.id),
+        record_key_digest: exportRecordKeyDigest(art.id),
         deleted_at: nowIso,
         verified_at: nowIso
       });
@@ -638,13 +650,16 @@ export async function purgeExpiredTenantExports(
     if (holdsRes.rows.length > 0) return { purged: 0, held: expRes.rows.length };
 
     let purged = 0;
+    // One purge pass = one run; deletion_tombstone.run_id / record_ref / record_key_digest are NOT NULL.
+    const runId = crypto.randomUUID();
     for (const row of expRes.rows) {
-      const digest = String(row.sha256 || sha256Hex(String(row.id)));
+      const artifactId = String(row.id);
+      const digest = String(row.sha256 || sha256Hex(artifactId));
       await tx.q(
-        `INSERT INTO deletion_tombstone (id, tenant_id, data_category, record_digest, deleted_at, verified_at)
-         VALUES ($1, $2, 'TENANT_EXPORT', $3, $4, $4)
+        `INSERT INTO deletion_tombstone (id, tenant_id, run_id, data_category, record_ref, record_digest, record_key_digest, deleted_at, verified_at)
+         VALUES ($1, $2, $3, 'TENANT_EXPORT', $4, $5, $6, $7, $7)
          ON CONFLICT DO NOTHING`,
-        [crypto.randomUUID(), tenantId, digest, nowIso]
+        [crypto.randomUUID(), tenantId, runId, artifactId, digest, exportRecordKeyDigest(artifactId), nowIso]
       );
       const objectKey = String(row.object_key || "");
       if (objectKey && !objectKey.startsWith("pending") && store.del) {

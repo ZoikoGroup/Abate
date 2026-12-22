@@ -44,10 +44,11 @@ test.describe("Server-Driven Navigation & Role Scoping", () => {
     await page.goto(BASE_URL);
     await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible();
 
-    await expect(page.getByRole("button", { name: "Organizations & Idempotency" })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Cohort Analytics & Privacy/i })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Operations & Support/i })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /Bounded AI & Actions/i })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /Ingestion & Work Ledger/i })).toHaveCount(0);
+    const nav = page.locator("nav.tabs-navigation");
+    await expect(nav.getByRole("button", { name: "Organizations", exact: true })).toBeVisible();
+    await expect(nav.getByRole("button", { name: "Analytics", exact: true })).toBeVisible();
+    await expect(nav.getByRole("button", { name: /Operations & Support/i })).toHaveCount(0);
+    await expect(nav.getByRole("button", { name: /AI Assistant/i })).toHaveCount(0);
+    await expect(nav.getByRole("button", { name: /Connections/i })).toHaveCount(0);
   });
 });

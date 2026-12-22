@@ -1110,7 +1110,7 @@ export function registerAuthRoutes(app: Express): void {
       }
 
       if (!isReadOnlyRole) {
-        allowedNav.push("INGESTION", "RETENTION", "BOUNDED_AI", "OUTCOMES", "ISOLATION", "OUTBOX", "OPS");
+        allowedNav.push("INGESTION", "RETENTION", "POLICY_SECTOR", "BOUNDED_AI", "OUTCOMES", "ISOLATION", "OUTBOX", "OPS");
       }
 
       if (

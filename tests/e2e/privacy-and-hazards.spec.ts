@@ -11,8 +11,8 @@ test.describe("Phase 3 Privacy Compiler & Phase 4 Hazards E2E", () => {
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
 
-    // 1. Cohort Analytics & Privacy (Phase 3)
-    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Cohort Analytics & Privacy (Phase 3)", exact: true }).click();
+    // 1. Analytics (Phase 3)
+    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Analytics", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Deterministic Cohort Measurement & Privacy Release/i })).toBeVisible({ timeout: 10_000 });
 
     await page.getByRole("button", { name: /1\. Test n = 9 Floor Violation/i }).click();
@@ -23,7 +23,7 @@ test.describe("Phase 3 Privacy Compiler & Phase 4 Hazards E2E", () => {
     await expect(page.getByText(/STATUS: RELEASED/i)).toBeVisible({ timeout: 10_000 });
 
     // 2. Hazards & Controls (Phase 4)
-    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Hazards & Controls (Phase 4)", exact: true }).click();
+    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Hazards & Controls", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Hazard Workspace/i })).toBeVisible({ timeout: 10_000 });
 
     await page.getByRole("button", { name: /Use Seeded Baseline/i }).click();

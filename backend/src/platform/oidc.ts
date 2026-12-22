@@ -59,11 +59,15 @@ export function hasOidcMfaClaim(claims: Record<string, any>): boolean {
     amr.includes("mfa") ||
     amr.includes("hwk") ||
     amr.includes("otp") ||
+    amr.includes("totp") ||
+    amr.includes("sms") ||
+    amr.includes("swk") ||
     amr.includes("webauthn") ||
     amr.includes("fido") ||
     acr.includes("mfa") ||
     acr.includes("aal2") ||
-    acr.includes("aal3")
+    acr.includes("aal3") ||
+    acr.includes("phr")
   );
 }
 

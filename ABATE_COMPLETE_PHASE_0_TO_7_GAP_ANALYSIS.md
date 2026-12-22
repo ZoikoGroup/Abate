@@ -170,3 +170,12 @@
 4. **Docker image builds with pinned digests**, rebuilt `evidence/release-dossier.json` bound to HEAD SHA + `imageDigests` (G10 / G-27 / G-28).
 5. **KMS / Secret Manager** integration & key-rotation rehearsal, real OIDC IdP with MFA, durable S3 object storage, and IT-approved email provider (G6 / G7 / G-08 / G-09 / G-20).
 
+---
+
+## 7. Final 2026-12-22 Status Delta (`c81740d`)
+
+- Enterprise shell, sidebar, header, Lucide icon set, `Policy & Sector` neutral view, `AiPanel`, `AuditTab`, and `NotificationCenter` redesign completed and verified (`59/59` Playwright + Axe WCAG 2.1 AA).
+- `abate-worker` least-privilege DB URLs & secrets added to `docker-compose.yml`.
+- `evidence/release-dossier.json` rebuilt on `c81740d` (hash `798826d8...`, `READY FOR REVIEW`, `16/16` suites PASS) and `evidence/sbom.json` regenerated (`c81740d9`).
+- See `ABATE_COMPLETE_IMPLEMENTATION_AUDIT.md`, `ABATE_UI_REDESIGN_REPORT.md`, `ABATE_END_TO_END_TEST_REPORT.md`, and `ABATE_RELEASE_READINESS_REPORT.md` for full evidence.
+

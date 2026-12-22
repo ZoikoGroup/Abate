@@ -23,13 +23,17 @@ test.describe("Unified Left Sidebar & Mobile Drawer Accessibility", () => {
     await expect(workspaceToggle).toHaveAttribute("aria-expanded", "true");
 
     // Active tab carries aria-current="page"
-    const hazardsBtn = nav.getByRole("button", { name: "Hazards & Controls (Phase 4)", exact: true });
+    const hazardsBtn = nav.getByRole("button", { name: "Hazards & Controls", exact: true });
     await hazardsBtn.click();
     await expect(hazardsBtn).toHaveAttribute("aria-current", "page");
 
     // Synthetic demo banner visible in both top ribbon and sidebar in demo mode
     await expect(page.locator(".env-ribbon-demo")).toBeVisible();
     await expect(page.locator(".sidebar-synthetic-banner")).toContainText("Synthetic demo data. Not customer data.");
+
+    // Organization context at top and user profile footer at bottom of sidebar
+    await expect(page.getByTestId("sidebar-org-context")).toBeVisible();
+    await expect(page.getByTestId("sidebar-user-footer")).toBeVisible();
 
     // Skip link targets #content
     const skipLink = page.locator("a.skip-link");
@@ -43,12 +47,12 @@ test.describe("Unified Left Sidebar & Mobile Drawer Accessibility", () => {
     await expect(sidebar).toHaveClass(/collapsed/);
     const expandBtn = page.getByRole("button", { name: "Expand sidebar" });
     await expect(expandBtn).toHaveAttribute("aria-expanded", "false");
-    await expect(nav.getByRole("button", { name: "Hazards & Controls (Phase 4)" })).toHaveAttribute("title", "Hazards & Controls (Phase 4)");
+    await expect(nav.getByRole("button", { name: "Hazards & Controls" })).toHaveAttribute("title", "Hazards & Controls");
     await expandBtn.click();
     await expect(sidebar).not.toHaveClass(/collapsed/);
 
-    // Bounded AI & Actions tab displays Simulation badge when live actions are off
-    await nav.getByRole("button", { name: "Bounded AI & Actions (Phase 6)", exact: true }).click();
+    // AI Assistant tab displays Simulation badge when live actions are off
+    await nav.getByRole("button", { name: "AI Assistant", exact: true }).click();
     await expect(page.getByTestId("action-provider-mode-badge")).toContainText("Simulation");
 
     // Footer includes version and commit SHA

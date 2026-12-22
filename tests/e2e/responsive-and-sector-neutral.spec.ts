@@ -18,9 +18,17 @@ test.describe("Responsive Layouts, Keyboard Traversal & Sector-Neutral Core", ()
     for (const vp of viewports) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.goto("/");
-      await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible();
 
-      const orgBtn = page.getByRole("button", { name: "Organizations & Idempotency" });
+      if (vp.width <= 900) {
+        const trigger = page.getByRole("button", { name: "Open navigation menu" });
+        await expect(trigger).toBeVisible();
+        await trigger.click();
+      }
+
+      const nav = page.getByRole("navigation", { name: "Abate Workspaces" });
+      await expect(nav).toBeVisible();
+
+      const orgBtn = nav.getByRole("button", { name: "Organizations", exact: true });
       await expect(orgBtn).toBeVisible();
       await orgBtn.click();
 
@@ -36,9 +44,10 @@ test.describe("Responsive Layouts, Keyboard Traversal & Sector-Neutral Core", ()
   test("Keyboard-only Tab navigation moves focus across workspace controls cleanly", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
-    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible();
+    const nav = page.getByRole("navigation", { name: "Abate Workspaces" });
+    await expect(nav).toBeVisible();
 
-    const firstTab = page.getByRole("button", { name: "Organizations & Idempotency" });
+    const firstTab = nav.getByRole("button", { name: "Overview", exact: true });
     await firstTab.focus();
     await expect(firstTab).toBeFocused();
 
@@ -72,11 +81,12 @@ test.describe("Responsive Layouts, Keyboard Traversal & Sector-Neutral Core", ()
       await page.goto("/");
       await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible();
 
-      // Legal Sector Pack tab must be hidden for a GENERIC tenant
+      // Legal Sector Pack button/tag must be hidden for a GENERIC tenant
       await expect(page.getByRole("button", { name: /Legal Sector Pack/i })).toHaveCount(0);
+      await expect(page.getByTestId("sidebar-org-context")).not.toContainText("Legal Sector Pack");
 
-      // Cohort Analytics tab displays neutral core vocabulary (Unit / Team, Demand Window)
-      await page.getByRole("button", { name: "Cohort Analytics & Privacy (Phase 3)" }).click();
+      // Analytics tab displays neutral core vocabulary (Unit / Team, Demand Window)
+      await page.locator("nav.tabs-navigation").getByRole("button", { name: "Analytics", exact: true }).click();
       await expect(page.getByTestId("sector-vocab-pill")).toContainText("Unit / Team");
       await expect(page.getByTestId("sector-vocab-pill")).toContainText("Demand Window");
     } finally {
@@ -94,7 +104,7 @@ test.describe("Responsive Layouts, Keyboard Traversal & Sector-Neutral Core", ()
   test("Retention tab renders Policy/Sector Entitlements dual-gate panel and executes GDPR Art 17 Rights Request", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
-    await page.getByRole("button", { name: "Retention & Legal Hold (Phase 5)" }).click();
+    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Data Lifecycle", exact: true }).click();
 
     // Policy & Sector Packs dual-gate panel
     const policyCard = page.getByTestId("policy-sector-entitlements-card");

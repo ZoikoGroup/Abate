@@ -192,6 +192,18 @@
   - **PR 4:** Added async worker execution (`QUEUED -> RUNNING -> COMPLETED/FAILED`) for tenant exports (`POST /api/v2/exports` `{ async: true }` → `202`) + export history `DataTable` in `AuditTab.tsx`.
   - **PR 5:** Migrated AI Runs, Tenant Admin Audit, Super Admin Audit, and Operations Scheduled Jobs onto shared `DataTable`; replaced all remaining `.toLocaleString()`/`.toLocaleDateString()` calls (`0` left) with `formatTenantDateTime`/`formatTenantDate`.
   - **PR 6:** Added Playwright + Axe coverage for all 9 previously uncovered screens (`tests/e2e/screens-coverage.spec.ts` + `Dashboard` & `HelpDocsTab` in `tests/a11y/pages.spec.ts`, bringing CI suite to `69` tests) and synced `docs/button-and-endpoint-checklist.md` & `docs/guides/`.
-- **Remaining CI / External-Host Checks (blocked locally by missing Docker/PostgreSQL & external sign-offs):**
-  - Live PostgreSQL (`migrate` through `0107` + upgrade `0001..0083 -> 0107`, `db:audit -- --require-live`, `test-pg-parity -- --require-live`, `verify-pg -- --require-live`, `test-explain -- --require-live`, `measure-restore`, `rehearse:pitr`) + full live-PG Playwright E2E + Axe (`69` tests in CI).
-  - External governance/staging gates (`G3`, `G5`, `G7`, `G8`, `G9`, `G10`).
+## 8. Final Enterprise Redesign & Verification Update (2026-12-22, `c81740d`)
+
+- **Enterprise UI Redesign (`ABATE_UI_REDESIGN_REPORT.md`):**
+  - Added self-hosted Lucide-compatible SVG icon library (`frontend/src/components/ui/Icons.tsx`) replacing mixed Unicode/emoji icons across the shell, sidebar, header, notifications, search, AI assistant, policy/sector, and audit log.
+  - Restructured shell to full-height deep-plum sidebar (`264px ↔ 72px`, org context card, bottom user profile/role footer, mobile modal drawer) + unified white sticky header (`Navbar.tsx` + embedded `WorkspaceStrip.tsx` breadcrumbs, quick-jump search, tenant/role selectors, health badge, notifications, user profile menu, and `Sign Out`).
+  - Updated typography (`Inter` / `Geist` / `Geist Mono`, CSP-clean) and strict 8px spacing scale across `index.css` & `design-system.css`.
+  - Standardized `SectorPackTab.tsx` (`Policy & Sector` available to authorized governance roles on both Generic and active-pack tenants without legal labels when Generic), `AiPanel.tsx`, `AuditTab.tsx`, `NotificationCenter.tsx`, and `SearchInput.tsx`.
+- **Backend & Deployment Updates:**
+  - Added `POLICY_SECTOR` to `allowedNav` for non-read-only roles in `backend/src/routes/auth.ts`.
+  - Added missing least-privilege DB role URLs (`IDENTITY`, `PROTECTED_COMPUTE`, `RELEASE_COMPILER`, `PERFORMANCE`, `PLATFORM_ADMIN`, `PUBLIC_INTAKE`) and runtime secrets (`AUTH_SECRET`, `SUPPORT_AUTH_SECRET`) to `abate-worker` in `docker-compose.yml`.
+- **Release Evidence & Verification (`ABATE_END_TO_END_TEST_REPORT.md`, `ABATE_RELEASE_READINESS_REPORT.md`):**
+  - Rebuilt `evidence/sbom.json` (`c81740d9`), `evidence/release-dossier.json`, and `frontend/public/release-dossier.json` (hash `798826d86bf894315635b67959681d4c5c4b215bfb30423277c05502eb363112`, status `READY FOR REVIEW`).
+  - **All checks green:** Frontend `oxlint` (0/0), `tsc -b && vite build` (578 ms), `12/12` frontend unit suites, `16/16` dossier backend suites, `test-fast` (`26/26`), `test-slo` (`9/9`), `challenge` (`7/7`, `P0=0`), `drill-kill-switches` (`5/5`), `drill:incident`, `rehearse:key-rotation` (`4/4`), `check:endpoints` (`24/24`), and **`59/59` Playwright E2E + Axe WCAG 2.1 AA tests** (including the new 20-step enterprise journey & AI-disabled fallback).
+  - **`check:gates`:** `4/10 PASS (G1, G2, G4, G6) | 6/10 PENDING (G3, G5, G7, G8, G9, G10) | 0/10 FAIL`.
+

@@ -1,11 +1,39 @@
 // frontend/src/components/Sidebar.tsx
-// Accessible, server-driven left navigation sidebar built strictly from GET /api/v2/me allowedNav.
+// Enterprise SaaS Left Navigation Sidebar built strictly from GET /api/v2/me allowedNav.
 // Groups: WORKSPACE, ADMINISTRATION, and DEMO (demo mode only; never shown in staging/pilot).
 // Platform Super Admin runs in its own isolated shell (SuperAdminConsole.tsx).
 
 import React, { useEffect, useRef, useState } from "react";
 import type { TenantSectorProfile } from "../api/client";
 import { getSectorUi, isSectorPackActive } from "../utils/vocabulary";
+import {
+  ActivityIcon,
+  BarChart3Icon,
+  Building2Icon,
+  CableIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  DatabaseIcon,
+  FastForwardIcon,
+  FileCheck2Icon,
+  GitCompareArrowsIcon,
+  HelpCircleIcon,
+  LayersIcon,
+  LayoutDashboardIcon,
+  MenuIcon,
+  PanelLeftCloseIcon,
+  PanelLeftOpenIcon,
+  PlayCircleIcon,
+  ScaleIcon,
+  ScrollTextIcon,
+  ShieldAlertIcon,
+  ShieldCheckIcon,
+  ShieldIcon,
+  SparklesIcon,
+  UserIcon,
+  UsersIcon,
+  XIcon
+} from "./ui/Icons";
 
 export type SidebarTabKey =
   | "dashboard"
@@ -33,14 +61,37 @@ export interface SidebarProps {
   devTokenEnabled: boolean;
   sectorProfile: TenantSectorProfile | null;
   tenantName?: string;
+  tenantRegion?: string | null;
+  userSubject?: string | null;
+  currentRole?: string | null;
+  onOpenAccount?: () => void;
   onOpenDemo: () => void;
 }
 
 interface NavEntry {
   tab?: SidebarTabKey;
   label: string;
-  icon: string;
+  icon: React.ReactNode;
   demoAction?: boolean;
+}
+
+function deriveInitials(subject?: string | null): string {
+  if (!subject) return "ZA";
+  const cleaned = subject.replace(/^auth0\|/i, "").replace(/[^a-zA-Z0-9@._-]/g, "");
+  const parts = cleaned.split(/[@._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase() || "ZA";
+}
+
+function formatRoleDisplay(role?: string | null): string {
+  if (!role) return "Workspace Member";
+  return role
+    .toLowerCase()
+    .split("_")
+    .map((part) => (part === "dpo" ? "DPO" : part.charAt(0).toUpperCase() + part.slice(1)))
+    .join(" ");
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -50,6 +101,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   devTokenEnabled,
   sectorProfile,
   tenantName,
+  tenantRegion,
+  userSubject,
+  currentRole,
+  onOpenAccount,
   onOpenDemo
 }) => {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
@@ -98,84 +153,69 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [drawerOpen]);
 
   const workspaceItems: NavEntry[] = [];
-  if (isNavAllowed("DASHBOARD")) workspaceItems.push({ tab: "dashboard", icon: "◈", label: "Dashboard" });
+  if (isNavAllowed("DASHBOARD")) {
+    workspaceItems.push({ tab: "dashboard", icon: <LayoutDashboardIcon size={18} />, label: "Overview" });
+  }
   if (isNavAllowed("ORGANIZATIONS")) {
-    workspaceItems.push({
-      tab: "organizations",
-      icon: "▦",
-      label: devTokenEnabled ? "Organizations & Idempotency" : "Organizations"
-    });
+    workspaceItems.push({ tab: "organizations", icon: <Building2Icon size={18} />, label: "Organizations" });
   }
   if (isNavAllowed("INGESTION")) {
-    workspaceItems.push({
-      tab: "ingestion",
-      icon: "⇄",
-      label: devTokenEnabled ? "Ingestion & Work Ledger (Phase 2)" : "Connections & Work Ledger"
-    });
+    workspaceItems.push({ tab: "ingestion", icon: <CableIcon size={18} />, label: "Connections" });
   }
   if (isNavAllowed("COHORT_ANALYTICS")) {
-    workspaceItems.push({
-      tab: "analytics",
-      icon: "◔",
-      label: devTokenEnabled ? "Cohort Analytics & Privacy (Phase 3)" : "Cohort Analytics & Privacy"
-    });
+    workspaceItems.push({ tab: "analytics", icon: <BarChart3Icon size={18} />, label: "Analytics" });
   }
   if (isNavAllowed("HAZARD_CONTROL")) {
-    workspaceItems.push({
-      tab: "hazards",
-      icon: "⛨",
-      label: devTokenEnabled ? "Hazards & Controls (Phase 4)" : "Hazards & Controls"
-    });
+    workspaceItems.push({ tab: "hazards", icon: <ShieldAlertIcon size={18} />, label: "Hazards & Controls" });
   }
   if (isNavAllowed("VERIFIER")) {
-    workspaceItems.push({ tab: "verifier", icon: "✓", label: "Audit Verifier & Merkle" });
+    workspaceItems.push({ tab: "verifier", icon: <FileCheck2Icon size={18} />, label: "Evidence" });
   }
   if (isNavAllowed("BOUNDED_AI")) {
-    workspaceItems.push({
-      tab: "ai",
-      icon: "✦",
-      label: devTokenEnabled ? "Bounded AI & Actions (Phase 6)" : "Bounded AI & Actions"
-    });
+    workspaceItems.push({ tab: "ai", icon: <SparklesIcon size={18} />, label: "AI Assistant" });
   }
   if (isNavAllowed("OUTCOMES")) {
-    workspaceItems.push({
-      tab: "outcomes",
-      icon: "◫",
-      label: devTokenEnabled ? "Outcomes & AI Change (Phase 7)" : "Work-Design Outcomes & AI Change"
-    });
-  }
-  if (isSectorPackActive(sectorProfile) && (isNavAllowed("SECTOR_PACK") || isNavAllowed("LEGAL_PRACTICE"))) {
-    workspaceItems.push({ tab: "sector", icon: "§", label: getSectorUi(sectorProfile).navLabel });
+    workspaceItems.push({ tab: "outcomes", icon: <GitCompareArrowsIcon size={18} />, label: "Outcomes & AI Change" });
   }
 
   const adminItems: NavEntry[] = [];
-  if (isNavAllowed("TENANT_ADMIN")) adminItems.push({ tab: "tenant_admin", icon: "⚙", label: "Tenant Admin" });
+  if (isNavAllowed("TENANT_ADMIN")) {
+    adminItems.push({ tab: "tenant_admin", icon: <UsersIcon size={18} />, label: "Users & Roles" });
+  }
   if (isNavAllowed("RETENTION")) {
-    adminItems.push({
-      tab: "retention",
-      icon: "⧗",
-      label: devTokenEnabled ? "Retention & Legal Hold (Phase 5)" : "Retention, Holds & Rights"
-    });
+    adminItems.push({ tab: "retention", icon: <DatabaseIcon size={18} />, label: "Data Lifecycle" });
   }
-  if (isNavAllowed("AUDIT")) adminItems.push({ tab: "audit", icon: "≡", label: "Append-Only Audit Trail" });
+  if (isNavAllowed("POLICY_SECTOR") || isNavAllowed("SECTOR_PACK") || isNavAllowed("LEGAL_PRACTICE")) {
+    adminItems.push({ tab: "sector", icon: <ScaleIcon size={18} />, label: "Policy & Sector" });
+  }
+  if (isNavAllowed("AUDIT")) {
+    adminItems.push({ tab: "audit", icon: <ScrollTextIcon size={18} />, label: "Audit Log" });
+  }
   if (isNavAllowed("OPS")) {
-    adminItems.push({
-      tab: "operations",
-      icon: "◉",
-      label: devTokenEnabled ? "Operations & Support (B8)" : "Operations & Support"
-    });
-  }
-  if (devTokenEnabled && isNavAllowed("ISOLATION")) {
-    adminItems.push({ tab: "isolation", icon: "⛊", label: "Tenant Isolation & Attack Lab" });
-  }
-  if (devTokenEnabled && isNavAllowed("OUTBOX")) {
-    adminItems.push({ tab: "outbox", icon: "⤴", label: "Transactional Outbox" });
-  }
-  if (isNavAllowed("CONSTITUTIONAL")) {
-    adminItems.push({ tab: "constitutional", icon: "⚖", label: "Constitutional Invariants" });
+    adminItems.push({ tab: "operations", icon: <ActivityIcon size={18} />, label: "Operations & Support" });
   }
   if (isNavAllowed("HELP_DOCS")) {
-    adminItems.push({ tab: "help", icon: "?", label: "Help, Glossary & API Docs" });
+    adminItems.push({ tab: "help", icon: <HelpCircleIcon size={18} />, label: "Help & API Docs" });
+  }
+  if (!devTokenEnabled && isNavAllowed("CONSTITUTIONAL")) {
+    adminItems.push({ tab: "constitutional", icon: <ShieldCheckIcon size={18} />, label: "System Invariants" });
+  }
+
+  const demoItems: NavEntry[] = [];
+  if (devTokenEnabled) {
+    demoItems.push(
+      { icon: <PlayCircleIcon size={18} />, label: "Live Demo Console", demoAction: true },
+      { icon: <FastForwardIcon size={18} />, label: "30-Day Simulation (Simulation)", demoAction: true }
+    );
+    if (isNavAllowed("ISOLATION")) {
+      demoItems.push({ tab: "isolation", icon: <ShieldIcon size={18} />, label: "Tenant Isolation Lab" });
+    }
+    if (isNavAllowed("OUTBOX")) {
+      demoItems.push({ tab: "outbox", icon: <LayersIcon size={18} />, label: "Transactional Outbox" });
+    }
+    if (isNavAllowed("CONSTITUTIONAL")) {
+      demoItems.push({ tab: "constitutional", icon: <ShieldCheckIcon size={18} />, label: "System Invariants" });
+    }
   }
 
   const toggleGroup = (groupKey: string) => {
@@ -193,13 +233,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
+  const isCompactRail = collapsed && !drawerOpen;
+
   const renderGroup = (groupKey: "WORKSPACE" | "ADMINISTRATION" | "DEMO", title: string, items: NavEntry[]) => {
     if (items.length === 0) return null;
     const expanded = openGroups[groupKey] !== false;
     const listId = `sidebar-group-${groupKey.toLowerCase()}`;
     return (
       <div className="sidebar-group" key={groupKey}>
-        {!collapsed && (
+        {!isCompactRail && (
           <button
             type="button"
             className="sidebar-group-toggle"
@@ -208,10 +250,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => toggleGroup(groupKey)}
           >
             <span>{title}</span>
-            <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+            <span className="sidebar-group-chevron" aria-hidden="true">
+              {expanded ? <ChevronDownIcon size={14} /> : <ChevronRightIcon size={14} />}
+            </span>
           </button>
         )}
-        {(collapsed || expanded) && (
+        {(isCompactRail || expanded) && (
           <div id={listId} className="sidebar-group-items">
             {items.map((item) => {
               const isActive = !item.demoAction && item.tab === activeTab;
@@ -221,12 +265,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   type="button"
                   className={`tab-button sidebar-item ${isActive ? "active" : ""} ${item.demoAction ? "demo-tab-btn" : ""}`}
                   aria-current={isActive ? "page" : undefined}
-                  aria-label={collapsed ? item.label : undefined}
-                  title={collapsed ? item.label : undefined}
+                  aria-label={isCompactRail ? item.label : undefined}
+                  title={isCompactRail ? item.label : undefined}
                   onClick={() => handleItemClick(item)}
                 >
                   <span className="sidebar-item-icon" aria-hidden="true">{item.icon}</span>
-                  <span className={collapsed ? "sr-only" : "sidebar-item-label"}>{item.label}</span>
+                  <span className={isCompactRail ? "sr-only" : "sidebar-item-label"}>{item.label}</span>
                 </button>
               );
             })}
@@ -236,12 +280,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     );
   };
 
-  const demoItems: NavEntry[] = devTokenEnabled
-    ? [
-        { icon: "✨", label: "Live Demo Console", demoAction: true },
-        { icon: "▶", label: "30-Day Simulation (Simulation)", demoAction: true }
-      ]
-    : [];
+  const activePackActive = isSectorPackActive(sectorProfile);
+  const activePackLabel = activePackActive ? getSectorUi(sectorProfile).navLabel : null;
+  const displaySubject = userSubject || "Authenticated Principal";
+  const displayRole = formatRoleDisplay(currentRole);
 
   return (
     <>
@@ -255,7 +297,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           aria-controls="abate-workspace-sidebar"
           onClick={() => setDrawerOpen((v) => !v)}
         >
-          {drawerOpen ? "Close Menu" : "☰ Navigation"}
+          <MenuIcon size={17} />
+          <span>{drawerOpen ? "Close Menu" : "Navigation"}</span>
         </button>
         {tenantName && <span className="sidebar-mobile-tenant">{tenantName}</span>}
       </div>
@@ -271,18 +314,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
         />
       )}
 
-      <div
+      <aside
         id="abate-workspace-sidebar"
-        ref={drawerRef as React.RefObject<HTMLDivElement>}
-        className={`app-sidebar ${collapsed && !drawerOpen ? "collapsed" : ""} ${drawerOpen ? "drawer-open" : ""}`}
+        ref={drawerRef as React.RefObject<HTMLElement>}
+        className={`app-sidebar ${isCompactRail ? "collapsed" : ""} ${drawerOpen ? "drawer-open" : ""}`}
         role={drawerOpen ? "dialog" : undefined}
         aria-modal={drawerOpen ? "true" : undefined}
-        aria-label={drawerOpen ? "Navigation Drawer" : undefined}
+        aria-label={drawerOpen ? "Navigation Drawer" : "Workspace Sidebar"}
       >
         <div className="sidebar-header-meta">
           <div className="sidebar-brand-row">
-            <span className="sidebar-brand-mark">{collapsed && !drawerOpen ? "Ω" : "ABATE"}</span>
-            {tenantName && (!collapsed || drawerOpen) && <span className="sidebar-tenant-pill">{tenantName}</span>}
+            <div className="sidebar-brand-lockup">
+              <span className="sidebar-brand-emblem" aria-hidden="true">A</span>
+              {!isCompactRail && (
+                <div className="sidebar-brand-copy">
+                  <span className="sidebar-brand-mark">ZOIKO ABATE</span>
+                  <span className="sidebar-brand-tagline">Risk &amp; Work Design</span>
+                </div>
+              )}
+            </div>
             {!drawerOpen && (
               <button
                 type="button"
@@ -292,7 +342,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
                 onClick={() => setCollapsed((v) => !v)}
               >
-                {collapsed ? "»" : "«"}
+                {collapsed ? <PanelLeftOpenIcon size={16} /> : <PanelLeftCloseIcon size={16} />}
               </button>
             )}
             {drawerOpen && (
@@ -305,11 +355,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   drawerTriggerRef.current?.focus();
                 }}
               >
-                ✕
+                <XIcon size={16} />
               </button>
             )}
           </div>
-          {devTokenEnabled && (
+
+          {tenantName && !isCompactRail && (
+            <div className="sidebar-org-context" data-testid="sidebar-org-context">
+              <div className="sidebar-org-row">
+                <Building2Icon size={15} className="sidebar-org-icon" />
+                <span className="sidebar-org-name" title={tenantName}>{tenantName}</span>
+                {tenantRegion && <span className="sidebar-org-region">{tenantRegion}</span>}
+              </div>
+              {activePackLabel && (
+                <div className="sidebar-pack-tag" title={activePackLabel}>
+                  {activePackLabel}
+                </div>
+              )}
+            </div>
+          )}
+
+          {devTokenEnabled && !isCompactRail && (
             <div className="sidebar-synthetic-banner" role="note">
               Synthetic demo data. Not customer data.
             </div>
@@ -321,7 +387,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {renderGroup("ADMINISTRATION", "ADMINISTRATION", adminItems)}
           {renderGroup("DEMO", "DEMO", demoItems)}
         </nav>
-      </div>
+
+        <div className="sidebar-user-footer" data-testid="sidebar-user-footer">
+          {onOpenAccount && isNavAllowed("TENANT_ADMIN") ? (
+            <button
+              type="button"
+              className="sidebar-user-card sidebar-user-card--interactive"
+              onClick={() => {
+                onOpenAccount();
+                if (drawerOpen) setDrawerOpen(false);
+              }}
+              aria-label={`Account profile: ${displaySubject}, role ${displayRole}`}
+              title={`${displaySubject} (${displayRole})`}
+            >
+              <span className="sidebar-user-avatar" aria-hidden="true">{deriveInitials(userSubject)}</span>
+              {!isCompactRail && (
+                <span className="sidebar-user-meta">
+                  <span className="sidebar-user-name">{displaySubject}</span>
+                  <span className="sidebar-user-role">{displayRole}</span>
+                </span>
+              )}
+            </button>
+          ) : (
+            <div
+              className="sidebar-user-card"
+              title={`${displaySubject} (${displayRole})`}
+            >
+              <span className="sidebar-user-avatar" aria-hidden="true">{deriveInitials(userSubject)}</span>
+              {!isCompactRail && (
+                <span className="sidebar-user-meta">
+                  <span className="sidebar-user-name">
+                    {userSubject ? displaySubject : <UserIcon size={14} />}
+                    {!userSubject && " Workspace Session"}
+                  </span>
+                  <span className="sidebar-user-role">{displayRole}</span>
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      </aside>
     </>
   );
 };
