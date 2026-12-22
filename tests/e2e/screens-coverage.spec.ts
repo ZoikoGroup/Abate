@@ -64,7 +64,7 @@ test.describe("Remaining 58-Screen Coverage & WCAG 2.1 AA Gates", () => {
     await roleSelect.selectOption("EMPLOYER_ADMIN");
     expect((await tokPromise).status()).toBe(200);
 
-    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Tenant Admin", exact: true }).click();
+    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Users & Roles", exact: true }).click();
     await expect(page.getByRole("tab", { name: "Account & Sessions" })).toBeVisible({ timeout: 10_000 });
 
     await page.getByRole("tab", { name: "Account & Sessions" }).click();
@@ -99,7 +99,7 @@ test.describe("Remaining 58-Screen Coverage & WCAG 2.1 AA Gates", () => {
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
 
-    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Help, Glossary & API Docs", exact: true }).click();
+    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Help & API Docs", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Glossary of Core Concepts/i })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole("heading", { name: /What We Never Collect/i })).toBeVisible();
     await expect(page.getByRole("heading", { name: /API Reference/i })).toBeVisible();
@@ -112,12 +112,48 @@ test.describe("Remaining 58-Screen Coverage & WCAG 2.1 AA Gates", () => {
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
 
-    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Append-Only Audit Trail", exact: true }).click();
+    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Audit Log", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Tenant Data Export Jobs/i })).toBeVisible({ timeout: 10_000 });
 
     const queueRes = page.waitForResponse((r) => r.url().includes("/api/v2/exports") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Queue Async Export Job/i }).click();
     expect((await queueRes).status()).toBe(202);
     await expect(page.getByText(/Queued background export job/i)).toBeVisible({ timeout: 10_000 });
+  });
+
+  test("Fail-closed auth config: shows recoverable error when /api/v2/auth/oidc/config fails and never calls /api/v2/auth/token", async ({ page }) => {
+    let failConfig = true;
+    let devTokenCalls = 0;
+
+    await page.route("**/api/v2/auth/oidc/config", async (route) => {
+      if (failConfig) {
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ code: "UNAVAILABLE", message: "Auth config unavailable", requestId: "req-cfg-fail-1" })
+        });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.route("**/api/v2/auth/token", async (route) => {
+      devTokenCalls++;
+      await route.continue();
+    });
+
+    await page.goto(BASE_URL);
+    await page.waitForLoadState("domcontentloaded");
+
+    const errorPanel = page.getByTestId("oidc-config-error");
+    await expect(errorPanel).toBeVisible({ timeout: 10_000 });
+    await expect(errorPanel).toContainText("Could not load authentication configuration");
+    expect(devTokenCalls).toBe(0);
+    await expect(page.getByRole("button", { name: /Live Demo/i })).toHaveCount(0);
+    await assertAxeClean(page, "Auth Config Failure State");
+
+    // Unblock config and verify retry recovers cleanly
+    failConfig = false;
+    await page.getByRole("button", { name: /Retry Configuration Check/i }).click();
+    await expect(page.locator("nav.tabs-navigation")).toBeVisible({ timeout: 15_000 });
   });
 });

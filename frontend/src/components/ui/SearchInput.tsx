@@ -1,5 +1,6 @@
 // frontend/src/components/ui/SearchInput.tsx
 import React from "react";
+import { SearchIcon, XIcon } from "./Icons";
 
 export interface SearchInputProps {
   id?: string;
@@ -27,7 +28,7 @@ export function SearchInput({
   return (
     <div className={`ds-search-wrap${className ? ` ${className}` : ""}`}>
       <span className="ds-search-icon" aria-hidden="true">
-        ⌕
+        <SearchIcon size={15} />
       </span>
       <input
         id={id}
@@ -50,7 +51,7 @@ export function SearchInput({
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onChange("")}
         >
-          ×
+          <XIcon size={14} />
         </button>
       )}
     </div>

@@ -8,23 +8,23 @@ import AxeBuilder from "@axe-core/playwright";
 const BASE_URL = process.env.PLAYWRIGHT_TEST_BASE_URL || "http://127.0.0.1:5173";
 
 const TAB_AUDIT_NAMES = [
-  "Dashboard",
-  "Organizations & Idempotency",
-  "Ingestion & Work Ledger (Phase 2)",
-  "Cohort Analytics & Privacy (Phase 3)",
-  "Hazards & Controls (Phase 4)",
-  "Retention & Legal Hold (Phase 5)",
-  "Bounded AI & Actions (Phase 6)",
-  "Outcomes & AI Change (Phase 7)",
-  "Legal Sector Pack (SRA 2023)",
-  "Operations & Support (B8)",
-  "Tenant Admin",
-  "Tenant Isolation & Attack Lab",
+  "Overview",
+  "Organizations",
+  "Connections",
+  "Analytics",
+  "Hazards & Controls",
+  "Evidence",
+  "AI Assistant",
+  "Outcomes & AI Change",
+  "Users & Roles",
+  "Data Lifecycle",
+  "Policy & Sector",
+  "Audit Log",
+  "Operations & Support",
+  "Help & API Docs",
+  "Tenant Isolation Lab",
   "Transactional Outbox",
-  "Append-Only Audit Trail",
-  "Audit Verifier & Merkle",
-  "Constitutional Invariants",
-  "Help, Glossary & API Docs"
+  "System Invariants"
 ];
 
 test.describe("WCAG 2.1 AA Accessibility Gates", () => {
@@ -85,7 +85,13 @@ test.describe("WCAG 2.1 AA Accessibility Gates", () => {
       await page.waitForLoadState("domcontentloaded");
       await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
 
-      const navBtn = page.locator("nav.tabs-navigation").getByRole("button", { name: "Ingestion & Work Ledger (Phase 2)", exact: true });
+      if (vp.width <= 900) {
+        const drawerTrigger = page.getByRole("button", { name: "Open navigation menu" });
+        await expect(drawerTrigger).toBeVisible();
+        await drawerTrigger.click();
+      }
+
+      const navBtn = page.locator("nav.tabs-navigation").getByRole("button", { name: "Connections", exact: true });
       await navBtn.scrollIntoViewIfNeeded();
       await expect(navBtn).toBeVisible();
       await navBtn.click();

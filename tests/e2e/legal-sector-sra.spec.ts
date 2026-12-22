@@ -11,7 +11,7 @@ test.describe("Legal Sector Pack (SRA 2023) E2E", () => {
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
 
-    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Legal Sector Pack (SRA 2023)", exact: true }).click();
+    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Policy & Sector", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: /UK Legal Practice & Workplace Culture/i })
     ).toBeVisible({ timeout: 10_000 });

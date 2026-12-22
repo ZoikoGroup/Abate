@@ -13,6 +13,7 @@ import {
 } from "../../api/client";
 import { DataTable, type DataTableColumn } from "../DataTable";
 import type { ViewState } from "../StateView";
+import { Badge, Card, DownloadIcon, PageHeader, RefreshCwIcon } from "../ui";
 import { formatTenantDateTime } from "../../utils/datetime";
 
 interface AuditTabProps {
@@ -312,25 +313,22 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
         : { kind: "ok" };
 
   return (
-    <div className="tab-pane">
-      <div className="card">
-        <div className="card-header">
-          <div>
-            <h3>Append-Only Audit Trail (Domain S01 / S10)</h3>
-            <p className="card-desc">
-              Every state mutation records an immutable audit log entry in the identical transaction as the business change.
-            </p>
-          </div>
-          <span className="badge badge-aubergine">APPEND-ONLY DB ROLE</span>
-        </div>
+    <div className="tab-pane ds-stack">
+      <Card>
+        <PageHeader
+          headingLevel="h2"
+          title="Append-Only Audit Trail"
+          description="Every state mutation records an immutable audit log entry in the identical database transaction as the business change."
+          badge={<Badge tone="aubergine">APPEND-ONLY DB ROLE</Badge>}
+        />
 
-        <div className="callout-info">
+        <div className="callout-info" style={{ marginTop: "1rem" }}>
           <strong>Database Role Hardening:</strong> In migration <code>0011_reliability.sql</code>, the application role is explicitly revoked from updating or deleting rows:
           <pre className="inline-code">REVOKE UPDATE, DELETE ON audit_event FROM abate_app;</pre>
           Audit records can never be mutated, backdated, or purged by the application runtime.
         </div>
 
-        <div className="table-header-bar">
+        <div className="table-header-bar" style={{ marginTop: "1rem" }}>
           <h4>Tenant Audit Records ({rows.length} Loaded{hasMore ? "+" : ""})</h4>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
             {token && (
@@ -341,7 +339,8 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
                   onClick={() => void handleExportAuditBundle()}
                   disabled={exporting}
                 >
-                  {exporting ? "Exporting..." : "⬇ Export Signed Audit Bundle"}
+                  <DownloadIcon size={14} />
+                  <span>{exporting ? "Exporting..." : "Export Signed Audit Bundle"}</span>
                 </button>
                 <button
                   type="button"
@@ -359,7 +358,8 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
               onClick={() => void loadPage({ append: false, cursor: null })}
               disabled={refreshing}
             >
-              {refreshing ? "Refreshing..." : "↻ Refresh Log"}
+              <RefreshCwIcon size={14} />
+              <span>{refreshing ? "Refreshing..." : "Refresh Log"}</span>
             </button>
           </div>
         </div>
@@ -466,7 +466,8 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
                 onClick={() => void loadExports()}
                 disabled={loadingExports}
               >
-                {loadingExports ? "Refreshing..." : "↻ Refresh Exports"}
+                <RefreshCwIcon size={14} />
+                <span>{loadingExports ? "Refreshing..." : "Refresh Exports"}</span>
               </button>
             </div>
             <DataTable
@@ -539,7 +540,7 @@ export function AuditTab({ currentTenant, token, displayTimezone, auditEvents, o
             />
           </section>
         )}
-      </div>
+      </Card>
     </div>
   );
 }

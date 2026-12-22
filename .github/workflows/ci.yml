@@ -26,6 +26,7 @@ jobs:
           --health-timeout=5s
           --health-retries=10
 
+
     env:
       APP_ENV: test
       POSTGRES_PORT: ${{ vars.POSTGRES_PORT || '5432' }}
@@ -256,6 +257,46 @@ jobs:
           npm --prefix backend run check:endpoints
           npm --prefix backend run sim-30d -- --tcp
 
+      - name: Run S3-mode tenant export & derived-copy purge suite against live MinIO and PostgreSQL
+        env:
+          ABATE_REQUIRE_PG: "1"
+          DATABASE_URL_MIGRATOR: postgres://abate_migrator:migrator_pw@localhost:${{ env.POSTGRES_PORT }}/abate
+          DATABASE_URL_APP: postgres://abate_app:app_pw@localhost:${{ env.POSTGRES_PORT }}/abate
+          DATABASE_URL_WORKER: postgres://abate_worker:worker_pw@localhost:${{ env.POSTGRES_PORT }}/abate
+          DATABASE_URL_IDENTITY: postgres://abate_identity:identity_pw@localhost:${{ env.POSTGRES_PORT }}/abate
+          DATABASE_URL_PROTECTED_COMPUTE: postgres://abate_protected_compute:protected_compute_pw@localhost:${{ env.POSTGRES_PORT }}/abate
+          DATABASE_URL_RELEASE_COMPILER: postgres://abate_release_compiler:release_compiler_pw@localhost:${{ env.POSTGRES_PORT }}/abate
+          DATABASE_URL_PERFORMANCE: postgres://abate_performance:performance_pw@localhost:${{ env.POSTGRES_PORT }}/abate
+          DATABASE_URL_OPS: postgres://abate_ops:ops_pw@localhost:${{ env.POSTGRES_PORT }}/abate
+          DATABASE_URL_PLATFORM_ADMIN: postgres://abate_platform_admin:platform_admin_pw@localhost:${{ env.POSTGRES_PORT }}/abate
+          DATABASE_URL_PUBLIC_INTAKE: postgres://abate_public_intake:public_intake_pw@localhost:${{ env.POSTGRES_PORT }}/abate
+          OBJECT_STORE_MODE: s3
+          OBJECT_STORE_ENDPOINT: http://127.0.0.1:9000
+          OBJECT_STORE_BUCKET: abate-ci-exports
+          OBJECT_STORE_REGION: us-east-1
+          OBJECT_STORE_ACCESS_KEY: minioadmin
+          OBJECT_STORE_SECRET_KEY: minioadmin_dev_only
+        run: |
+          set -euo pipefail
+          trap 'docker rm -f abate-ci-minio >/dev/null 2>&1 || true' EXIT
+          docker run -d --rm --name abate-ci-minio \
+            -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER=minioadmin \
+            -e MINIO_ROOT_PASSWORD=minioadmin_dev_only \
+            minio/minio:RELEASE.2024-03-05T04-48-44Z server /data
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              echo "MinIO failed to become ready"
+              docker logs abate-ci-minio || true
+              exit 1
+            fi
+            sleep 1
+          done
+          npm --prefix backend run test-s3-exports -- --require-s3
+
       - name: Run wording lint, OpenAPI contract check, typecheck and compile backend
         run: |
           npm --prefix backend run lint:wording
@@ -431,6 +472,7 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
+
     env:
       APP_ENV: test
       POSTGRES_PORT: ${{ vars.POSTGRES_PORT || '5432' }}

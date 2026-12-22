@@ -199,7 +199,7 @@ export async function createTenantExportInTx(
 
   const objectKey = `t/${args.tenantId}/exports/${bundleSha256}.json`;
   const store = getObjectStore();
-  await putVerified(store, objectKey, bundleStr, "application/json");
+  await putVerified(store, objectKey, bundleStr, bundleSha256);
 
   const record: TenantExportArtifactRecord = {
     id: exportId,
@@ -389,7 +389,7 @@ export async function executeQueuedTenantExport(
           items
         });
         const objectKey = `t/${tenantId}/exports/${bundleSha256}.json`;
-        await putVerified(getObjectStore(), objectKey, bundleStr, "application/json");
+        await putVerified(getObjectStore(), objectKey, bundleStr, bundleSha256);
         rec.objectKey = objectKey;
         rec.sha256 = bundleSha256;
         rec.manifestHash = manifestHash;
@@ -476,7 +476,7 @@ export async function executeQueuedTenantExport(
       });
       const objectKey = `t/${tenantId}/exports/${bundleSha256}.json`;
       const byteSize = Buffer.byteLength(bundleStr, "utf8");
-      await putVerified(getObjectStore(), objectKey, bundleStr, "application/json");
+      await putVerified(getObjectStore(), objectKey, bundleStr, bundleSha256);
       await tx.q(
         `UPDATE tenant_export_artifact
          SET object_key = $3, sha256 = $4, manifest_hash = $5, byte_size = $6, state = 'COMPLETED', error_code = NULL

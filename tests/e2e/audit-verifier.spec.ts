@@ -11,8 +11,8 @@ test.describe("Audit Verifier & Merkle Tree E2E", () => {
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
 
-    // 1. Open Audit Verifier & Merkle tab
-    await page.getByRole("button", { name: /Audit Verifier & Merkle/i }).click();
+    // 1. Open Evidence tab
+    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Evidence", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: /Cryptographic Evidence Verifier/i })
     ).toBeVisible({ timeout: 10_000 });

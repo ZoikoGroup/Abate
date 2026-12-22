@@ -51,8 +51,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.locator("nav.tabs-navigation")).toBeVisible({ timeout: 10_000 });
   });
 
-  test("Organizations & Idempotency tab: every button & error path works cleanly", async ({ page }) => {
-    await openTab(page, "Organizations & Idempotency");
+  test("Organizations tab: every button & error path works cleanly", async ({ page }) => {
+    await openTab(page, "Organizations");
     const uniqueName = `Chambers Unit ${Date.now()}`;
 
     await page.getByRole("button", { name: /Generate New Key/i }).click();
@@ -83,8 +83,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByText(/CONSTITUTIONAL BOUNDARY DEFENDED/i)).toBeVisible();
   });
 
-  test("Ingestion & Work Ledger (Phase 2) tab: every batch, decoy, revision & connection control works", async ({ page }) => {
-    await openTab(page, "Ingestion & Work Ledger (Phase 2)");
+  test("Connections tab: every batch, decoy, revision & connection control works", async ({ page }) => {
+    await openTab(page, "Connections");
     await expect(page.getByRole("heading", { name: /Ingestion & Work-State Ledger/i })).toBeVisible();
 
     const cleanRes = page.waitForResponse(r => r.url().includes("/api/v2/connectors/zoikotime/batches") && r.request().method() === "POST");
@@ -149,8 +149,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(targetRow.getByText("Disconnected", { exact: true })).toBeVisible();
   });
 
-  test("Cohort Analytics & Privacy (Phase 3) tab: every reconstruction attack, query, CSV & recalc works", async ({ page }) => {
-    await openTab(page, "Cohort Analytics & Privacy (Phase 3)");
+  test("Analytics tab: every reconstruction attack, query, CSV & recalc works", async ({ page }) => {
+    await openTab(page, "Analytics");
     await expect(page.getByRole("heading", { name: /Deterministic Cohort Measurement/i })).toBeVisible();
 
     // 1. n=9 suppressed
@@ -193,8 +193,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByText(/METRIC RECALCULATION COMPLETED/i)).toBeVisible();
   });
 
-  test("Hazards & Controls (Phase 4) tab: full lifecycle, refusal gates, AI panel & evidence export work", async ({ page }) => {
-    await openTab(page, "Hazards & Controls (Phase 4)");
+  test("Hazards & Controls tab: full lifecycle, refusal gates, AI panel & evidence export work", async ({ page }) => {
+    await openTab(page, "Hazards & Controls");
     await expect(page.getByRole("heading", { name: /Hazard Workspace/i })).toBeVisible();
 
     // Select a sector work item via interactive button
@@ -308,8 +308,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByRole("button", { name: /Download JSON/i })).toBeEnabled();
   });
 
-  test("Retention & Legal Hold (Phase 5) tab: class, holds, seed facts, preview & run work", async ({ page }) => {
-    await openTab(page, "Retention & Legal Hold (Phase 5)");
+  test("Data Lifecycle tab: class, holds, seed facts, preview & run work", async ({ page }) => {
+    await openTab(page, "Data Lifecycle");
     await expect(page.getByRole("heading", { name: /Jurisdiction Pack in Effect/i })).toBeVisible();
 
     await page.getByLabel(/Basis \/ citation/i).fill("Records policy RP-7 section 3");
@@ -347,8 +347,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByText(/Retention run recorded/i)).toBeVisible();
   });
 
-  test("Bounded AI & Actions (Phase 6) tab: all 6 labs, AI panel & kill switches work", async ({ page }) => {
-    await openTab(page, "Bounded AI & Actions (Phase 6)");
+  test("AI Assistant tab: all 6 labs, AI panel & kill switches work", async ({ page }) => {
+    await openTab(page, "AI Assistant");
     await expect(page.getByRole("heading", { name: /Bounded AI & Safe Action Execution/i })).toBeVisible();
 
     // Lab 1-3
@@ -405,8 +405,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByText(/KILL SWITCH DEACTIVATED/i)).toBeVisible();
   });
 
-  test("Outcomes & AI Change (Phase 7) tab: Plane B toggle, prohibited claim, evaluation & AI change work", async ({ page }) => {
-    await openTab(page, "Outcomes & AI Change (Phase 7)");
+  test("Outcomes & AI Change tab: Plane B toggle, prohibited claim, evaluation & AI change work", async ({ page }) => {
+    await openTab(page, "Outcomes & AI Change");
     await expect(page.getByRole("heading", { name: /Work-Design Outcomes & Governed AI Change/i })).toBeVisible();
 
     // Refresh
@@ -463,8 +463,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByText(/STAGE ADVANCED TO BASELINE/i)).toBeVisible();
   });
 
-  test("Legal Sector Pack (SRA 2023) tab: filter, refresh, fatigue check, persisted consultation sign & boundary gate", async ({ page }) => {
-    await openTab(page, "Legal Sector Pack (SRA 2023)");
+  test("Policy & Sector tab: filter, refresh, fatigue check, persisted consultation sign & boundary gate", async ({ page }) => {
+    await openTab(page, "Policy & Sector");
     await expect(page.getByRole("heading", { name: /UK Legal Practice & Workplace Culture/i })).toBeVisible();
 
     await page.getByLabel(/Filter Practice Area/i).selectOption("COMMERCIAL_LITIGATION");
@@ -502,8 +502,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByText(/Mapped Neutral Representation/i)).toBeVisible();
   });
 
-  test("Operations & Support (B8) tab: receipts, support login, SLOs, dossier gates & simulation labels work", async ({ page }) => {
-    await openTab(page, "Operations & Support (B8)");
+  test("Operations & Support tab: receipts, support login, SLOs, dossier gates & simulation labels work", async ({ page }) => {
+    await openTab(page, "Operations & Support");
     await expect(page.getByRole("heading", { name: /Tenant: Diagnostic Receipt for Support/i })).toBeVisible();
 
     const recRes = page.waitForResponse(r => r.url().includes("/api/v2/support/diagnostic-receipts") && r.request().method() === "POST");
@@ -545,8 +545,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     expect((await ksOff).status()).toBe(200);
   });
 
-  test("Tenant Isolation & Attack Lab tab: Simulates cross-tenant read and asserts 404 NOT_FOUND", async ({ page }) => {
-    await openTab(page, "Tenant Isolation & Attack Lab");
+  test("Tenant Isolation Lab tab: Simulates cross-tenant read and asserts 404 NOT_FOUND", async ({ page }) => {
+    await openTab(page, "Tenant Isolation Lab");
     await expect(page.getByRole("heading", { name: /Tenant Isolation & Security Boundary/i })).toBeVisible();
 
     const atkRes = page.waitForResponse(r => r.url().includes("/api/v2/organizations/") && r.request().method() === "GET");
@@ -565,8 +565,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByText(/DRAIN LOOP EXECUTED/i)).toBeVisible();
   });
 
-  test("Append-Only Audit Trail tab: Refresh Log reloads tenant audit events", async ({ page }) => {
-    await openTab(page, "Append-Only Audit Trail");
+  test("Audit Log tab: Refresh Log reloads tenant audit events", async ({ page }) => {
+    await openTab(page, "Audit Log");
     await expect(page.getByRole("heading", { name: /Append-Only Audit Trail/i })).toBeVisible();
 
     const auditRes = page.waitForResponse(r => r.url().includes("/api/v2/audit-events") && r.request().method() === "GET");
@@ -575,8 +575,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByText(/Refreshed .* audit log/i)).toBeVisible();
   });
 
-  test("Audit Verifier & Merkle tab: Sample, Tamper, Re-Verify, Merkle Leaf & Live Backend Package work", async ({ page }) => {
-    await openTab(page, "Audit Verifier & Merkle");
+  test("Evidence tab: Sample, Tamper, Re-Verify, Merkle Leaf & Live Backend Package work", async ({ page }) => {
+    await openTab(page, "Evidence");
     await expect(page.getByRole("heading", { name: /Cryptographic Evidence Verifier/i })).toBeVisible();
     await expect(page.getByText(/VERIFIED: Manifest Hash/i)).toBeVisible();
 
@@ -599,8 +599,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByText(/VERIFIED: Manifest Hash/i)).toBeVisible();
   });
 
-  test("Constitutional Invariants tab: OpenAPI 3.1 Contract Registry link serves full spec", async ({ page }) => {
-    await openTab(page, "Constitutional Invariants");
+  test("System Invariants tab: OpenAPI 3.1 Contract Registry link serves full spec", async ({ page }) => {
+    await openTab(page, "System Invariants");
     await expect(page.getByRole("heading", { name: /Zoiko Abate Core Mission/i })).toBeVisible();
 
     const contractLink = page.getByRole("link", { name: /OpenAPI 3\.1 Contract Registry/i });

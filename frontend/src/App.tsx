@@ -60,7 +60,7 @@ const TAB_TO_NAV_KEY: Record<string, string[]> = {
   retention: ["RETENTION"],
   ai: ["BOUNDED_AI"],
   outcomes: ["OUTCOMES"],
-  sector: ["SECTOR_PACK", "LEGAL_PRACTICE"],
+  sector: ["POLICY_SECTOR", "SECTOR_PACK", "LEGAL_PRACTICE"],
   tenant_admin: ["TENANT_ADMIN"],
   operations: ["OPS"],
   isolation: ["ISOLATION"],
@@ -203,6 +203,7 @@ export default function App() {
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [oidcConfig, setOidcConfig] = useState<OidcConfig | null>(null);
+  const [oidcConfigError, setOidcConfigError] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [authenticatedSubject, setAuthenticatedSubject] = useState<string | null>(null);
   const [requiresOidcLogin, setRequiresOidcLogin] = useState(false);
@@ -360,19 +361,28 @@ export default function App() {
   // Load system-level metadata (health, info, and OIDC auth mode)
   const fetchSystemMetadata = useCallback(async (): Promise<OidcConfig | null> => {
     try {
-      const [h, i, authCfg] = await Promise.all([
+      const [h, i] = await Promise.all([
         api<SystemHealth>("/api/health"),
-        api<SystemInfo>("/api/info"),
-        fetchOidcConfig().catch(() => null)
+        api<SystemInfo>("/api/info")
       ]);
       setHealth(h);
       setInfo(i);
-      if (authCfg) {
+      try {
+        const authCfg = await fetchOidcConfig();
         oidcConfigRef.current = authCfg;
         setOidcConfig(authCfg);
+        setOidcConfigError(null);
+        setErrorMsg(null);
+        return authCfg;
+      } catch (cfgErr: unknown) {
+        const ref = cfgErr instanceof ApiError && cfgErr.requestId ? ` (Reference: ${cfgErr.requestId})` : "";
+        oidcConfigRef.current = null;
+        setOidcConfig(null);
+        setOidcConfigError(
+          `Could not load authentication configuration. Workspace controls are paused until configuration is verified.${ref}`
+        );
+        return null;
       }
-      setErrorMsg(null);
-      return authCfg;
     } catch (err: any) {
       const ref = err instanceof ApiError && err.requestId ? ` [Request ID: ${err.requestId}]` : "";
       console.warn("Could not reach backend health endpoint:", err?.code || err?.message);
@@ -399,11 +409,8 @@ export default function App() {
     setAvailableTenants(tenantsList);
     setAllowedNav(Array.isArray(me?.allowedNav) ? me.allowedNav : null);
     setAllowedActions(Array.isArray(me?.allowedActions) ? me.allowedActions : undefined);
-    if (secProfile && !isSectorPackActive(secProfile)) {
-      setActiveTab(prev => (prev === "sector" ? "organizations" : prev));
-    }
     setErrorMsg(null);
-  }, [setActiveTab]);
+  }, []);
 
   // Authenticate (dev token in local/test, or OIDC PKCE/HttpOnly session cookie outside local/test) and load tenant-scoped data
   const fetchTenantData = useCallback(async (tenantId: string, role: string, resolvedAuthCfg?: OidcConfig | null) => {
@@ -411,13 +418,27 @@ export default function App() {
     const tenantPreset = PRESET_TENANTS.find(t => t.id === tenantId) || PRESET_TENANTS[0];
 
     try {
-      const effectiveCfg = resolvedAuthCfg ?? oidcConfigRef.current ?? (await fetchOidcConfig().catch(() => null));
-      if (effectiveCfg && !oidcConfigRef.current) {
-        oidcConfigRef.current = effectiveCfg;
-        setOidcConfig(effectiveCfg);
+      let effectiveCfg = resolvedAuthCfg ?? oidcConfigRef.current;
+      if (!effectiveCfg) {
+        try {
+          effectiveCfg = await fetchOidcConfig();
+          oidcConfigRef.current = effectiveCfg;
+          setOidcConfig(effectiveCfg);
+          setOidcConfigError(null);
+        } catch (cfgErr: unknown) {
+          const ref = cfgErr instanceof ApiError && cfgErr.requestId ? ` (Reference: ${cfgErr.requestId})` : "";
+          oidcConfigRef.current = null;
+          setOidcConfig(null);
+          setToken(null);
+          setAllowedNav(null);
+          setOidcConfigError(
+            `Could not load authentication configuration. Workspace controls are paused until configuration is verified.${ref}`
+          );
+          return;
+        }
       }
 
-      if (!effectiveCfg || effectiveCfg.devTokenEnabled) {
+      if (effectiveCfg.devTokenEnabled) {
         // Local/test dev mode: issue signed dev token for selected persona
         const tokenResp = await requestToken(tenantPreset.id, tenantPreset.subject, role);
         setToken(tokenResp.token);
@@ -803,6 +824,7 @@ export default function App() {
   const isAuthPageMode =
     authView !== "workspace" ||
     explicitLoginScreen ||
+    Boolean(oidcConfigError && !token) ||
     (!devTokenEnabled && requiresOidcLogin);
 
   const isTabAllowedByNav = (tab: TabKey): boolean => {
@@ -813,33 +835,37 @@ export default function App() {
     return keys.some((k) => allowedNav.includes(k));
   };
 
+  const environmentLabel = devTokenEnabled ? "DEMO" : oidcConfig?.appEnv === "staging" ? "STAGING" : null;
+
   return (
     <div className="app-container">
       <a href="#content" className="skip-link">Skip to main content</a>
-      <Navbar
-        currentTenantId={activeTenantId}
-        onSelectTenant={handleSelectTenant}
-        currentRole={activeRole}
-        onSelectRole={handleSelectRole}
-        health={health}
-        onRefresh={handleRefreshAll}
-        loading={loading}
-        onOpenDemo={devTokenEnabled ? () => handleToggleDemo(true) : undefined}
-        onOpenSuperAdmin={devTokenEnabled ? () => void handleSuperAdminSignIn("superadmin@zoikoabate.dev") : undefined}
-        devTokenEnabled={devTokenEnabled}
-        authenticatedSubject={authenticatedSubject}
-        onSignOut={() => void handleSignOut()}
-        onSignOutEverywhere={() => void handleSignOutEverywhere()}
-        availableTenants={availableTenants}
-        activeTenantName={tenantInfo?.name || null}
-        token={token}
-        displayTimezone={tenantInfo?.display_timezone || null}
-        onNavigatePath={handleNavigatePath}
-        authPageMode={isAuthPageMode}
-        environmentLabel={devTokenEnabled ? "DEMO" : oidcConfig?.appEnv === "staging" ? "STAGING" : null}
-        sessionExpiresAt={token === COOKIE_SESSION_TOKEN ? sessionExpiresAt : null}
-        sessionExpiredMessage={sessionExpiredMessage}
-      />
+      {isAuthPageMode && (
+        <Navbar
+          currentTenantId={activeTenantId}
+          onSelectTenant={handleSelectTenant}
+          currentRole={activeRole}
+          onSelectRole={handleSelectRole}
+          health={health}
+          onRefresh={handleRefreshAll}
+          loading={loading}
+          onOpenDemo={devTokenEnabled ? () => handleToggleDemo(true) : undefined}
+          onOpenSuperAdmin={devTokenEnabled ? () => void handleSuperAdminSignIn("superadmin@zoikoabate.dev") : undefined}
+          devTokenEnabled={devTokenEnabled}
+          authenticatedSubject={authenticatedSubject}
+          onSignOut={() => void handleSignOut()}
+          onSignOutEverywhere={() => void handleSignOutEverywhere()}
+          availableTenants={availableTenants}
+          activeTenantName={tenantInfo?.name || null}
+          token={token}
+          displayTimezone={tenantInfo?.display_timezone || null}
+          onNavigatePath={handleNavigatePath}
+          authPageMode={true}
+          environmentLabel={environmentLabel}
+          sessionExpiresAt={token === COOKIE_SESSION_TOKEN ? sessionExpiresAt : null}
+          sessionExpiredMessage={sessionExpiredMessage}
+        />
+      )}
 
       {authView === "auth_recovery" || authView === "verify_email" ? (
         <AuthRecoveryScreen
@@ -932,6 +958,24 @@ export default function App() {
           onSelectTenant={handleChooseAuthTenant}
           onSignOut={() => void handleSignOut()}
         />
+      ) : oidcConfigError && !token ? (
+        <main id="content" className="main-content" style={{ maxWidth: "680px", margin: "2rem auto" }}>
+          <section className="card" role="alert" aria-live="assertive" data-testid="oidc-config-error">
+            <h1 style={{ marginTop: 0 }}>Could not load authentication configuration</h1>
+            <p style={{ marginBottom: "1rem" }}>{oidcConfigError}</p>
+            <p className="text-sm text-muted" style={{ marginBottom: "1.25rem" }}>
+              Abate fails closed when authentication configuration cannot be retrieved so demo or unverified controls are never exposed.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void handleRefreshAll()}
+              disabled={loading}
+            >
+              {loading ? "Retrying..." : "Retry Configuration Check"}
+            </button>
+          </section>
+        </main>
       ) : explicitLoginScreen || (!devTokenEnabled && requiresOidcLogin) ? (
         <LoginScreen
           devTokenEnabled={devTokenEnabled}
@@ -967,25 +1011,58 @@ export default function App() {
             devTokenEnabled={devTokenEnabled}
             sectorProfile={sectorProfile}
             tenantName={tenantInfo?.name || currentTenant?.name}
+            tenantRegion={tenantInfo?.region || currentTenant?.region || null}
+            userSubject={authenticatedSubject || (devTokenEnabled ? currentTenant?.subject : null)}
+            currentRole={activeRole}
+            onOpenAccount={() => handleNavigatePath("/app/account")}
             onOpenDemo={() => handleToggleDemo(true)}
           />
 
-          <main className="app-main" id="content">
-            <WorkspaceStrip
-              activeTab={activeTab}
-              allowedNav={allowedNav}
+          <div className="workspace-main-col">
+            <Navbar
+              currentTenantId={activeTenantId}
+              onSelectTenant={handleSelectTenant}
+              currentRole={activeRole}
+              onSelectRole={handleSelectRole}
+              health={health}
+              onRefresh={handleRefreshAll}
+              loading={loading}
+              onOpenDemo={devTokenEnabled ? () => handleToggleDemo(true) : undefined}
+              onOpenSuperAdmin={devTokenEnabled ? () => void handleSuperAdminSignIn("superadmin@zoikoabate.dev") : undefined}
               devTokenEnabled={devTokenEnabled}
-              sectorPackActive={isSectorPackActive(sectorProfile)}
-              sectorLabel={sectorProfile ? getSectorUi(sectorProfile).navLabel : undefined}
-              tenantName={tenantInfo?.name || currentTenant?.name}
-              onSelectTab={(nextTab) => setActiveTab(nextTab)}
+              authenticatedSubject={authenticatedSubject}
+              onSignOut={() => void handleSignOut()}
+              onSignOutEverywhere={() => void handleSignOutEverywhere()}
+              availableTenants={availableTenants}
+              activeTenantName={tenantInfo?.name || null}
+              token={token}
+              displayTimezone={tenantInfo?.display_timezone || null}
+              onNavigatePath={handleNavigatePath}
+              authPageMode={false}
+              environmentLabel={environmentLabel}
+              sessionExpiresAt={token === COOKIE_SESSION_TOKEN ? sessionExpiresAt : null}
+              sessionExpiredMessage={sessionExpiredMessage}
+              workspaceStrip={
+                <WorkspaceStrip
+                  activeTab={activeTab}
+                  allowedNav={allowedNav}
+                  devTokenEnabled={devTokenEnabled}
+                  sectorPackActive={isSectorPackActive(sectorProfile)}
+                  sectorLabel={sectorProfile ? getSectorUi(sectorProfile).navLabel : undefined}
+                  tenantName={tenantInfo?.name || currentTenant?.name}
+                  onSelectTab={(nextTab) => setActiveTab(nextTab)}
+                  embeddedInHeader={true}
+                />
+              }
             />
-            {errorMsg && (
-              <div className="feedback-alert alert-error" role="alert">
-                <div className="feedback-title">Notice</div>
-                <p>{errorMsg}</p>
-              </div>
-            )}
+
+            <main className="app-main" id="content">
+              {errorMsg && (
+                <div className="feedback-alert alert-error" role="alert">
+                  <div className="feedback-title">Notice</div>
+                  <p>{errorMsg}</p>
+                </div>
+              )}
 
             <Suspense fallback={<StateView state={{ kind: "loading", message: "Loading workspace view..." }} />}>
               {allowedNav === null ? (
@@ -1113,12 +1190,13 @@ export default function App() {
                 />
               )}
 
-              {activeTab === "sector" && sectorProfile && isSectorPackActive(sectorProfile) && (
+              {activeTab === "sector" && (
                 <SectorPackTab
-                  key={sectorProfile.sectorKey}
+                  key={sectorProfile?.sectorKey || "GENERIC"}
                   currentTenant={currentTenant}
                   token={token}
                   sectorProfile={sectorProfile}
+                  onSectorProfileChange={setSectorProfile}
                 />
               )}
 
@@ -1159,7 +1237,8 @@ export default function App() {
                 </>
               )}
             </Suspense>
-          </main>
+            </main>
+          </div>
         </div>
       )}
 

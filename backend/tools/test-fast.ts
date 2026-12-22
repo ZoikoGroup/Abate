@@ -1031,6 +1031,40 @@ async function runTests() {
     assert.strictEqual(memoryObjectStore.has(doneExport.objectKey), false, "Purged export object bytes must be deleted from object store");
   });
 
+  await it("Admin MFA claim evaluation accepts RFC 8176 AMR/ACR values and assertAdminMfa fails closed outside local/test", async () => {
+    const { hasOidcMfaClaim } = await import("../src/platform/oidc.js");
+    const { assertAdminMfa } = await import("../src/domains/tenant/auth.js");
+    const { resetConfigCache } = await import("../src/platform/config.js");
+
+    assert.strictEqual(hasOidcMfaClaim({ amr: ["pwd", "mfa"] }), true);
+    assert.strictEqual(hasOidcMfaClaim({ amr: ["hwk"] }), true);
+    assert.strictEqual(hasOidcMfaClaim({ amr: ["totp"] }), true);
+    assert.strictEqual(hasOidcMfaClaim({ amr: ["webauthn"] }), true);
+    assert.strictEqual(hasOidcMfaClaim({ acr: "urn:nist:800-63-3:aal2" }), true);
+    assert.strictEqual(hasOidcMfaClaim({ acr: "phr" }), true);
+    assert.strictEqual(hasOidcMfaClaim({ amr: ["pwd"] }), false);
+    assert.strictEqual(hasOidcMfaClaim({}), false);
+
+    // Local/test with dev tokens enabled permits non-MFA dev personas
+    assert.doesNotThrow(() => assertAdminMfa({ mfaVerified: false }));
+
+    // Hardened (ABATE_DISABLE_DEV_TOKEN=1) requires mfaVerified=true
+    const prevDisable = process.env.ABATE_DISABLE_DEV_TOKEN;
+    try {
+      process.env.ABATE_DISABLE_DEV_TOKEN = "1";
+      resetConfigCache();
+      assert.throws(
+        () => assertAdminMfa({ mfaVerified: false }),
+        (err: any) => err?.code === "UNAUTHENTICATED" && /MFA/i.test(String(err?.message))
+      );
+      assert.doesNotThrow(() => assertAdminMfa({ mfaVerified: true }));
+    } finally {
+      if (prevDisable === undefined) delete process.env.ABATE_DISABLE_DEV_TOKEN;
+      else process.env.ABATE_DISABLE_DEV_TOKEN = prevDisable;
+      resetConfigCache();
+    }
+  });
+
   console.log(`\x1b[32m[SUCCESS] ${passed} fast unit and policy tests passed.\x1b[0m`);
 }
 

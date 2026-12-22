@@ -16,7 +16,7 @@ test.describe("Organizations & Tenant Isolation E2E", () => {
     await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
 
     // Click Organizations tab
-    await page.getByRole("button", { name: /Organizations & Idempotency/i }).click();
+    await page.locator("nav.tabs-navigation").getByRole("button", { name: "Organizations", exact: true }).click();
 
     const testOrgName = `Litigation Practice ${Date.now()}`;
     await page.getByLabel(/Organization \/ Team Name/i).fill(testOrgName);
