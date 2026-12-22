@@ -21,16 +21,15 @@ services:
       - ./backend/db/init:/docker-entrypoint-initdb.d:ro
 
   objectstore:
-    image: minio/minio:RELEASE.2024-03-05T04-48-44Z
+    image: versity/versitygw:latest
     container_name: abate-objectstore
     restart: unless-stopped
-    command: server /data --console-address ":9001"
+    command: ["--port", ":9000", "posix", "/data"]
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin_dev_only
+      ROOT_ACCESS_KEY: minioadmin
+      ROOT_SECRET_KEY: minioadmin_dev_only
     ports:
       - "9000:9000"
-      - "9001:9001"
     volumes:
       - miniodata:/data
 

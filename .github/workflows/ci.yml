@@ -257,7 +257,7 @@ jobs:
           npm --prefix backend run check:endpoints
           npm --prefix backend run sim-30d -- --tcp
 
-      - name: Run S3-mode tenant export & derived-copy purge suite against live MinIO and PostgreSQL
+      - name: Run S3-mode tenant export & derived-copy purge suite against live S3 gateway and PostgreSQL
         env:
           ABATE_REQUIRE_PG: "1"
           DATABASE_URL_MIGRATOR: postgres://abate_migrator:migrator_pw@localhost:${{ env.POSTGRES_PORT }}/abate
@@ -278,19 +278,21 @@ jobs:
           OBJECT_STORE_SECRET_KEY: minioadmin_dev_only
         run: |
           set -euo pipefail
-          trap 'docker rm -f abate-ci-minio >/dev/null 2>&1 || true' EXIT
-          docker run -d --rm --name abate-ci-minio \
+          mkdir -p /tmp/abate-ci-s3-data
+          trap 'docker rm -f abate-ci-s3 >/dev/null 2>&1 || true; rm -rf /tmp/abate-ci-s3-data' EXIT
+          docker run -d --rm --name abate-ci-s3 \
             -p 127.0.0.1:9000:9000 \
-            -e MINIO_ROOT_USER=minioadmin \
-            -e MINIO_ROOT_PASSWORD=minioadmin_dev_only \
-            minio/minio:RELEASE.2024-03-05T04-48-44Z server /data
+            -v /tmp/abate-ci-s3-data:/data \
+            -e ROOT_ACCESS_KEY=minioadmin \
+            -e ROOT_SECRET_KEY=minioadmin_dev_only \
+            versity/versitygw:latest --port :9000 posix /data
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1; then
+            if curl -sS -o /dev/null http://127.0.0.1:9000/ 2>/dev/null; then
               break
             fi
             if [ "$i" -eq 30 ]; then
-              echo "MinIO failed to become ready"
-              docker logs abate-ci-minio || true
+              echo "S3 gateway failed to become ready"
+              docker logs abate-ci-s3 || true
               exit 1
             fi
             sleep 1
