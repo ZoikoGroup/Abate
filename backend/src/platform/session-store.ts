@@ -129,6 +129,8 @@ export async function createAuthSession(
     authMethod: "oidc" | "dev";
     mfaVerified: boolean;
     refreshToken?: string | null;
+    /** Cap inherited from the session this one replaces, so rotation never restarts the absolute lifetime */
+    notAfter?: string | null;
     now?: Date;
     cfg?: AppConfig;
   }
@@ -136,8 +138,10 @@ export async function createAuthSession(
   const cfg = args.cfg ?? loadConfig();
   const now = args.now ?? new Date();
   const sessionId = args.sessionId || crypto.randomUUID();
-  const idleExpiresAt = new Date(now.getTime() + cfg.sessionIdleTimeoutSeconds * 1000).toISOString();
-  const absoluteExpiresAt = new Date(now.getTime() + cfg.sessionAbsoluteTimeoutSeconds * 1000).toISOString();
+  const freshAbsoluteMs = now.getTime() + cfg.sessionAbsoluteTimeoutSeconds * 1000;
+  const absoluteMs = args.notAfter ? Math.min(freshAbsoluteMs, Date.parse(args.notAfter)) : freshAbsoluteMs;
+  const idleExpiresAt = new Date(Math.min(now.getTime() + cfg.sessionIdleTimeoutSeconds * 1000, absoluteMs)).toISOString();
+  const absoluteExpiresAt = new Date(absoluteMs).toISOString();
   const refreshHash = args.refreshToken ? hashToken(args.refreshToken) : null;
 
   await tx.q(

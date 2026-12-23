@@ -909,7 +909,10 @@ export function registerAuthRoutes(app: Express): void {
 
       const targetRole = targetActor.memberships[0]?.domain_role || who.role;
 
-      // Rotate session (revoke prior session id to prevent fixation)
+      // Rotate session (revoke prior session id to prevent fixation), keeping its absolute expiry
+      const prior = who.sessionId
+        ? await validateAndTouchAuthSession(who.tenantId, who.sessionId, new Date(), cfg)
+        : null;
       if (who.sessionId) {
         await revokeAuthSession(who.tenantId, who.sessionId, "TENANT_SWITCH");
       }
@@ -922,6 +925,7 @@ export function registerAuthRoutes(app: Express): void {
           role: targetRole,
           authMethod: isDevTokenEnabled(cfg) ? "dev" : "oidc",
           mfaVerified: Boolean(who.mfaVerified),
+          notAfter: prior?.absoluteExpiresAt,
           cfg
         });
         await tx.q(
@@ -942,6 +946,7 @@ export function registerAuthRoutes(app: Express): void {
         return created;
       });
 
+      const ttlSec = Math.min(3600, Math.max(1, Math.floor((Date.parse(newSession.absoluteExpiresAt) - Date.now()) / 1000)));
       const sessionJwt = createSessionCookieToken(
         {
           tenantId,
@@ -951,14 +956,14 @@ export function registerAuthRoutes(app: Express): void {
           sessionId: newSession.id,
           mfaVerified: Boolean(who.mfaVerified)
         },
-        3600,
+        ttlSec,
         cfg
       );
       const csrfToken = crypto.randomBytes(24).toString("base64url");
 
       res.setHeader("Set-Cookie", [
-        formatSessionCookie(sessionJwt, 3600, cfg),
-        formatCsrfCookie(csrfToken, 3600, cfg)
+        formatSessionCookie(sessionJwt, ttlSec, cfg),
+        formatCsrfCookie(csrfToken, ttlSec, cfg)
       ]);
       res.status(200).json({
         selected: true,
