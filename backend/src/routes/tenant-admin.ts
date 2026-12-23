@@ -14,7 +14,7 @@ import { loadConfig, isHardenedEnv } from "../platform/config";
 import { toErrorResponse, AppError } from "../platform/errors";
 import { runCommand, computeRequestHash } from "../platform/command";
 import { authenticate, resolveActor, authorize, assertAdminMfa, APPROVAL_ROLES } from "../domains/tenant/auth";
-import { withTenant } from "../platform/db/with-tenant";
+import { withTenant, type Tx } from "../platform/db/with-tenant";
 import { maskSubjectIdentifier } from "../domains/support";
 import { getAiQuotaStatus } from "../domains/ai";
 import { getDefaultEntitlements } from "../domains/lifecycle";
@@ -154,6 +154,39 @@ function authorizeTenantAdmin(
 function hashEmail(email: string): string {
   const cfg = loadConfig();
   return crypto.createHmac("sha256", cfg.pseudonymSecret).update(`invite:${email.trim().toLowerCase()}`).digest("hex");
+}
+
+/**
+ * A workspace must not lose its last Tenant Admin. Another active user has to hold EMPLOYER_ADMIN from `at`
+ * with no end date, so a time-boxed grant cannot leave the workspace without one later. The per-tenant lock
+ * stops two admins from removing each other at the same moment.
+ */
+async function assertAnotherTenantAdminRemains(
+  tx: Tx,
+  tenantId: string,
+  isRemoved: (membership: any) => boolean,
+  at: Date
+): Promise<void> {
+  await tx.q("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`tenant-admin:${tenantId}`]);
+  const memberships = await tx.q(`SELECT id, principal_id, domain_role, valid_from, valid_to, version FROM effective_membership`);
+  const principals = await tx.q(`SELECT id, active FROM principal`);
+  const activeIds = new Set(principals.rows.filter((p: any) => p.active !== false).map((p: any) => p.id));
+  const admins = memberships.rows.filter((m: any) => m.domain_role === "EMPLOYER_ADMIN" && activeIds.has(m.principal_id));
+
+  const removesLiveGrant = admins.some(
+    (m: any) => isRemoved(m) && (!m.valid_to || new Date(m.valid_to).getTime() > Date.now())
+  );
+  if (!removesLiveGrant) return;
+
+  const anotherRemains = admins.some(
+    (m: any) => !isRemoved(m) && !m.valid_to && new Date(m.valid_from).getTime() <= at.getTime()
+  );
+  if (!anotherRemains) {
+    throw new AppError(
+      "CONFLICT",
+      "A workspace must keep at least one Tenant Admin. First give another active user the Tenant Admin role with no end date."
+    );
+  }
 }
 
 export function registerTenantAdminRoutes(app: Express): void {
@@ -300,6 +333,7 @@ export function registerTenantAdminRoutes(app: Express): void {
           }
           const curVersion = Number(cur.rows[0].version || 1);
           assertVersionMatch(req, curVersion, "principal");
+          await assertAnotherTenantAdminRemains(tx, who.tenantId, (m) => m.principal_id === principalId, new Date());
 
           await tx.q(
             `UPDATE principal SET active = $1, deactivated_at = now(), version = version + 1 WHERE id = $2`,
@@ -600,6 +634,11 @@ export function registerTenantAdminRoutes(app: Express): void {
           const effectiveEnd = input.validTo
             ? (Date.parse(input.validTo) > Date.parse(target.valid_from) ? input.validTo : minValidTo)
             : (Date.now() > Date.parse(target.valid_from) ? new Date().toISOString() : minValidTo);
+
+          if (target.domain_role === "EMPLOYER_ADMIN") {
+            const fromWhen = new Date(Math.max(Date.parse(effectiveEnd), Date.now()));
+            await assertAnotherTenantAdminRemains(tx, who.tenantId, (m) => m.id === membershipId, fromWhen);
+          }
 
           await tx.q(
             `UPDATE effective_membership SET valid_to = $1, version = version + 1 WHERE id = $2 AND tenant_id = $3`,
