@@ -174,6 +174,13 @@ function assertLogoutCsrf(req: Request): void {
   }
 }
 
+/** A suspended or offboarding tenant takes no new members, and accepting an invite must never reactivate it. */
+function assertTenantAcceptsMembers(state: unknown): void {
+  if (state === "SUSPENDED" || state === "OFFBOARDING") {
+    throw new AppError("CONFLICT", `Invitation cannot be accepted while the workspace is ${state}.`);
+  }
+}
+
 export function registerAuthRoutes(app: Express): void {
   // -------------------------------------------------------------
   // Public Demo Request Intake (/api/v2/public/demo-requests)
@@ -277,10 +284,12 @@ export function registerAuthRoutes(app: Express): void {
 
       let mfaSatisfied = !isHardenedEnv(cfg.appEnv) && input.mfaConfirmed;
       let resolvedSubject = input.externalSubject || input.email.toLowerCase();
+      let tokenSubject: string | null = null;
       if (input.idToken) {
         const oidcClaims = await verifyOidcJwt(input.idToken, { cfg });
         if (typeof oidcClaims.sub === "string" && oidcClaims.sub) {
           resolvedSubject = oidcClaims.sub;
+          tokenSubject = oidcClaims.sub;
         }
         if (hasOidcMfaClaim(oidcClaims)) {
           mfaSatisfied = true;
@@ -322,6 +331,9 @@ export function registerAuthRoutes(app: Express): void {
             await tx.q(`UPDATE platform_tenant_invite SET status = $1, revoked_at = now(), version = version + 1 WHERE id = $2`, ["EXPIRED", inv.id]);
             throw new AppError("CONFLICT", "Invitation link has expired.");
           }
+
+          const tenantRes = await tx.q(`SELECT state FROM tenant WHERE id = $1 FOR UPDATE`, [inv.tenant_id]);
+          assertTenantAcceptsMembers(tenantRes.rows[0]?.state);
 
           // Create or locate principal
           const existingP = await tx.q(`SELECT id FROM principal WHERE tenant_id = $1 AND external_subject = $2`, [inv.tenant_id, resolvedSubject]);
@@ -436,6 +448,14 @@ export function registerAuthRoutes(app: Express): void {
         if (new Date(inv.expires_at).getTime() <= now.getTime()) {
           await tx.q(`UPDATE tenant_invitation SET status = $1, revoked_at = now(), version = version + 1 WHERE id = $2`, ["EXPIRED", inv.id]);
           throw new AppError("CONFLICT", "Invitation link has expired.");
+        }
+
+        const tenantRes = await tx.q(`SELECT state FROM tenant WHERE id = $1`, [claims.tenantId]);
+        assertTenantAcceptsMembers(tenantRes.rows[0]?.state);
+
+        // An invitation pinned to a subject must not hand that identity's session to somebody else's sign-in
+        if (input.idToken && inv.external_subject && inv.external_subject !== tokenSubject) {
+          throw new AppError("FORBIDDEN", "Invitation is bound to a different sign-in identity.");
         }
 
         const effectiveSubject = inv.external_subject || resolvedSubject;
