@@ -76,6 +76,8 @@ services:
       APP_ENV: test
       PORT: "5000"
       CLIENT_URL: http://localhost:5173
+      # One nginx hop fronts the API; without this every visitor shares the proxy's IP and one rate-limit bucket
+      TRUST_PROXY: "1"
       ABATE_REQUIRE_PG: "1"
       DATABASE_URL_MIGRATOR: postgres://abate_migrator:migrator_pw@postgres:5432/abate
       DATABASE_URL_APP: postgres://abate_app:app_pw@postgres:5432/abate
