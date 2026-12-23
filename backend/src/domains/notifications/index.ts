@@ -357,6 +357,12 @@ export async function markAllNotificationsRead(
   });
 }
 
+/** Notifications are best-effort, but a failure must be visible. Logs the error code only, never content or recipients. */
+function logNotificationFailure(eventType: NotificationEventType, stage: string, err: unknown): void {
+  const code = (err as { code?: unknown } | null)?.code;
+  console.error(`[Notifications] ${eventType} ${stage} failed: ${typeof code === "string" ? code : "unknown"}`);
+}
+
 /**
  * Resolves active principal IDs holding any of the target roles in a tenant
  * (under FORCE RLS via withTenant) and dispatches privacy-safe notifications.
@@ -399,28 +405,35 @@ export async function notifyTenantRoles(input: {
         return ids;
       });
       for (const id of memberIds) recipients.add(id);
-    } catch {
+    } catch (err) {
       // Fall back to fallbackPrincipalIds if membership query is unavailable in minimal unit fixtures
+      logNotificationFailure(input.eventType, "recipient lookup", err);
     }
 
     let createdCount = 0;
     for (const principalId of recipients) {
-      const created = await createNotification({
-        tenantId: input.tenantId,
-        recipientPrincipalId: principalId,
-        eventType: input.eventType,
-        severity: input.severity,
-        title: input.title,
-        body: input.body,
-        resourceType: input.resourceType,
-        resourceId: input.resourceId,
-        actionPath: input.actionPath,
-        dedupeKey: input.dedupeKey
-      });
-      if (created) createdCount++;
+      // One bad recipient must not stop delivery to the others
+      try {
+        const created = await createNotification({
+          tenantId: input.tenantId,
+          recipientPrincipalId: principalId,
+          eventType: input.eventType,
+          severity: input.severity,
+          title: input.title,
+          body: input.body,
+          resourceType: input.resourceType,
+          resourceId: input.resourceId,
+          actionPath: input.actionPath,
+          dedupeKey: input.dedupeKey
+        });
+        if (created) createdCount++;
+      } catch (err) {
+        logNotificationFailure(input.eventType, "delivery", err);
+      }
     }
     return createdCount;
-  } catch {
+  } catch (err) {
+    logNotificationFailure(input.eventType, "delivery", err);
     return 0;
   }
 }
@@ -468,7 +481,8 @@ export async function emitControlOverdueNotification(args: {
       actionPath: "/app/risk-assurance",
       dedupeKey: `control-overdue:${args.controlId}:${dayKey}`
     });
-  } catch {
+  } catch (err) {
+    logNotificationFailure("CONTROL_OVERDUE", "delivery", err);
     return null;
   }
 }
@@ -520,7 +534,8 @@ export async function emitJobFailedNotification(args: {
       actionPath: "/app/operations",
       dedupeKey: `job-failed:${args.jobId}`
     });
-  } catch {
+  } catch (err) {
+    logNotificationFailure("JOB_FAILED", "delivery", err);
     return null;
   }
 }

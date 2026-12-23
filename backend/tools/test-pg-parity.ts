@@ -922,6 +922,19 @@ async function main() {
     });
   });
 
+  await check("Notification fan-out: an unknown recipient does not block delivery to valid role holders", async () => {
+    const { notifyTenantRoles } = await import("../src/domains/notifications/index.js");
+    const sent = await notifyTenantRoles({
+      tenantId: tenantA,
+      roles: ["RISK_OWNER"],
+      fallbackPrincipalIds: [crypto.randomUUID()], // no such principal: violates the recipient foreign key
+      eventType: "APPROVAL_REQUESTED",
+      title: "Control approval requested",
+      body: "A control awaits review."
+    });
+    assert.ok(sent >= 1, "Valid RISK_OWNER must still be notified");
+  });
+
   console.log(`\n\x1b[32m✔ Live PostgreSQL Parity & Role Isolation Suite PASSED (${passed} checks).\x1b[0m\n`);
   process.exit(0);
 }
