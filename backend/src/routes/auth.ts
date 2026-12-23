@@ -314,7 +314,7 @@ export function registerAuthRoutes(app: Express): void {
         const accepted = await withPlatformAdmin(async (tx) => {
           const invRes = await tx.q(
             `SELECT id, tenant_id, organization_id, email_hash, token_hash, domain_role, status, expires_at
-             FROM platform_tenant_invite WHERE id = $1`,
+             FROM platform_tenant_invite WHERE id = $1 FOR UPDATE`,
             [claims.inviteId]
           );
           if (!invRes.rowCount || invRes.rowCount === 0) {
@@ -432,7 +432,7 @@ export function registerAuthRoutes(app: Express): void {
       const accepted = await withTenant(claims.tenantId, async (tx) => {
         const invRes = await tx.q(
           `SELECT id, tenant_id, organization_id, email_hash, token_hash, external_subject, domain_role, valid_from, valid_to, status, expires_at
-           FROM tenant_invitation WHERE id = $1`,
+           FROM tenant_invitation WHERE id = $1 FOR UPDATE`,
           [claims.inviteId]
         );
         if (!invRes.rowCount || invRes.rowCount === 0) {

@@ -863,7 +863,7 @@ export function registerRegistrationRoutes(app: Express): void {
       const requestId = String(res.locals.requestId || "");
 
       const outcome = await withPlatformAdmin(async (tx) => {
-        const rRes = await tx.q(`SELECT * FROM access_request WHERE id = $1`, [reqId]);
+        const rRes = await tx.q(`SELECT * FROM access_request WHERE id = $1 FOR UPDATE`, [reqId]);
         if (!rRes.rowCount || rRes.rowCount === 0) {
           throw new AppError("NOT_FOUND", "Access request not found.");
         }
@@ -1058,7 +1058,7 @@ export function registerRegistrationRoutes(app: Express): void {
       const requestId = String(res.locals.requestId || "");
 
       const out = await withPlatformAdmin(async (tx) => {
-        const rRes = await tx.q(`SELECT id, status FROM access_request WHERE id = $1`, [reqId]);
+        const rRes = await tx.q(`SELECT id, status FROM access_request WHERE id = $1 FOR UPDATE`, [reqId]);
         if (!rRes.rowCount || rRes.rowCount === 0) throw new AppError("NOT_FOUND", "Access request not found.");
         if (rRes.rows[0].status === "PROVISIONED") {
           throw new AppError("CONFLICT", "Cannot reject an access request that has already been provisioned.");
@@ -1101,7 +1101,7 @@ export function registerRegistrationRoutes(app: Express): void {
       const requestId = String(res.locals.requestId || "");
 
       const out = await withPlatformAdmin(async (tx) => {
-        const rRes = await tx.q(`SELECT id, status FROM access_request WHERE id = $1`, [reqId]);
+        const rRes = await tx.q(`SELECT id, status FROM access_request WHERE id = $1 FOR UPDATE`, [reqId]);
         if (!rRes.rowCount || rRes.rowCount === 0) throw new AppError("NOT_FOUND", "Access request not found.");
         if (rRes.rows[0].status === "PROVISIONED" || rRes.rows[0].status === "REJECTED") {
           throw new AppError("CONFLICT", `Cannot request info for access request in status ${rRes.rows[0].status}.`);

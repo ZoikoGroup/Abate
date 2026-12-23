@@ -1963,7 +1963,7 @@ export function registerAdminRoutes(app: Express): void {
 
       const out = await withPlatformAdmin(async (tx) => {
         const cur = await tx.q(
-          `SELECT id, action_type, target_type, target_id, payload, reason, requested_by, status, expires_at, version FROM admin_approval_request WHERE id = $1`,
+          `SELECT id, action_type, target_type, target_id, payload, reason, requested_by, status, expires_at, version FROM admin_approval_request WHERE id = $1 FOR UPDATE`,
           [id]
         );
         if (!cur.rowCount || cur.rowCount === 0) throw new AppError("NOT_FOUND", "Approval request not found.");
@@ -2017,7 +2017,7 @@ export function registerAdminRoutes(app: Express): void {
 
       const out = await withPlatformAdmin(async (tx) => {
         const cur = await tx.q(
-          `SELECT id, action_type, target_type, target_id, requested_by, status, version FROM admin_approval_request WHERE id = $1`,
+          `SELECT id, action_type, target_type, target_id, requested_by, status, version FROM admin_approval_request WHERE id = $1 FOR UPDATE`,
           [id]
         );
         if (!cur.rowCount || cur.rowCount === 0) throw new AppError("NOT_FOUND", "Approval request not found.");

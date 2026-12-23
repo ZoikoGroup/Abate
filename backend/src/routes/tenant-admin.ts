@@ -905,7 +905,7 @@ export function registerTenantAdminRoutes(app: Express): void {
         requestHash: computeRequestHash({ invitationId, ...input }),
         actor,
         body: async (tx) => {
-          const cur = await tx.q(`SELECT id, status, version FROM tenant_invitation WHERE id = $1`, [invitationId]);
+          const cur = await tx.q(`SELECT id, status, version FROM tenant_invitation WHERE id = $1 FOR UPDATE`, [invitationId]);
           if (!cur.rowCount || cur.rowCount === 0) {
             throw new AppError("NOT_FOUND", "Invitation not found.");
           }
@@ -972,7 +972,7 @@ export function registerTenantAdminRoutes(app: Express): void {
         body: async (tx) => {
           const cur = await tx.q(
             `SELECT id, organization_id, email_hash, external_subject, domain_role, valid_from, valid_to, status, version
-             FROM tenant_invitation WHERE id = $1`,
+             FROM tenant_invitation WHERE id = $1 FOR UPDATE`,
             [invitationId]
           );
           if (!cur.rowCount || cur.rowCount === 0) {
