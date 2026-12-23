@@ -935,6 +935,19 @@ async function main() {
     assert.ok(sent >= 1, "Valid RISK_OWNER must still be notified");
   });
 
+  await check("Worker liveness: the API reads it from scheduled_job, not from its own idle process", async () => {
+    const { readLiveWorkerMetrics } = await import("../src/worker/live-metrics.js");
+    const setLastRun = (sql: string) => withWorker((tx) => tx.q(`UPDATE scheduled_job SET last_run_at = ${sql}`));
+
+    await setLastRun("now()");
+    const alive = await readLiveWorkerMetrics(true);
+    assert.strictEqual(alive.state, "RUNNING");
+    assert.ok(alive.heartbeatAt, "Heartbeat must come from the last completed job");
+
+    await setLastRun("now() - interval '1 day'");
+    assert.strictEqual((await readLiveWorkerMetrics(true)).state, "STOPPED", "A silent worker must show as stopped");
+  });
+
   console.log(`\n\x1b[32m✔ Live PostgreSQL Parity & Role Isolation Suite PASSED (${passed} checks).\x1b[0m\n`);
   process.exit(0);
 }

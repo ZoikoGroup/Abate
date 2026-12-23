@@ -23,10 +23,9 @@ import {
 } from "../domains/support";
 import { withTenant, withWorker, withOps, withPlatformAdmin } from "../platform/db/with-tenant";
 import { recordPlatformAudit } from "./admin";
-import { getWorkerMetrics } from "../worker/daemon";
-import { collectLiveOperationalState } from "../worker/live-metrics";
+import { collectLiveOperationalState, readLiveWorkerMetrics } from "../worker/live-metrics";
 import { listScheduledJobs } from "../worker/scheduler";
-import { getHeader } from "./helpers";
+import { getHeader, checkPgHealthSafe } from "./helpers";
 
 // The ops plane flips kill switches without four-eyes approval, so a written reason is required.
 const OpsKillSwitchInput = KillSwitchInput.extend({
@@ -456,7 +455,7 @@ export function registerOpsRoutes(app: Express): void {
   app.get("/api/v2/ops/jobs", async (req: Request, res: Response) => {
     try {
       await authenticateSupport(getHeader(req, "authorization"));
-      const metrics = getWorkerMetrics();
+      const metrics = await readLiveWorkerMetrics(await checkPgHealthSafe());
 
       // Fetch live counts and entries from db using worker role
       const stats = await withWorker(async (tx) => {
