@@ -33,7 +33,7 @@ test.describe("Enterprise 20-Step Demo Journey & AI-Disabled Workflow", () => {
     await expect(page.getByRole("dialog", { name: "Notification Centre" })).toBeVisible();
     await page.getByRole("button", { name: "Close notifications" }).click();
 
-    await page.getByRole("button", { name: "User profile menu" }).click();
+    await page.getByRole("button", { name: "Account menu" }).click();
     await expect(page.getByRole("menu", { name: "Account and session actions" })).toBeVisible();
     await page.keyboard.press("Escape");
 
@@ -49,7 +49,7 @@ test.describe("Enterprise 20-Step Demo Journey & AI-Disabled Workflow", () => {
 
     // Step 6: Check Connections
     await nav.getByRole("button", { name: "Connections", exact: true }).click();
-    await expect(page.getByRole("heading", { name: /Ingestion & Work-State Ledger/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Connections", exact: true })).toBeVisible();
 
     // Step 7 & Step 8: Open Analytics & inspect a released cohort metric
     await nav.getByRole("button", { name: "Analytics", exact: true }).click();
@@ -109,7 +109,7 @@ test.describe("Enterprise 20-Step Demo Journey & AI-Disabled Workflow", () => {
     await expect(page.getByTestId("action-provider-mode-badge")).toContainText("Simulation");
 
     // Step 18: Explore AI Work-Design Risk & Plane B Outcomes
-    await nav.getByRole("button", { name: "Outcomes & AI Change", exact: true }).click();
+    await nav.getByRole("button", { name: "Outcomes", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Work-Design Outcomes & Governed AI Change/i })).toBeVisible();
 
     // Step 19: Review administration (Users & Roles, Policy & Sector, Data Lifecycle)
@@ -155,7 +155,7 @@ test.describe("Enterprise 20-Step Demo Journey & AI-Disabled Workflow", () => {
       expect(ksOn.status()).toBe(200);
 
       await page.goto(BASE_URL);
-      await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
       const nav = page.getByRole("navigation", { name: "Abate Workspaces" });
       await nav.getByRole("button", { name: "Hazards & Controls", exact: true }).click();
 

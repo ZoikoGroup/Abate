@@ -9,7 +9,7 @@ test.describe("Phase 3 Privacy Compiler & Phase 4 Hazards E2E", () => {
   test("suppresses small cohorts (n = 9), releases compliant cohorts (n = 10), and registers an authoritative hazard", async ({ page }) => {
     await page.goto(BASE_URL);
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
     // 1. Analytics (Phase 3)
     await page.locator("nav.tabs-navigation").getByRole("button", { name: "Analytics", exact: true }).click();

@@ -41,7 +41,7 @@ test.describe("Remaining 58-Screen Coverage & WCAG 2.1 AA Gates", () => {
   test("Screen 8: NotificationCenter loads live inbox & toggles real preferences via /api/v2/notifications", async ({ page }) => {
     await page.goto(BASE_URL);
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
     const bellBtn = page.getByRole("button", { name: /Notifications/i }).first();
     await expect(bellBtn).toBeVisible();
@@ -57,12 +57,14 @@ test.describe("Remaining 58-Screen Coverage & WCAG 2.1 AA Gates", () => {
   test("Screens 39 & 40: Tenant Admin Account & Sessions (timezone) and Offboarding views render and pass Axe", async ({ page }) => {
     await page.goto(BASE_URL);
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
+    await page.getByRole("button", { name: "Demo tools" }).click();
     const roleSelect = page.getByLabel(/Effective Domain Role:/i);
     const tokPromise = page.waitForResponse((r) => r.url().includes("/api/v2/auth/token") && r.request().method() === "POST");
     await roleSelect.selectOption("EMPLOYER_ADMIN");
     expect((await tokPromise).status()).toBe(200);
+    await page.getByRole("button", { name: "Close demo tools" }).click();
 
     await page.locator("nav.tabs-navigation").getByRole("button", { name: "Users & Roles", exact: true }).click();
     await expect(page.getByRole("tab", { name: "Account & Sessions" })).toBeVisible({ timeout: 10_000 });
@@ -97,12 +99,12 @@ test.describe("Remaining 58-Screen Coverage & WCAG 2.1 AA Gates", () => {
   test("Screens 57 & 58: Help, Glossary, What We Never Collect, and self-hosted OpenAPI 3.1 API Reference work and pass Axe", async ({ page }) => {
     await page.goto(BASE_URL);
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
     await page.locator("nav.tabs-navigation").getByRole("button", { name: "Help & API Docs", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Glossary of Core Concepts/i })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole("heading", { name: /What We Never Collect/i })).toBeVisible();
-    await expect(page.getByRole("heading", { name: /API Reference/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /API Reference \(OpenAPI/i })).toBeVisible();
     await expect(page.getByText(/\/api\/v2\/organizations/i).first()).toBeVisible({ timeout: 10_000 });
     await assertAxeClean(page, "Help, Glossary & API Docs (Screens 57 & 58)");
   });
@@ -110,7 +112,7 @@ test.describe("Remaining 58-Screen Coverage & WCAG 2.1 AA Gates", () => {
   test("PR 4: Append-Only Audit Trail queues async tenant export job and displays export history table", async ({ page }) => {
     await page.goto(BASE_URL);
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
     await page.locator("nav.tabs-navigation").getByRole("button", { name: "Audit Log", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Tenant Data Export Jobs/i })).toBeVisible({ timeout: 10_000 });

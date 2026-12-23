@@ -21,7 +21,7 @@ services:
       - ./backend/db/init:/docker-entrypoint-initdb.d:ro
 
   objectstore:
-    image: versity/versitygw:latest
+    image: versity/versitygw@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
     container_name: abate-objectstore
     restart: unless-stopped
     command: [ "--port", ":9000", "posix", "/data" ]

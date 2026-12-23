@@ -10,7 +10,7 @@ const TENANT_B_ID = "00000000-0000-4000-b000-00000000000b";
 async function openTab(page: Page, tabName: string) {
   await page.goto(BASE_URL);
   await page.waitForLoadState("domcontentloaded");
-  await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
   const navBtn = page.locator("nav.tabs-navigation").getByRole("button", { name: tabName, exact: true });
   await navBtn.click();
 }
@@ -24,28 +24,31 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
 
   test("Navbar: tenant switch, role switch, refresh, live demo toggle & dev mode session", async ({ page }) => {
     await page.goto(BASE_URL);
-    await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
-    // Switch Role
+    // Switch Role via Demo tools drawer
+    await page.getByRole("button", { name: "Demo tools" }).click();
     const roleSelect = page.getByLabel(/Effective Domain Role:/i);
     await roleSelect.selectOption("REVIEWER");
     await expect(roleSelect).toHaveValue("REVIEWER");
     await roleSelect.selectOption("RISK_OWNER");
+    await page.getByRole("button", { name: "Close demo tools" }).click();
 
-    // Switch Tenant
-    const tenantSelect = page.getByLabel(/Active Tenant Scope:/i);
+    // Switch Tenant via sidebar tenant switcher card
+    const tenantSelect = page.getByLabel("Active workspace");
     const tenantBRes = page.waitForResponse(r => r.url().includes("/api/v2/auth/token") && r.request().method() === "POST");
     await tenantSelect.selectOption(TENANT_B_ID);
     expect((await tenantBRes).status()).toBe(200);
     await expect(page.getByText(/Active Tenant Organizations \(Beacon Chambers/i)).toBeVisible({ timeout: 10_000 });
 
-    // Refresh
+    // Refresh via Demo tools drawer
+    await page.getByRole("button", { name: "Demo tools" }).click();
     const refreshRes = page.waitForResponse(r => r.url().includes("/api/v2/organizations") && r.request().method() === "GET");
-    await page.getByRole("button", { name: "Refresh live data" }).click();
+    await page.getByRole("button", { name: /Refresh workspace data/i }).click();
     expect((await refreshRes).status()).toBe(200);
 
-    // Launch Live Demo Console & return
-    await page.getByRole("button", { name: /Launch Guided Live Demo Console/i }).click();
+    // Launch Live Demo Console from Demo tools drawer & return
+    await page.getByRole("dialog", { name: "Demo tools" }).getByRole("button", { name: "Live Demo Console" }).click();
     await expect(page.getByRole("heading", { name: /Live Demo Console/i })).toBeVisible({ timeout: 10_000 });
     await page.getByRole("button", { name: /Back to App/i }).click();
     await expect(page.locator("nav.tabs-navigation")).toBeVisible({ timeout: 10_000 });
@@ -55,37 +58,38 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await openTab(page, "Organizations");
     const uniqueName = `Chambers Unit ${Date.now()}`;
 
-    await page.getByRole("button", { name: /Generate New Key/i }).click();
-    await page.getByLabel(/Organization \/ Team Name/i).fill(uniqueName);
+    await page.getByText("How this works — request safety & validation").click();
+    await page.getByRole("button", { name: "New key" }).click();
+    await page.getByLabel("Unit name").fill(uniqueName);
 
     const createRes = page.waitForResponse(r => r.url().includes("/api/v2/organizations") && r.request().method() === "POST");
-    await page.getByRole("button", { name: /Create Organization via runCommand/i }).click();
+    await page.getByRole("button", { name: "Add unit" }).click();
     expect([200, 201]).toContain((await createRes).status());
-    await expect(page.getByText(/Successfully processed command via runCommand pipeline/i)).toBeVisible();
+    await expect(page.getByText(/Added organizational unit/i)).toBeVisible();
     await expect(page.getByRole("list", { name: "Organization hierarchy" }).getByText(uniqueName)).toHaveCount(1);
 
     const replayRes = page.waitForResponse(r => r.url().includes("/api/v2/organizations") && r.request().method() === "POST");
-    await page.getByRole("button", { name: /Replay Exact Same Request/i }).click();
+    await page.getByRole("button", { name: "Replay identical request" }).click();
     expect((await replayRes).status()).toBe(200);
     await expect(page.getByRole("list", { name: "Organization hierarchy" }).getByText(uniqueName)).toHaveCount(1);
 
     const conflictRes = page.waitForResponse(r => r.url().includes("/api/v2/organizations") && r.request().method() === "POST");
-    await page.getByRole("button", { name: /Tamper Payload with Same Key/i }).click();
+    await page.getByRole("button", { name: "Test conflict with changed name" }).click();
     expect((await conflictRes).status()).toBe(409);
     await expect(page.getByText(/409 CONFLICT: Idempotency Key collision/i)).toBeVisible();
     await expect(page.getByText(/Request ID:/i)).toBeVisible();
 
-    await page.getByLabel(/Inject prohibited field/i).check();
-    await page.getByLabel(/Organization \/ Team Name/i).fill("Surveillance Probe Org");
+    await page.getByLabel(/Include a disallowed field/i).check();
+    await page.getByLabel("Unit name").fill("Surveillance Probe Org");
     const decoyRes = page.waitForResponse(r => r.url().includes("/api/v2/organizations") && r.request().method() === "POST");
-    await page.getByRole("button", { name: /Create Organization via runCommand/i }).click();
+    await page.getByRole("button", { name: "Add unit" }).click();
     expect((await decoyRes).status()).toBe(400);
     await expect(page.getByText(/CONSTITUTIONAL BOUNDARY DEFENDED/i)).toBeVisible();
   });
 
   test("Connections tab: every batch, decoy, revision & connection control works", async ({ page }) => {
     await openTab(page, "Connections");
-    await expect(page.getByRole("heading", { name: /Ingestion & Work-State Ledger/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Connections", exact: true })).toBeVisible();
 
     const cleanRes = page.waitForResponse(r => r.url().includes("/api/v2/connectors/zoikotime/batches") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Send Clean Batch/i }).click();
@@ -405,8 +409,8 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await expect(page.getByText(/KILL SWITCH DEACTIVATED/i)).toBeVisible();
   });
 
-  test("Outcomes & AI Change tab: Plane B toggle, prohibited claim, evaluation & AI change work", async ({ page }) => {
-    await openTab(page, "Outcomes & AI Change");
+  test("Outcomes tab: Plane B toggle, prohibited claim, evaluation & AI change work", async ({ page }) => {
+    await openTab(page, "Outcomes");
     await expect(page.getByRole("heading", { name: /Work-Design Outcomes & Governed AI Change/i })).toBeVisible();
 
     // Refresh
@@ -547,7 +551,7 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
 
   test("Tenant Isolation Lab tab: Simulates cross-tenant read and asserts 404 NOT_FOUND", async ({ page }) => {
     await openTab(page, "Tenant Isolation Lab");
-    await expect(page.getByRole("heading", { name: /Tenant Isolation & Security Boundary/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Tenant Isolation Lab" })).toBeVisible();
 
     const atkRes = page.waitForResponse(r => r.url().includes("/api/v2/organizations/") && r.request().method() === "GET");
     await page.getByRole("button", { name: /Simulate Cross-Tenant Read/i }).click();

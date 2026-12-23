@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { api, ApiError, type OutboxDrainReport, PRESET_TENANTS } from "../../api/client";
 import { StateView } from "../StateView";
+import { PageHeader } from "../ui";
 
 interface OutboxTabProps {
   currentTenant: typeof PRESET_TENANTS[0];
@@ -41,7 +42,11 @@ export function OutboxTab({ currentTenant, onRefresh, token }: OutboxTabProps) {
   };
 
   return (
-    <div className="tab-pane">
+    <div className="tab-pane ds-stack">
+      <PageHeader
+        title="Transactional Outbox"
+        description="Inspect atomic event delivery guarantees and trigger a sandbox worker drain pass."
+      />
       <div className="card">
         <div className="card-header">
           <div>

@@ -116,7 +116,7 @@ export function HazardWorkspaceCard({
             <button
               type="button"
               onClick={() => onChangeReleaseId(BASELINE_RELEASE_ID)}
-              style={{ background: "none", border: "none", color: "var(--coral)", cursor: "pointer", fontSize: "0.75rem", padding: 0, textDecoration: "underline" }}
+              style={{ background: "none", border: "none", color: "var(--ds-coral-600)", cursor: "pointer", fontSize: "0.75rem", padding: 0, textDecoration: "underline" }}
             >
               Use Seeded Baseline
             </button>

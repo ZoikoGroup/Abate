@@ -9,7 +9,7 @@ test.describe("Phase 5 Legal Holds & Phase 8 Support Operations E2E", () => {
   test("places and releases a legal hold, signs in as support, verifies diagnostic receipt, and displays ratified dossier", async ({ page }) => {
     await page.goto(BASE_URL);
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
     // 1. Data Lifecycle (Phase 5)
     await page.locator("nav.tabs-navigation").getByRole("button", { name: "Data Lifecycle", exact: true }).click();

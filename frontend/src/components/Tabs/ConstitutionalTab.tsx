@@ -1,6 +1,7 @@
 // frontend/src/components/Tabs/ConstitutionalTab.tsx
 import type { SystemHealth, SystemInfo } from "../../api/client";
 import { StateView } from "../StateView";
+import { PageHeader } from "../ui";
 
 interface ConstitutionalTabProps {
   health: SystemHealth | null;
@@ -9,7 +10,11 @@ interface ConstitutionalTabProps {
 
 export function ConstitutionalTab({ health, info }: ConstitutionalTabProps) {
   return (
-    <div className="tab-pane">
+    <div className="tab-pane ds-stack">
+      <PageHeader
+        title="System Invariants"
+        description="Core privacy, isolation, and two-plane governance boundaries enforced across every layer."
+      />
       {!health && (
         <StateView state={{ kind: "loading" }} />
       )}
@@ -99,31 +104,31 @@ export function ConstitutionalTab({ health, info }: ConstitutionalTabProps) {
             <span className="domain-code">S01</span>
             <div className="domain-name">Tenant & Organization</div>
             <div className="domain-desc">Identity, effective memberships, forced RLS, tenant-local context.</div>
-            <span className="status-pill status-live">ACTIVE (Phase 1)</span>
+            <span className="status-pill status-live">Active</span>
           </div>
           <div className="domain-item">
             <span className="domain-code">S02 / S03</span>
             <div className="domain-name">Ingestion & Work Ledger</div>
             <div className="domain-desc">Allowlisted connectors, minimized receipts, canonical revisions.</div>
-            <span className="status-pill">Phase 2</span>
+            <span className="status-pill status-live">Active</span>
           </div>
           <div className="domain-item">
             <span className="domain-code">S04 / S06</span>
             <div className="domain-name">Measurement & Privacy Release</div>
             <div className="domain-desc">Protected computation; n&ge;10 gate, overlap suppression, channel parity.</div>
-            <span className="status-pill">Phase 3</span>
+            <span className="status-pill status-live">Active</span>
           </div>
           <div className="domain-item">
             <span className="domain-code">S05 / S07</span>
             <div className="domain-name">Hazards & Interventions</div>
             <div className="domain-desc">Reviewed causes, version-bound approvals, verified evidence packages.</div>
-            <span className="status-pill">Phase 4</span>
+            <span className="status-pill status-live">Active</span>
           </div>
           <div className="domain-item">
             <span className="domain-code">S08 / S09</span>
             <div className="domain-name">AI & Safe Action Execution</div>
             <div className="domain-desc">Bounded AI proposals, typed catalogs, independent kill-switches.</div>
-            <span className="status-pill">Phase 6</span>
+            <span className="status-pill status-live">Active</span>
           </div>
           <div className="domain-item">
             <span className="domain-code">S10</span>

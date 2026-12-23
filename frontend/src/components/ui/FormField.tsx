@@ -22,6 +22,17 @@ export function FormField({
 }: FormFieldProps) {
   const hintId = hint ? `${htmlFor}-hint` : undefined;
   const errorId = error ? `${htmlFor}-error` : undefined;
+  const describedBy = error ? errorId : hintId;
+
+  const enhancedChild = React.isValidElement(children)
+    ? React.cloneElement(children as React.ReactElement<Record<string, unknown>>, {
+        ...(describedBy && !(children.props as Record<string, unknown>)["aria-describedby"]
+          ? { "aria-describedby": describedBy }
+          : {}),
+        ...(error ? { "aria-invalid": true } : {})
+      })
+    : children;
+
   return (
     <div className={`ds-field${className ? ` ${className}` : ""}`}>
       <label htmlFor={htmlFor} className="ds-field-label">
@@ -32,7 +43,7 @@ export function FormField({
           </span>
         )}
       </label>
-      {children}
+      {enhancedChild}
       {hint && !error && (
         <span id={hintId} className="ds-field-hint">
           {hint}

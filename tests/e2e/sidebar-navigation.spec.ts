@@ -27,9 +27,10 @@ test.describe("Unified Left Sidebar & Mobile Drawer Accessibility", () => {
     await hazardsBtn.click();
     await expect(hazardsBtn).toHaveAttribute("aria-current", "page");
 
-    // Synthetic demo banner visible in both top ribbon and sidebar in demo mode
+    // Synthetic demo banner shown once in the top ribbon in demo mode (never duplicated inside sidebar)
     await expect(page.locator(".env-ribbon-demo")).toBeVisible();
-    await expect(page.locator(".sidebar-synthetic-banner")).toContainText("Synthetic demo data. Not customer data.");
+    await expect(page.locator(".env-ribbon-demo")).toContainText("Synthetic demo data. Not customer data.");
+    await expect(page.locator(".sidebar-synthetic-banner")).toHaveCount(0);
 
     // Organization context at top and user profile footer at bottom of sidebar
     await expect(page.getByTestId("sidebar-org-context")).toBeVisible();

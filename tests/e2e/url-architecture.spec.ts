@@ -66,7 +66,7 @@ test.describe("URL Path Architecture (ZAB-WEB-URL-001) & WCAG 2.1 AA E2E", () =>
   test("deep-links /app/risk-assurance directly to Hazards & Controls tab with noindex", async ({ page }) => {
     await page.goto(`${BASE_URL}/app/risk-assurance`);
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole("heading", { name: /Hazard Workspace/i })).toBeVisible({ timeout: 10_000 });
 
     const robots = await page.locator('meta[name="robots"]').getAttribute("content");

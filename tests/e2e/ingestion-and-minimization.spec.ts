@@ -9,11 +9,11 @@ test.describe("Phase 2 Ingestion & Connection Lifecycle E2E", () => {
   test("ingests clean batches, drops surveillance decoys, registers CalendarCadence connection, and toggles state", async ({ page }) => {
     await page.goto(BASE_URL);
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
     await page.locator("nav.tabs-navigation").getByRole("button", { name: "Connections", exact: true }).click();
     await expect(
-      page.getByRole("heading", { name: /Ingestion & Work-State Ledger/i })
+      page.getByRole("heading", { name: "Connections", exact: true })
     ).toBeVisible({ timeout: 10_000 });
 
     // 1. Clean ZoikoTime batch

@@ -90,8 +90,9 @@ test.describe("Tenant Registration, Invite, Login, Logout & Accessibility E2E", 
     // Record a protected history entry before logging out so Back navigates within the app history
     await page.evaluate(() => window.history.pushState(null, "", "/#tab=audit"));
 
-    // 4. Sign Out and assert Back button does not show protected workspace data
-    await page.getByRole("button", { name: /Sign out/i }).click();
+    // 4. Sign Out via Account menu and assert Back button does not show protected workspace data
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: /Sign Out/i }).click();
     await expect(page.getByRole("heading", { name: /Sign in/i })).toBeVisible({ timeout: 10_000 });
     await page.goBack();
     await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toHaveCount(0);

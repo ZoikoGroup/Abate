@@ -7,8 +7,9 @@
 1. **Pinned Base Images:** Use digest-pinned base images (`@sha256:...`) in `backend/Dockerfile` and `frontend/Dockerfile` and deploy via `infra/docker-compose.staging.yml`.
 2. **Non-Root Execution:** Both backend and frontend containers run as non-root users (`user: "10001:10001"` / unprivileged NGINX).
 3. **Secrets From Files (`ABATE_SECRETS_FILE`):** Never pass production/staging secrets via plain-text `ENV` or CLI arguments. Mount a read-only secret file (e.g., `/run/secrets/abate_pilot_secrets.json`) and set `ABATE_SECRETS_FILE=/run/secrets/abate_pilot_secrets.json` (see `ops/pilot-secrets.example.json` for required keys including `DATABASE_URL_PUBLIC_INTAKE`).
-4. **Dev Token Endpoint Disabled (`404`):** Set `APP_ENV=staging` and `ABATE_DISABLE_DEV_TOKEN=1`. Requests to the dev token issuer `POST /api/v2/auth/token` (and `POST /api/v2/auth/refresh`, `POST /api/v2/auth/support-token`) return `404 NOT_FOUND`. Staging and production refuse to start if `ABATE_DISABLE_DEV_TOKEN` is set to `0`.
-5. **Same-Origin Reverse Proxy:** Terminate TLS at the reverse proxy and serve the React SPA (`/`) and Express API (`/api/*`) on the same origin with strict CSP, HSTS, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`.
+4. **Dev Token Endpoint Disabled (`404`) & Email Provider Hardening:** Set `APP_ENV=staging`, `ABATE_DISABLE_DEV_TOKEN=1`, and `ABATE_EMAIL_PROVIDER=smtp` (or `http`). Requests to dev token endpoints return `404 NOT_FOUND`, demo tools/banners are omitted, and startup fails closed if `ABATE_DISABLE_DEV_TOKEN=0` or `ABATE_EMAIL_PROVIDER=console`.
+5. **Same-Origin Reverse Proxy:** Terminate TLS at the reverse proxy and serve the React SPA (`/`) and Express API (`/api/*`) on the same origin with strict CSP (`default-src 'self'`), HSTS, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`.
+6. **Human-Supplied Staging Inputs:** Record host, domain, OIDC issuer/audience/JWKS, SMTP/HTTP email provider, S3 bucket + KMS key, and secret manager details in `docs/governance/staging-decisions.md` before running `npm --prefix backend run preflight:staging`.
 
 ## 2. Database & Object Storage
 
@@ -19,9 +20,9 @@
 ## 3. Health, Readiness & Smoke Verification
 
 - **Liveness / Health:** `GET /api/health` returns `200 OK` with PostgreSQL and object-store status.
-- **Post-Deploy Smoke Suite:**
+- **Post-Deploy Smoke Suite (Hardened Mode):**
   ```bash
-  BASE_URL=https://staging.abate.example npm --prefix backend run smoke
+  SMOKE_EXPECT_HARDENED=1 BASE_URL=https://staging.abate.example npm --prefix backend run smoke
   ```
   Verifies `/api/health`, `/api/v2/contracts/openapi.json`, authentication, idempotent replay (`200`), conflict (`409`), missing `Idempotency-Key` (`400`), cross-tenant isolation (`404`), un-onboarded ingestion refusal (`403`), and privacy release query.
 - **Playwright & Axe Against Deployed URL:**

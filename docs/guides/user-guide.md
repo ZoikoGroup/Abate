@@ -23,10 +23,10 @@ Zoiko Abate is organizational work-design and psychosocial-risk governance infra
 ---
 
 ## 3. Core Plane A Workflow (`DETECT -> ATTRIBUTE -> CONTROL -> VERIFY`)
-1. **Cohort Analytics & Privacy**: Query a released cohort metric and review any suppression or stale-data notices.
+1. **Analytics**: Query a released cohort metric and review any suppression or stale-data notices.
 2. **Hazards & Controls**: Register a hazard referencing an explicit Release ID, propose and review structural organizational causes, create a control draft, obtain independent approval (separation of duties prevents self-approval), record implementation, pin a verification plan, and conclude verification.
-3. **Audit Verifier & Merkle**: Issue, verify, and download short-lived signed evidence packages. Run `npx tsx backend/tools/verify-evidence.ts <bundle.json>` offline to independently verify SHA-256 hashes and Merkle inclusion proofs.
-4. **Bounded AI Assistance (Optional)**: AI outputs are always labeled **Proposed (Not accepted)**, cite retrieved released items only, and never execute changes automatically. If AI is disabled via kill switch or quota, the full manual workflow remains available.
+3. **Evidence**: Issue, verify, and download short-lived signed evidence packages. Run `npx tsx backend/tools/verify-evidence.ts <bundle.json>` offline to independently verify SHA-256 hashes and Merkle inclusion proofs.
+4. **AI Assistant (Optional)**: AI outputs are always labeled **Proposed (Not accepted)**, cite retrieved released items only, and never execute changes automatically. If AI is disabled via kill switch or quota, the full manual workflow remains available.
 
 ---
 

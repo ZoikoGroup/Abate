@@ -162,7 +162,7 @@ test.describe("Stage B Item 6: Hardened OIDC Session Login & Dev Token Lockdown 
       expect(exRes.status()).toBe(200);
 
       // Assert workspace loads using HttpOnly session cookie (no localStorage dev bearer)
-      await expect(page.getByRole("button", { name: /Sign out of OIDC session/i })).toBeVisible({
+      await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible({
         timeout: 10_000
       });
       await expect(page.getByText(/Active Tenant Organizations \(Apex Legal Partners/i)).toBeVisible({
@@ -211,11 +211,12 @@ test.describe("Stage B Item 6: Hardened OIDC Session Login & Dev Token Lockdown 
       expect(sessionCookie).toBeTruthy();
       expect(sessionCookie?.httpOnly).toBe(true);
 
-      // 4. Sign out and verify session termination returns to OIDC Sign-In screen
+      // 4. Sign out via Account menu and verify session termination returns to OIDC Sign-In screen
       const logoutPromise = page.waitForResponse(
         (r) => r.url().includes("/api/v2/auth/logout") && r.request().method() === "POST"
       );
-      await page.getByRole("button", { name: /Sign out of OIDC session/i }).click();
+      await page.getByRole("button", { name: "Account menu" }).click();
+      await page.getByRole("menuitem", { name: /Sign Out/i }).click();
       expect((await logoutPromise).status()).toBe(204);
       await expect(page.getByRole("heading", { name: /Sign in with your Identity Provider/i })).toBeVisible({
         timeout: 10_000

@@ -10,10 +10,11 @@ test.describe("Login Screen, Sign Out, and Hardened Super Admin Console", () => 
     const bootstrapSubject = `auth0|e2e-admin-${suffix}@corp.example`;
 
     await page.goto(BASE_URL);
-    await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
-    // Sign out from initial tenant session
-    const signOutBtn = page.getByRole("button", { name: /Sign out/i });
+    // Sign out from initial tenant session via Account menu
+    await page.getByRole("button", { name: "Account menu" }).click();
+    const signOutBtn = page.getByRole("menuitem", { name: /Sign Out/i });
     await expect(signOutBtn).toBeVisible();
     await signOutBtn.click();
 

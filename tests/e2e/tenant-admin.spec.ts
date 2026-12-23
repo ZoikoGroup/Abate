@@ -22,13 +22,15 @@ test.describe("Tenant Admin Workspace E2E & Accessibility", () => {
     const renamedOrgName = `E2E Admin Unit Renamed ${suffix}`;
 
     await page.goto(BASE_URL);
-    await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
-    // Switch role to EMPLOYER_ADMIN so Tenant Admin mutation controls are enabled
+    // Switch role to EMPLOYER_ADMIN via Demo tools drawer so Tenant Admin mutation controls are enabled
+    await page.getByRole("button", { name: "Demo tools" }).click();
     const roleSelect = page.getByLabel(/Effective Domain Role:/i);
     const tokPromise = page.waitForResponse((r) => r.url().includes("/api/v2/auth/token") && r.request().method() === "POST");
     await roleSelect.selectOption("EMPLOYER_ADMIN");
     expect((await tokPromise).status()).toBe(200);
+    await page.getByRole("button", { name: "Close demo tools" }).click();
 
     // Open Users & Roles tab
     await page.locator("nav.tabs-navigation").getByRole("button", { name: "Users & Roles", exact: true }).click();

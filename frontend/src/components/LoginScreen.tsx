@@ -153,7 +153,7 @@ export function LoginScreen({
             className="tabs-navigation"
             role="tablist"
             aria-label="Authentication Portal Mode"
-            style={{ marginBottom: "0.25rem", padding: 0, borderBottom: "1px solid #D9D2DD" }}
+            style={{ marginBottom: "0.25rem", padding: 0, borderBottom: "1px solid var(--ds-ivory-200)" }}
           >
             <button
               type="button"
@@ -218,10 +218,10 @@ export function LoginScreen({
                     value={selectedRole}
                     onChange={(e) => setSelectedRole(e.target.value)}
                   >
-                    <option value="RISK_OWNER">Risk Owner (S05/S07 Hazards &amp; Controls)</option>
-                    <option value="CONTROL_OWNER">Control Owner (Implementation &amp; Evidence)</option>
-                    <option value="REVIEWER">Reviewer (Verification &amp; Audit)</option>
-                    <option value="EMPLOYER_ADMIN">Employer Admin (Org, Ingestion &amp; Governance)</option>
+                    <option value="RISK_OWNER">Risk Owner</option>
+                    <option value="CONTROL_OWNER">Control Owner</option>
+                    <option value="REVIEWER">Reviewer</option>
+                    <option value="EMPLOYER_ADMIN">Employer Admin</option>
                   </select>
                 </div>
 
@@ -249,20 +249,18 @@ export function LoginScreen({
                   {onOpenDemo && (
                     <button
                       type="button"
-                      className="btn btn-secondary"
+                      className="ds-btn ds-btn--secondary"
                       onClick={onOpenDemo}
-                      style={{ borderColor: "#A83828", color: "#A83828", fontWeight: 600 }}
                     >
-                      ✨ Launch Guided Live Demo (12 Steps)
+                      Launch Guided Live Demo
                     </button>
                   )}
                 </div>
               </form>
             ) : (
               <form onSubmit={(e) => void handleDevSuperAdminSubmit(e)} style={{ display: "grid", gap: "0.95rem" }} noValidate>
-                <div className="info-banner" style={{ background: "#F5F2F8", borderLeft: "4px solid #2B1B38", padding: "0.75rem 1rem", borderRadius: 6 }}>
-                  <strong>Zero-Impersonation Perimeter:</strong> Super Admin manages platform infrastructure, tenant lifecycle,
-                  role memberships, governance packs, feature flags, and kill switches. It cannot view workforce facts or bypass Privacy Release.
+                <div className="info-banner" style={{ background: "var(--ds-aubergine-50)", borderLeft: "3px solid var(--ds-aubergine-900)", padding: "0.75rem 1rem", borderRadius: "8px" }}>
+                  <strong>Platform Administration:</strong> Platform sign-in requires a second verification step (MFA) through your identity provider. Platform roles manage tenant lifecycle and governance without accessing customer workforce records.
                 </div>
                 <div>
                   <label htmlFor="login-operator-input" className="context-label" style={{ display: "block", marginBottom: "0.35rem" }}>
@@ -368,7 +366,7 @@ export function LoginScreen({
               style={{
                 marginTop: "0.5rem",
                 paddingTop: "1rem",
-                borderTop: "1px solid #D9D2DD",
+                borderTop: "1px solid var(--ds-ivory-200)",
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",

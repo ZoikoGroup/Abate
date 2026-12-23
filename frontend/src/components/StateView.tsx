@@ -1,5 +1,12 @@
 // frontend/src/components/StateView.tsx
 import React from "react";
+import {
+  ActivityIcon,
+  InfoIcon,
+  LockIcon,
+  ShieldAlertIcon,
+  XCircleIcon
+} from "./ui/Icons";
 
 export type ViewState =
   | { kind: "loading"; message?: string }
@@ -31,7 +38,7 @@ export function StateView({ state, children }: StateViewProps) {
     case "empty":
       return (
         <div className="state-box state-empty" role="status">
-          <span className="state-badge">EMPTY</span>
+          <span className="state-badge"><InfoIcon size={13} aria-hidden="true" /> EMPTY</span>
           <p>{state.reason}</p>
         </div>
       );
@@ -48,7 +55,7 @@ export function StateView({ state, children }: StateViewProps) {
     case "unauthorized":
       return (
         <div className="state-box state-unauthorized" role="alert">
-          <span className="state-badge badge-danger">ACCESS DENIED</span>
+          <span className="state-badge badge-danger"><LockIcon size={13} aria-hidden="true" /> ACCESS DENIED</span>
           <p>You do not have access to this resource.</p>
         </div>
       );
@@ -56,7 +63,7 @@ export function StateView({ state, children }: StateViewProps) {
     case "conflict":
       return (
         <div className="state-box state-conflict" role="alert">
-          <span className="state-badge badge-warning">CONFLICT (409)</span>
+          <span className="state-badge badge-warning"><ShieldAlertIcon size={13} aria-hidden="true" /> CONFLICT (409)</span>
           <p><strong>Version or Idempotency Conflict:</strong> {state.hint}</p>
           <small>This changed or the idempotency key was reused with different payload content.</small>
         </div>
@@ -65,7 +72,7 @@ export function StateView({ state, children }: StateViewProps) {
     case "cancelled":
       return (
         <div className="state-box state-empty" role="status">
-          <span className="state-badge">CANCELLED</span>
+          <span className="state-badge"><XCircleIcon size={13} aria-hidden="true" /> CANCELLED</span>
           <p>{state.reason || "This operation was cancelled before completion."}</p>
         </div>
       );
@@ -73,9 +80,9 @@ export function StateView({ state, children }: StateViewProps) {
     case "failed":
       return (
         <div className="state-box state-failed" role="alert">
-          <span className="state-badge badge-danger">REQUEST FAILED</span>
+          <span className="state-badge badge-danger"><XCircleIcon size={13} aria-hidden="true" /> REQUEST FAILED</span>
           <p>{state.message || "Something went wrong."}</p>
-          <small className="monospace">Audit Reference: {state.requestId}</small>
+          <small className="monospace">Request ID: {state.requestId}</small>
         </div>
       );
 
@@ -83,6 +90,7 @@ export function StateView({ state, children }: StateViewProps) {
       return (
         <div className="state-stale-wrapper">
           <div className="stale-banner" role="status">
+            <ActivityIcon size={14} aria-hidden="true" />
             <span>Data as of {state.asOf}. Downstream updates in progress.</span>
           </div>
           {children}
@@ -93,6 +101,7 @@ export function StateView({ state, children }: StateViewProps) {
       return (
         <div className="state-partial-wrapper">
           <div className="partial-banner" role="status">
+            <InfoIcon size={14} aria-hidden="true" />
             <span>Partial dataset: {state.note}</span>
           </div>
           {children}

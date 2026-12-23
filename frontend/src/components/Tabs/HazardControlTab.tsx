@@ -34,7 +34,7 @@ import {
 import { getSectorUi, getSectorVocabulary, isSectorPackActive, labelFor } from "../../utils/vocabulary";
 import { StateView } from "../StateView";
 import { CorrectionBanner } from "../CorrectionBanner";
-import { Badge, Card, PageHeader } from "../ui";
+import { Badge, PageHeader } from "../ui";
 import { HazardWorkspaceCard } from "./hazards/HazardWorkspaceCard";
 import { HazardCausesCard } from "./hazards/HazardCausesCard";
 import { HazardControlLifecycleCard } from "./hazards/HazardControlLifecycleCard";
@@ -858,19 +858,16 @@ export function HazardControlTab({
 
   return (
     <div className="tab-container ds-stack">
-      <Card>
-        <PageHeader
-          headingLevel="h2"
-          title="Hazard, Control, Approval & Verification Workflow"
-          description={`Plane A chain of accountability for ${displayTenantName}: Hazard → Cause → Control → Owner → Action → Outcome → Review. An implemented task is not an effective control until independently verified. Active vocabulary: ${vocab.workItem} · ${vocab.unit} · ${vocab.supervisor}.`}
-          badge={
-            <div className="ds-toolbar-row">
-              <Badge tone="aubergine">DOMAIN S05 / S07</Badge>
-              <Badge tone="coral">PLANE A · AI-INDEPENDENT</Badge>
-            </div>
-          }
-        />
-      </Card>
+      <PageHeader
+        title="Hazards & Controls"
+        description={`Risk assurance workflow for ${displayTenantName}: Hazard → Cause → Control → Owner → Action → Outcome → Review. Active vocabulary: ${vocab.workItem} · ${vocab.unit} · ${vocab.supervisor}.`}
+        badge={
+          <div className="ds-toolbar-row">
+            <Badge tone="aubergine">Risk assurance</Badge>
+            <Badge tone="coral">AI-independent</Badge>
+          </div>
+        }
+      />
 
       <div className="ds-subtabs" role="tablist" aria-label="Hazard workflow stage filter">
         {(
@@ -1037,7 +1034,7 @@ export function HazardControlTab({
                 <div style={{ fontSize: "0.8rem", color: "var(--muted-text)" }}>
                   Consecutive late-night sessions: <strong>{fatigueAssessment.consecutiveLateNightsCount} days</strong>.
                   {fatigueAssessment.hasFatigueSurge && (
-                    <span style={{ marginLeft: "0.5rem", color: "var(--coral)", fontWeight: 600 }}>
+                    <span style={{ marginLeft: "0.5rem", color: "var(--ds-coral-600)", fontWeight: 600 }}>
                       {sectorUi.mandatoryNote}
                     </span>
                   )}

@@ -11,8 +11,7 @@ import {
   PRESET_TENANTS
 } from "../../api/client";
 import { getSectorVocabulary } from "../../utils/vocabulary";
-import { Badge, Card, DataTable, SearchInput, StateView, type DataTableColumn } from "../ui";
-import { SectorPackSelector } from "../SectorPackSelector";
+import { Badge, Button, Card, DataTable, Disclosure, FormField, PageHeader, SearchInput, StateView, type DataTableColumn } from "../ui";
 import { buildOrgHierarchy } from "./workspace/workspaceHelpers";
 
 interface OrganizationsTabProps {
@@ -37,6 +36,7 @@ export function OrganizationsTab({
   onRefresh
 }: OrganizationsTabProps) {
   const vocab = getSectorVocabulary(sectorProfile);
+  void onSectorProfileChange;
   const displayTenantName = tenantName || currentTenant.name;
   const [orgName, setOrgName] = useState("");
   const [orgSearch, setOrgSearch] = useState("");
@@ -144,8 +144,8 @@ export function OrganizationsTab({
 
       setFeedback({
         type: "success",
-        message: "Successfully processed command via runCommand pipeline!",
-        details: `Org ID: ${res.id} | Name: "${res.name}" | Idempotency Key: "${keyToUse}"`
+        message: `Added organizational unit "${res.name}".`,
+        details: `Unit ID: ${res.id} · Request key: ${keyToUse}`
       });
 
       setOrgName("");
@@ -190,14 +190,25 @@ export function OrganizationsTab({
 
   return (
     <div className="tab-pane ds-stack">
-      {onSectorProfileChange && (
-        <SectorPackSelector token={token} sectorProfile={sectorProfile} onChanged={onSectorProfileChange} />
-      )}
+      <PageHeader
+        title="Organizations"
+        description={`Manage organizational units, hierarchy, and effective role memberships for ${displayTenantName}.`}
+        actions={
+          <Button
+            variant="primary"
+            onClick={() => {
+              const el = document.getElementById("org-name");
+              el?.focus();
+            }}
+          >
+            New unit
+          </Button>
+        }
+      />
 
       <Card
-        title="Create Organization Unit (Domain S01)"
-        subtitle="Executes through the runCommand pipeline with strict Zod parsing, atomic idempotency claim, and transactional outbox emission."
-        actions={<Badge tone="aubergine">IDEMPOTENT PIPELINE</Badge>}
+        title="Add organizational unit"
+        subtitle="Create a new unit in your workspace hierarchy. Duplicate submissions are prevented automatically."
       >
         <form
           onSubmit={(e) => {
@@ -206,8 +217,11 @@ export function OrganizationsTab({
           }}
           className="form-grid"
         >
-          <div className="form-group">
-            <label htmlFor="org-name" className="form-label">Organization / Team Name:</label>
+          <FormField
+            htmlFor="org-name"
+            label="Unit name"
+            hint={`Enter the name of the ${vocab.unit.toLowerCase()} or organizational unit.`}
+          >
             <input
               id="org-name"
               type="text"
@@ -216,40 +230,77 @@ export function OrganizationsTab({
               onChange={(e) => setOrgName(e.target.value)}
               placeholder={`e.g. Regional ${vocab.unit}`}
             />
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="org-idem-key" className="form-label">Idempotency-Key Header:</label>
-            <div style={{ display: "flex", gap: "0.5rem" }}>
-              <input
-                id="org-idem-key"
-                type="text"
-                className="form-input monospace"
-                value={idempotencyKey}
-                onChange={(e) => setIdempotencyKey(e.target.value)}
-                required
-              />
-              <button type="button" className="btn btn-secondary btn-sm" onClick={handleGenerateKey}>
-                ⟳ Generate New Key
-              </button>
-            </div>
-          </div>
-
-          <div className="form-group" style={{ gridColumn: "1 / -1" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.875rem", cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={injectProhibitedField}
-                onChange={(e) => setInjectProhibitedField(e.target.checked)}
-              />
-              <span>Inject prohibited field (<code>keystroke_tracker_payload</code>) to test strict Zod rejection</span>
-            </label>
-          </div>
+          </FormField>
 
           <div className="button-group" style={{ gridColumn: "1 / -1" }}>
-            <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? "Executing Command..." : "Create Organization via runCommand"}
-            </button>
+            <Button type="submit" variant="primary" disabled={submitting}>
+              {submitting ? "Adding unit..." : "Add unit"}
+            </Button>
+          </div>
+
+          <div style={{ gridColumn: "1 / -1" }}>
+            <Disclosure summary="How this works — request safety & validation">
+              <div className="ds-stack">
+                <p className="text-sm" style={{ color: "var(--ds-ink-600)" }}>
+                  Every write request carries a unique request key so accidental retries never create duplicate units, and unrecognized fields are rejected before storage.
+                </p>
+
+                <FormField
+                  htmlFor="org-idem-key"
+                  label="Request key"
+                  hint="Reusing the same key with the same name returns the original unit; changing the name returns a conflict."
+                >
+                  <div style={{ display: "flex", gap: "0.5rem" }}>
+                    <input
+                      id="org-idem-key"
+                      type="text"
+                      className="form-input monospace"
+                      value={idempotencyKey}
+                      onChange={(e) => setIdempotencyKey(e.target.value)}
+                      required
+                    />
+                    <Button variant="secondary" size="sm" onClick={handleGenerateKey}>
+                      New key
+                    </Button>
+                  </div>
+                </FormField>
+
+                <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.875rem", cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={injectProhibitedField}
+                    onChange={(e) => setInjectProhibitedField(e.target.checked)}
+                  />
+                  <span>Include a disallowed field (<code>keystroke_tracker_payload</code>) to verify schema rejection</span>
+                </label>
+
+                {lastSubmission && (
+                  <div className="ds-auth-callout">
+                    <p className="text-sm">
+                      Last submitted key: <code className="monospace">{lastSubmission.key}</code> for unit &ldquo;<strong>{lastSubmission.orgName}</strong>&rdquo;.
+                    </p>
+                    <div className="button-group" style={{ marginTop: "0.5rem" }}>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void handleCreate({ name: lastSubmission.orgName }, lastSubmission.key)}
+                        disabled={submitting}
+                      >
+                        Replay identical request
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void handleCreate({ name: `${lastSubmission.orgName} [TAMPERED]` }, lastSubmission.key)}
+                        disabled={submitting}
+                      >
+                        Test conflict with changed name
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </Disclosure>
           </div>
         </form>
 
@@ -261,32 +312,6 @@ export function OrganizationsTab({
           >
             <div className="feedback-title">{feedback.message}</div>
             {feedback.details && <p className="monospace text-sm">{feedback.details}</p>}
-          </div>
-        )}
-
-        {lastSubmission && (
-          <div className="ds-auth-callout" style={{ marginTop: "1rem" }}>
-            <p className="text-sm">
-              Last submitted key: <code className="monospace">{lastSubmission.key}</code> for unit &ldquo;<strong>{lastSubmission.orgName}</strong>&rdquo;.
-            </p>
-            <div className="button-group" style={{ marginTop: "0.5rem" }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => void handleCreate({ name: lastSubmission.orgName }, lastSubmission.key)}
-                disabled={submitting}
-              >
-                ⟲ Replay Exact Same Request (Expect 200 Cached)
-              </button>
-              <button
-                type="button"
-                className="btn btn-warning btn-sm"
-                onClick={() => void handleCreate({ name: `${lastSubmission.orgName} [TAMPERED]` }, lastSubmission.key)}
-                disabled={submitting}
-              >
-                ⚠ Tamper Payload with Same Key (Expect 409 Conflict)
-              </button>
-            </div>
           </div>
         )}
       </Card>

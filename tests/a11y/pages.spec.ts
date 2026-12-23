@@ -15,7 +15,7 @@ const TAB_AUDIT_NAMES = [
   "Hazards & Controls",
   "Evidence",
   "AI Assistant",
-  "Outcomes & AI Change",
+  "Outcomes",
   "Users & Roles",
   "Data Lifecycle",
   "Policy & Sector",
@@ -32,7 +32,7 @@ test.describe("WCAG 2.1 AA Accessibility Gates", () => {
     test(`no serious or critical a11y violations on ${tabName}`, async ({ page }) => {
       await page.goto(BASE_URL);
       await page.waitForLoadState("domcontentloaded");
-      await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
       await page.locator("nav.tabs-navigation").getByRole("button", { name: tabName, exact: true }).click();
       await page.waitForTimeout(200);
@@ -83,7 +83,7 @@ test.describe("WCAG 2.1 AA Accessibility Gates", () => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.goto(BASE_URL);
       await page.waitForLoadState("domcontentloaded");
-      await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
       if (vp.width <= 900) {
         const drawerTrigger = page.getByRole("button", { name: "Open navigation menu" });

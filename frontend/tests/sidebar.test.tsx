@@ -75,10 +75,10 @@ assert.ok(adminHtml.includes("Policy &amp; Sector"));
 assert.ok(adminHtml.includes("Audit Log"));
 assert.ok(adminHtml.includes("Legal Sector Pack"));
 assert.ok(adminHtml.includes("DEMO"));
-assert.ok(adminHtml.includes("Synthetic demo data. Not customer data."));
+assert.ok(!adminHtml.includes("sidebar-synthetic-banner"), "Synthetic demo banner must live once in the top bar, never duplicated inside Sidebar");
 assert.ok(adminHtml.includes('aria-expanded="true"'));
 assert.ok(adminHtml.includes('aria-label="Collapse sidebar"'), "Must include collapse rail toggle button");
-assert.ok(adminHtml.includes("30-Day Simulation (Simulation)"), "Demo group must include labelled Simulation item");
+assert.ok(adminHtml.includes("30-Day Simulation"), "Demo group must include 30-Day Simulation item");
 
 // 3. Fail closed when allowedNav is null (before /api/v2/me resolves)
 const nullNavHtml = renderToStaticMarkup(

@@ -134,7 +134,7 @@ export function OutcomesAiChangeTab({
     } catch (err: unknown) {
       setFeedback({
         type: "error",
-        title: "✖ FAILED TO LOAD PHASE 7 DATA",
+        title: "Could not load outcomes data",
         details: fmtOutcomeErr(err)
       });
     } finally {
