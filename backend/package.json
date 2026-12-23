@@ -52,6 +52,7 @@
     "prune-outbox": "tsx tools/prune-outbox.ts",
     "test-worker": "tsx tools/test-worker-crash-lab.ts",
     "test-identity-races": "tsx tools/test-identity-races.ts",
+    "test-ingest-races": "tsx tools/test-ingest-races.ts",
     "test-s3-exports": "tsx tools/test-s3-exports.ts",
     "test-ingest": "tsx tools/test-phase2-ingestion.ts",
     "test-privacy": "tsx tools/test-reconstruction.ts",
