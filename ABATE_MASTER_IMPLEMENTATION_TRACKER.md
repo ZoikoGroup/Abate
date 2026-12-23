@@ -9,6 +9,7 @@
 - **Overall Status:** **Feature-complete for the pilot scope on synthetic data, verification pending** (live-PostgreSQL CI run on push, staging deployment & evidence, and named human/governance sign-offs remain open).
 - **Controlling Specs Status:** Standalone `ZAB-BE-001`–`010` specification documents are **NOT present** in this repository (confirmed by recursive file search and `docs/governance/be-spec-reconciliation.md:5`). Where derived PDF guides conflict with inline code/ADR references, `CR-01`–`CR-05` remain flagged for Architecture Owner review (`G-04` / `G9`).
 - **Live PostgreSQL Status (This Environment):** **UNREACHABLE** — Docker daemon pipe not running (`//./pipe/docker_engine` unavailable) and `127.0.0.1:5432` returned `ECONNREFUSED`. **No item below is marked `VERIFIED` for PostgreSQL/RLS parity based on `memDb` runs.**
+- **Update 2026-12-23:** the line above and section 7 describe the 2026-12-21 audit environment. CI on `main` runs the live-PostgreSQL and Playwright jobs and passed for PR #64 and PR #65. Phase B0 was also re-checked locally against live PostgreSQL 16.2; phases B1–B8 have not been individually re-checked yet, so their status columns below are unchanged.
 
 ## Allowed Statuses (Strict)
 

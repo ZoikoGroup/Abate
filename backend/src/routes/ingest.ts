@@ -77,21 +77,14 @@ export function registerIngestRoutes(app: Express): void {
       const connectionId = String(req.params.id);
 
       const ifMatch = getHeader(req, "if-match");
-      if (ifMatch) {
-        const current = await getConnection({ who, actor, connectionId });
-        const expectedEtag = String(current.state);
-        const cleanMatch = ifMatch.replace(/^W\//, "").replace(/^"|"$/g, "");
-        if (cleanMatch !== expectedEtag) {
-          throw new AppError("CONFLICT", `Stale connection state conflict: expected state "${expectedEtag}". Refresh and retry.`);
-        }
-      }
 
       const out = await setConnectionState({
         who,
         actor,
         connectionId,
         newState,
-        idempotencyKey: getHeader(req, "idempotency-key") || undefined
+        idempotencyKey: getHeader(req, "idempotency-key") || undefined,
+        expectedState: ifMatch ? ifMatch.replace(/^W\//, "").replace(/^"|"$/g, "") : undefined
       });
       if (out.body?.state) {
         res.setHeader("ETag", `"${out.body.state}"`);
@@ -232,7 +225,7 @@ export function registerIngestRoutes(app: Express): void {
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
       const connFilter = typeof req.query.connectionId === "string" ? req.query.connectionId.trim() : "";
 
-      const receipts = await listReceipts({ who, actor, limit: 1000 });
+      const receipts = await listReceipts({ who, actor, limit: 1000, connectionId: connFilter || undefined });
       const filtered = connFilter ? receipts.filter((r: any) => String(r.connection_id || r.connectionId || "") === connFilter) : receipts;
       const page = applyCursorPagination(filtered, {
         cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
@@ -256,7 +249,7 @@ export function registerIngestRoutes(app: Express): void {
       const limit = parseLimit(req, 200, 1000);
       const filterKind = typeof req.query.kind === "string" ? req.query.kind : undefined;
       const filterConnectionId = typeof req.query.connectionId === "string" ? req.query.connectionId : undefined;
-      const facts = await listWorkFacts({ who, actor, limit: 1000 });
+      const facts = await listWorkFacts({ who, actor, limit: 1000, connectionId: filterConnectionId, kind: filterKind });
       const filtered = facts.filter((f: any) => {
         if (filterKind && f.kind !== filterKind) return false;
         if (filterConnectionId && f.connection_id !== filterConnectionId) return false;

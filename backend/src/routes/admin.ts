@@ -40,14 +40,13 @@ import {
   revokeAdminSession
 } from "../platform/session-store";
 import { withPlatformAdmin, withWorker, isPostgresRequired, type Tx } from "../platform/db/with-tenant";
-import { getWorkerMetrics } from "../worker/daemon";
-import { collectLiveOperationalState } from "../worker/live-metrics";
+import { collectLiveOperationalState, readLiveWorkerMetrics } from "../worker/live-metrics";
 import { buildSloReport } from "../platform/slo";
 import { telemetry } from "../platform/telemetry";
 import { evaluateOperationalAlerts } from "../platform/monitoring";
 import { listAvailableSectors, getSectorMapping, BASELINE_SECTOR_KEY } from "../domains/lifecycle/sector-registry";
 import { SECTOR_KEY_PATTERN } from "../domains/lifecycle/sector-pack";
-import { getHeader, parseLimit } from "./helpers";
+import { getHeader, parseLimit, checkPgHealthSafe } from "./helpers";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const toNullableUuid = (val: string | null | undefined): string | null =>
@@ -1964,7 +1963,7 @@ export function registerAdminRoutes(app: Express): void {
 
       const out = await withPlatformAdmin(async (tx) => {
         const cur = await tx.q(
-          `SELECT id, action_type, target_type, target_id, payload, reason, requested_by, status, expires_at, version FROM admin_approval_request WHERE id = $1`,
+          `SELECT id, action_type, target_type, target_id, payload, reason, requested_by, status, expires_at, version FROM admin_approval_request WHERE id = $1 FOR UPDATE`,
           [id]
         );
         if (!cur.rowCount || cur.rowCount === 0) throw new AppError("NOT_FOUND", "Approval request not found.");
@@ -2018,7 +2017,7 @@ export function registerAdminRoutes(app: Express): void {
 
       const out = await withPlatformAdmin(async (tx) => {
         const cur = await tx.q(
-          `SELECT id, action_type, target_type, target_id, requested_by, status, version FROM admin_approval_request WHERE id = $1`,
+          `SELECT id, action_type, target_type, target_id, requested_by, status, version FROM admin_approval_request WHERE id = $1 FOR UPDATE`,
           [id]
         );
         if (!cur.rowCount || cur.rowCount === 0) throw new AppError("NOT_FOUND", "Approval request not found.");
@@ -2321,7 +2320,7 @@ export function registerAdminRoutes(app: Express): void {
   app.get("/api/v2/admin/operations", async (req: Request, res: Response) => {
     try {
       await authenticateSuperAdminRequest(req);
-      const workerMetrics = getWorkerMetrics();
+      const workerMetrics = await readLiveWorkerMetrics(await checkPgHealthSafe());
       const connectors = await withPlatformAdmin(async (tx) => {
         const r = await tx.q(`SELECT id, source, state, last_success_at, expected_cadence_seconds FROM ops_connector_health`);
         return r.rows.map((c: any) => {

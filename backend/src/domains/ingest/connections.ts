@@ -178,6 +178,8 @@ export async function setConnectionState(args: {
   connectionId: string;
   newState: ConnectionState | "RESUME_AUTO";
   idempotencyKey?: string;
+  /** If-Match: the state the caller last saw */
+  expectedState?: string;
 }): Promise<{ status: number; body: EnrichedConnection }> {
   authorize(args.actor, "connection.admin");
 
@@ -195,7 +197,8 @@ export async function setConnectionState(args: {
     actor: args.actor,
     body: async (tx) => {
       const existingRes = await tx.q(
-        `SELECT * FROM connection WHERE id = $1`,
+        // Locked, so an overlapping resume cannot revive a connection that was just disconnected
+        `SELECT * FROM connection WHERE id = $1 FOR NO KEY UPDATE`,
         [args.connectionId]
       );
       if (existingRes.rowCount === 0) {
@@ -203,6 +206,9 @@ export async function setConnectionState(args: {
       }
 
       const existing = existingRes.rows[0];
+      if (args.expectedState !== undefined && args.expectedState !== String(existing.state)) {
+        throw new AppError("CONFLICT", `Stale connection state conflict: expected state "${existing.state}". Refresh and retry.`);
+      }
       if (isTerminalConnectionState(existing.state)) {
         throw new AppError(
           "CONFLICT",
@@ -268,16 +274,27 @@ function clampLimit(n?: number): number {
   return Number.isInteger(n) && (n as number) > 0 ? Math.min(n as number, 1000) : 200;
 }
 
+// Filters must be applied before LIMIT, or rows older than the newest 1000 can never be found
+function whereEquals(columns: Record<string, string | undefined>) {
+  const params: string[] = [];
+  const clauses = Object.entries(columns)
+    .filter((entry): entry is [string, string] => !!entry[1])
+    .map(([column, value]) => `${column}::text = $${params.push(value)}`);
+  return { sql: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", params };
+}
+
 export async function listReceipts(args: {
   who: AuthenticatedIdentity;
   actor: Actor;
   limit?: number;
+  connectionId?: string;
 }) {
   authorize(args.actor, "receipt.read");
 
   return withTenant(args.who.tenantId, async (tx) => {
     const limit = clampLimit(args.limit);
-    const res = await tx.q(`SELECT * FROM ingest_receipt ORDER BY received_at DESC LIMIT ${limit}`);
+    const filter = whereEquals({ connection_id: args.connectionId });
+    const res = await tx.q(`SELECT * FROM ingest_receipt ${filter.sql} ORDER BY received_at DESC LIMIT ${limit}`, filter.params);
     return res.rows.slice(0, limit);
   });
 }
@@ -286,12 +303,15 @@ export async function listWorkFacts(args: {
   who: AuthenticatedIdentity;
   actor: Actor;
   limit?: number;
+  connectionId?: string;
+  kind?: string;
 }) {
   authorize(args.actor, "work_fact.read");
 
   return withTenant(args.who.tenantId, async (tx) => {
     const limit = clampLimit(args.limit);
-    const res = await tx.q(`SELECT * FROM work_fact_revision ORDER BY recorded_at DESC LIMIT ${limit}`);
+    const filter = whereEquals({ connection_id: args.connectionId, kind: args.kind });
+    const res = await tx.q(`SELECT * FROM work_fact_revision ${filter.sql} ORDER BY recorded_at DESC LIMIT ${limit}`, filter.params);
     return res.rows.slice(0, limit);
   });
 }

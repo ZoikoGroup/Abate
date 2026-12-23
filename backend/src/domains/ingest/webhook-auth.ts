@@ -72,16 +72,6 @@ export function verifyConnectorWebhookRequest(args: {
     throw new AppError("FORBIDDEN", "Connector webhook timestamp outside allowed replay window.");
   }
 
-  // Prune expired replay keys
-  for (const [k, exp] of replayCache) {
-    if (exp < nowSec) replayCache.delete(k);
-  }
-
-  const replayKey = `${timestampSec}:${nonce}:${sigHex}`;
-  if (replayCache.has(replayKey)) {
-    throw new AppError("CONFLICT", "Replayed connector webhook request rejected.");
-  }
-
   const payload = typeof args.body === "string" ? args.body : canonicalJson(args.body);
   const signingInput = `${timestampSec}.${nonce}.${payload}`;
   const expectedHex = crypto.createHmac("sha256", args.secret).update(signingInput).digest("hex");
@@ -90,6 +80,17 @@ export function verifyConnectorWebhookRequest(args: {
   const expBuf = Buffer.from(expectedHex, "hex");
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
     throw new AppError("FORBIDDEN", "Invalid connector webhook signature.");
+  }
+
+  // Prune expired replay keys
+  for (const [k, exp] of replayCache) {
+    if (exp < nowSec) replayCache.delete(k);
+  }
+
+  // Keyed on the computed signature: the submitted text can be re-cased or padded and still verify
+  const replayKey = `${timestampSec}:${nonce}:${expectedHex}`;
+  if (replayCache.has(replayKey)) {
+    throw new AppError("CONFLICT", "Replayed connector webhook request rejected.");
   }
 
   replayCache.set(replayKey, nowSec + maxSkew);

@@ -46,7 +46,9 @@ export async function ingestBatch(args: {
       ? partitionCalendarCadence(args.batch.items)
       : partition(args.batch.items);
 
-  const batchKey = args.idempotencyKey || args.batch.batchId;
+  // Batch ids are only unique per connection (as the ingest_receipt constraint says), so the key is too:
+  // otherwise two connectors that both number their batches "batch-1" block each other
+  const batchKey = `${args.batch.connectionId}:${args.idempotencyKey || args.batch.batchId}`;
   const requestHash = computeRequestHash({
     connectorSource: expectedSource,
     connectionId: args.batch.connectionId,
@@ -56,8 +58,8 @@ export async function ingestBatch(args: {
     items: args.batch.items
   });
 
-  const pendingIdentityMappings: Array<{ id: string; connectionId: string; subjectRef: string; pseudonym: string }> = [];
-  const pendingStaleRanges: Array<{ startUtc: string; endUtc: string }> = [];
+  // Per-tenant HKDF-SHA256 key for HMAC pseudonym & tombstone derivation
+  const tenantSecret = deriveTenantPseudonymKey(cfg.pseudonymSecret, args.who.tenantId);
 
   const cmdResult = await runCommand({
     tenantId: args.who.tenantId,
@@ -68,7 +70,8 @@ export async function ingestBatch(args: {
     body: async (tx) => {
       // Step 2: Validate Connection exists, matches adapter source, kill switch is inactive, and connection is ACTIVE/RESUMED
       const connRes = await tx.q(
-        `SELECT id, state, source FROM connection WHERE id = $1`,
+        // Locked until commit, so a pause or disconnect that has returned cannot be followed by new data
+        `SELECT id, state, source FROM connection WHERE id = $1 FOR NO KEY UPDATE`,
         [args.batch.connectionId]
       );
 
@@ -124,31 +127,25 @@ export async function ingestBatch(args: {
       const staleSnapshotsMarked = 0;
 
       // Step 3a: Persist parent Ingest Receipt BEFORE inserting work_fact_revision children (FK receipt_id -> ingest_receipt.id)
-      await tx.q(
+      const receiptRes = await tx.q(
         `INSERT INTO ingest_receipt (id, tenant_id, connection_id, batch_id, accepted, duplicate, rejected, conflicted)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (tenant_id, connection_id, batch_id) DO NOTHING RETURNING id`,
         [receiptId, tx.tenantId, conn.id, args.batch.batchId, 0, 0, rejected, 0]
       );
-
-      // Per-tenant HKDF-SHA256 key for HMAC pseudonym & tombstone derivation
-      const tenantSecret = deriveTenantPseudonymKey(cfg.pseudonymSecret, args.who.tenantId);
+      if (receiptRes.rowCount === 0) {
+        throw new AppError(
+          "CONFLICT",
+          "This batch was already received on this connection under a different Idempotency-Key.",
+          undefined, undefined, ["batchId"]
+        );
+      }
 
       // Step 3b: Process validated items into work_fact_revision (identity_map & metric_snapshot use their dedicated roles after commit)
-      const mappedSubjects = new Set<string>();
       for (const item of ok) {
         const itemHash = computeRequestHash(item);
         const pseudonym = derivePseudonym(tenantSecret, item.subjectRef);
         const factId = crypto.randomUUID();
-
-        if (!mappedSubjects.has(item.subjectRef)) {
-          mappedSubjects.add(item.subjectRef);
-          pendingIdentityMappings.push({
-            id: crypto.randomUUID(),
-            connectionId: conn.id,
-            subjectRef: item.subjectRef,
-            pseudonym
-          });
-        }
 
         // A record purged by retention stays purged: re-delivery is a duplicate, never a resurrection
         const keyDigest = recordKeyDigest(tenantSecret, {
@@ -189,11 +186,6 @@ export async function ingestBatch(args: {
 
         if (insRes.rowCount === 1) {
           accepted++;
-
-          // Queue overlapping metric_snapshot invalidation for abate_protected_compute
-          if (item.revision > 1) {
-            pendingStaleRanges.push({ startUtc: item.startUtc, endUtc: item.endUtc });
-          }
         } else {
           // Check if it's an exact duplicate or payload conflict
           const prevRows = await tx.q(
@@ -216,11 +208,14 @@ export async function ingestBatch(args: {
         [accepted, duplicate, conflicted, receiptId]
       );
 
-      // Step 5: Advance watermark & connection success timestamp in SAME transaction
-      await tx.q(
-        `UPDATE connection SET last_success_at = now() WHERE id = $1`,
-        [conn.id]
-      );
+      // Step 5: Advance watermark & connection success timestamp in SAME transaction.
+      // A batch with nothing usable in it is not a sync: the connection must keep ageing towards STALE
+      if (accepted + duplicate > 0) {
+        await tx.q(
+          `UPDATE connection SET last_success_at = now() WHERE id = $1`,
+          [conn.id]
+        );
+      }
 
       await tx.q(
         `INSERT INTO watermark (tenant_id, connection_id, cursor, advanced_at)
@@ -268,45 +263,82 @@ export async function ingestBatch(args: {
     }
   });
 
-  if (pendingIdentityMappings.length > 0) {
-    await withIdentity(args.who.tenantId, async (idTx) => {
-      for (const m of pendingIdentityMappings) {
-        await idTx.q(
-          `INSERT INTO identity_map (id, tenant_id, connection_id, source_subject_ref, subject_pseudonym)
-           VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (tenant_id, connection_id, source_subject_ref) DO NOTHING`,
-          [m.id, idTx.tenantId, m.connectionId, m.subjectRef, m.pseudonym]
-        );
-      }
-    });
-  }
-
-  if (pendingStaleRanges.length > 0) {
-    let marked = 0;
-    await withProtectedCompute(args.who.tenantId, async (compTx) => {
-      for (const rng of pendingStaleRanges) {
-        const staleRes = await compTx.q(
-          `UPDATE metric_snapshot SET is_stale = true
-           WHERE tenant_id = $1 AND period_start <= $3 AND period_end >= $2`,
-          [compTx.tenantId, rng.startUtc, rng.endUtc]
-        );
-        marked += (staleRes.rowCount ?? 0);
-      }
-    });
-    if (cmdResult.body && typeof cmdResult.body === "object") {
-      (cmdResult.body as any).staleSnapshotsMarked = marked;
-      if (marked > 0) {
-        await withTenant(args.who.tenantId, async (uTx) => {
-          await uTx.q(
-            `UPDATE idempotency_record
-             SET response_body = $4
-             WHERE tenant_id = $1 AND operation = $2 AND idempotency_key = $3`,
-            [args.who.tenantId, "ingest.batch", batchKey, JSON.stringify(cmdResult.body)]
-          );
-        });
-      }
-    }
-  }
+  // The steps below need other database roles, so they run after the commit. They are worked out from the
+  // request and the ledger, not from the command body, so a retry of a half-finished request completes them
+  const body = cmdResult.body as { staleSnapshotsMarked: number };
+  await linkIdentities(args.who.tenantId, args.batch.connectionId, ok.map((item) => ({
+    subjectRef: item.subjectRef,
+    pseudonym: derivePseudonym(tenantSecret, item.subjectRef)
+  })));
+  body.staleSnapshotsMarked = await markCorrectedPeriodsStale(
+    args.who.tenantId,
+    args.batch.connectionId,
+    ok.filter((item) => item.revision > 1)
+  );
 
   return cmdResult;
+}
+
+/** Links source employee ids to pseudonyms, only for pseudonyms that still have facts: never for erased people. */
+async function linkIdentities(
+  tenantId: string,
+  connectionId: string,
+  subjects: Array<{ subjectRef: string; pseudonym: string }>
+): Promise<void> {
+  if (subjects.length === 0) return;
+  const wanted = [...new Set(subjects.map((s) => s.pseudonym))];
+  const inLedger = await withTenant(tenantId, async (tx) => {
+    const res = await tx.q(
+      `SELECT DISTINCT subject_pseudonym FROM work_fact_revision WHERE subject_pseudonym = ANY($1::text[])`,
+      [wanted]
+    );
+    return new Set(res.rows.map((r: any) => String(r.subject_pseudonym)));
+  });
+  const links = new Map(subjects.filter((s) => inLedger.has(s.pseudonym)).map((s) => [s.subjectRef, s.pseudonym]));
+  if (links.size === 0) return;
+
+  await withIdentity(tenantId, async (idTx) => {
+    for (const [subjectRef, pseudonym] of links) {
+      // Any conflict: the same person can arrive as two Unicode spellings of one id (same pseudonym)
+      await idTx.q(
+        `INSERT INTO identity_map (id, tenant_id, connection_id, source_subject_ref, subject_pseudonym)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT DO NOTHING`,
+        [crypto.randomUUID(), idTx.tenantId, connectionId, subjectRef, pseudonym]
+      );
+    }
+  });
+}
+
+/**
+ * Marks snapshots stale for every period a correction touches: where the record was before as well as
+ * where it is now, or a shift moved to another week would leave the old week unchanged.
+ */
+async function markCorrectedPeriodsStale(
+  tenantId: string,
+  connectionId: string,
+  corrections: Array<{ recordId: string; revision: number }>
+): Promise<number> {
+  if (corrections.length === 0) return 0;
+  return withProtectedCompute(tenantId, async (tx) => {
+    let marked = 0;
+    for (const item of corrections) {
+      const revisions = (await tx.q(
+        `SELECT * FROM work_fact_revision WHERE source_record_id = $1 AND connection_id = $2`,
+        [item.recordId, connectionId]
+      )).rows.filter((f: any) => f.connection_id === connectionId);
+      // Only a correction that is in the ledger changes anything (not one that conflicted or was purged)
+      const hash = computeRequestHash(item);
+      if (!revisions.some((f: any) => Number(f.revision) === item.revision && f.payload_hash === hash)) continue;
+      for (const rev of revisions) {
+        const res = await tx.q(
+          `UPDATE metric_snapshot SET is_stale = true
+           WHERE tenant_id = $1 AND period_start <= $3 AND period_end >= $2 AND is_stale = false`,
+          [tx.tenantId, rev.start_at, rev.end_at]
+        );
+        marked += res.rowCount ?? 0;
+      }
+    }
+    return marked;
+  });
 }

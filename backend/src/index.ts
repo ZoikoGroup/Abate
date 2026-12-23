@@ -25,8 +25,7 @@ import { SECTOR_KEY_PATTERN } from "./domains/lifecycle/sector-pack";
 import { telemetry, telemetryMiddleware, classifyRoute } from "./platform/telemetry";
 import { buildSloReport } from "./platform/slo";
 import { withTenant, isPostgresRequired } from "./platform/db/with-tenant";
-import { getWorkerMetrics } from "./worker/daemon";
-import { collectLiveOperationalState } from "./worker/live-metrics";
+import { collectLiveOperationalState, readLiveWorkerMetrics } from "./worker/live-metrics";
 import { drainOnce } from "./worker/outbox-publisher";
 import { seedTwoTenants } from "./fixtures/seed";
 import { getHeader, parseLimit, parseOptionalIsoTimestamp, checkPgHealthSafe } from "./routes/helpers";
@@ -138,7 +137,7 @@ app.get("/api/health", async (_req: Request, res: Response) => {
   const runtimeCfg = loadConfig();
   const store = getObjectStore(runtimeCfg);
   const [objectStoreHealth, pgOk] = await Promise.all([store.health(), checkPgHealthSafe()]);
-  const workerMetrics = getWorkerMetrics();
+  const workerMetrics = await readLiveWorkerMetrics(pgOk);
   const pgRequired = isPostgresRequired() || isHardenedEnv(runtimeCfg.appEnv);
   const storeRequired = runtimeCfg.objectStoreMode === "s3" || isHardenedEnv(runtimeCfg.appEnv);
   const overallOk = (!pgRequired || pgOk) && (!storeRequired || objectStoreHealth.ok) && objectStoreHealth.ok;

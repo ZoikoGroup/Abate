@@ -51,6 +51,8 @@
     "worker": "tsx src/worker/daemon.ts",
     "prune-outbox": "tsx tools/prune-outbox.ts",
     "test-worker": "tsx tools/test-worker-crash-lab.ts",
+    "test-identity-races": "tsx tools/test-identity-races.ts",
+    "test-ingest-races": "tsx tools/test-ingest-races.ts",
     "test-s3-exports": "tsx tools/test-s3-exports.ts",
     "test-ingest": "tsx tools/test-phase2-ingestion.ts",
     "test-privacy": "tsx tools/test-reconstruction.ts",
@@ -96,7 +98,7 @@
   "devDependencies": {
     "@types/compression": "^1.8.1",
     "@types/cors": "^2.8.17",
-    "@types/express": "^5.0.0",
+    "@types/express": "^4.17.25",
     "@types/jsonwebtoken": "^9.0.7",
     "@types/node": "^22.13.1",
     "@types/nodemailer": "^8.0.2",

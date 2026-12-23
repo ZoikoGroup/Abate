@@ -70,10 +70,14 @@ services:
         condition: service_healthy
       migrator:
         condition: service_completed_successfully
+      objectstore:
+        condition: service_started
     environment:
       APP_ENV: test
       PORT: "5000"
       CLIENT_URL: http://localhost:5173
+      # One nginx hop fronts the API; without this every visitor shares the proxy's IP and one rate-limit bucket
+      TRUST_PROXY: "1"
       ABATE_REQUIRE_PG: "1"
       DATABASE_URL_MIGRATOR: postgres://abate_migrator:migrator_pw@postgres:5432/abate
       DATABASE_URL_APP: postgres://abate_app:app_pw@postgres:5432/abate
@@ -85,6 +89,8 @@ services:
       DATABASE_URL_OPS: postgres://abate_ops:ops_pw@postgres:5432/abate
       DATABASE_URL_PLATFORM_ADMIN: postgres://abate_platform_admin:platform_admin_pw@postgres:5432/abate
       DATABASE_URL_PUBLIC_INTAKE: postgres://abate_public_intake:public_intake_pw@postgres:5432/abate
+      # Without s3 mode APP_ENV=test keeps evidence exports in process memory, lost on restart
+      OBJECT_STORE_MODE: s3
       OBJECT_STORE_ENDPOINT: http://objectstore:9000
       OBJECT_STORE_ACCESS_KEY: minioadmin
       OBJECT_STORE_SECRET_KEY: minioadmin_dev_only
@@ -113,6 +119,8 @@ services:
         condition: service_healthy
       migrator:
         condition: service_completed_successfully
+      objectstore:
+        condition: service_started
     environment:
       APP_ENV: test
       ABATE_REQUIRE_PG: "1"
@@ -125,6 +133,8 @@ services:
       DATABASE_URL_OPS: postgres://abate_ops:ops_pw@postgres:5432/abate
       DATABASE_URL_PLATFORM_ADMIN: postgres://abate_platform_admin:platform_admin_pw@postgres:5432/abate
       DATABASE_URL_PUBLIC_INTAKE: postgres://abate_public_intake:public_intake_pw@postgres:5432/abate
+      # Without s3 mode APP_ENV=test keeps evidence exports in process memory, lost on restart
+      OBJECT_STORE_MODE: s3
       OBJECT_STORE_ENDPOINT: http://objectstore:9000
       OBJECT_STORE_ACCESS_KEY: minioadmin
       OBJECT_STORE_SECRET_KEY: minioadmin_dev_only

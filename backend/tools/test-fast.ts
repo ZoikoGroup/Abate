@@ -1,4 +1,5 @@
 // backend/tools/test-fast.ts
+import "./force-memory-db";
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
@@ -653,7 +654,7 @@ async function runTests() {
 
     const tA = GOLDEN_01.tenantA.id;
     const tB = GOLDEN_01.tenantB.id;
-    const p1 = "00000000-0000-4000-a001-000000000001";
+    const p1 = "00000000-0000-4000-a002-000000000001";
     const created = await createNotification({
       tenantId: tA,
       recipientPrincipalId: p1,
@@ -689,7 +690,7 @@ async function runTests() {
           {
             id: 1,
             tenant_id: GOLDEN_01.tenantA.id,
-            actor_id: "00000000-0000-4000-a001-000000000001",
+            actor_id: "00000000-0000-4000-a002-000000000001",
             purpose: "TENANT_ADMIN",
             command: "organization.create",
             resource_type: "organization",
@@ -705,7 +706,7 @@ async function runTests() {
     };
     const artifact = await createTenantExportInTx(fakeTx, {
       tenantId: GOLDEN_01.tenantA.id,
-      requestedBy: "00000000-0000-4000-a001-000000000001",
+      requestedBy: "00000000-0000-4000-a002-000000000001",
       exportType: "AUDIT_LOG"
     });
     const link = mintSignedExportDownloadLink(artifact, 300);
@@ -849,7 +850,7 @@ async function runTests() {
       emitJobFailedNotification
     } = await import("../src/domains/notifications/index.js");
     const tA = GOLDEN_01.tenantA.id;
-    const principalA = "00000000-0000-4000-a001-000000000001";
+    const principalA = "00000000-0000-4000-a002-000000000001";
     const ctrlId = "00000000-0000-4000-a005-000000000099";
 
     const sentApproval = await emitControlApprovalRequested({
