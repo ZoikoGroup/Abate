@@ -622,7 +622,7 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
         )}
 
         <div className="callout-info" style={{ marginBottom: "0.75rem", fontSize: "0.82rem" }}>
-          <strong>Offline Standalone CLI Verification (Phase 5 §6.1):</strong>{" "}
+          <strong>Offline CLI Verification:</strong>{" "}
           Download any bundle JSON and run <code>npx tsx backend/tools/verify-evidence.ts &lt;evidence-bundle.json&gt;</code> independently outside Abate.
         </div>
 

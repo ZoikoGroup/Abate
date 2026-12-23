@@ -6,8 +6,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   Badge,
   Breadcrumbs,
+  Button,
   Card,
+  Disclosure,
   FormField,
+  KpiStrip,
   MetricBarChart,
   PageHeader,
   SearchInput,
@@ -62,7 +65,27 @@ function run() {
   );
   assert.ok(ffHtml.includes('for="org-name"'));
   assert.ok(ffHtml.includes('role="alert"'));
+  assert.ok(ffHtml.includes('aria-describedby="org-name-error"'), "FormField must wire aria-describedby to error id");
+  assert.ok(ffHtml.includes('aria-invalid="true"'), "FormField must mark invalid inputs");
   assert.ok(ffHtml.includes("Name is required"));
+
+  // 4b. Button, KpiStrip, and Disclosure primitives
+  const btnHtml = renderToStaticMarkup(
+    React.createElement(Button, { variant: "primary" }, "Create Unit")
+  );
+  assert.ok(btnHtml.includes("ds-btn--primary") && btnHtml.includes("Create Unit"));
+
+  const kpiHtml = renderToStaticMarkup(
+    React.createElement(KpiStrip, {
+      items: [{ id: "k1", label: "Active Units", value: "12", planeLabel: "Risk assurance" }]
+    })
+  );
+  assert.ok(kpiHtml.includes("Active Units") && kpiHtml.includes("Risk assurance"));
+
+  const discHtml = renderToStaticMarkup(
+    React.createElement(Disclosure, { summary: "How this works" }, React.createElement("p", null, "Plain explanation."))
+  );
+  assert.ok(discHtml.includes("<details") && discHtml.includes("How this works"));
 
   // 5. MetricBarChart masks suppressed values (never leaks underlying number)
   const chartHtml = renderToStaticMarkup(
@@ -112,7 +135,7 @@ function run() {
   );
   assert.ok(openStrip.includes("workspace-quick-jump"), "Quick-jump renders when allowedNav is populated");
   assert.ok(openStrip.includes("Northwind"));
-  assert.ok(openStrip.includes("Analytics &amp; Privacy Release"));
+  assert.ok(openStrip.includes("Analytics"));
 
   console.log("✔ Design system unit tests PASSED (7 checks).");
 }

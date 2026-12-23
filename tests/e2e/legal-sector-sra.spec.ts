@@ -9,7 +9,7 @@ test.describe("Legal Sector Pack (SRA 2023) E2E", () => {
   test("detects trial-window fatigue surge and enforces physical minimization boundary gate", async ({ page }) => {
     await page.goto(BASE_URL);
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
     await page.locator("nav.tabs-navigation").getByRole("button", { name: "Policy & Sector", exact: true }).click();
     await expect(

@@ -63,126 +63,144 @@ export function AcceptInviteScreen({
   };
 
   return (
-    <main className="main-content" style={{ maxWidth: 680, margin: "2rem auto" }}>
-      <section className="card" aria-labelledby="accept-invite-heading">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem", flexWrap: "wrap", marginBottom: "1rem" }}>
+    <main className="auth-page-wrapper" id="content">
+      <div className="auth-split-grid">
+        <aside className="auth-brand-aside" aria-label="Invitation Security">
           <div>
-            <span className="badge badge-aubergine">SINGLE-USE SIGNED INVITATION</span>
-            <h1 id="accept-invite-heading" style={{ color: "#2B1B38", margin: "0.45rem 0 0.25rem" }}>
-              Accept Workspace Invitation
-            </h1>
-            <p style={{ margin: 0, color: "#2F343A", fontSize: "0.95rem" }}>
-              Invitations are single-use, time-bounded (24–72 hours), cryptographically bound to your work email and tenant, and require MFA.
+            <span className="auth-aside-eyebrow">ZOIKO ABATE ENTERPRISE</span>
+            <h2 className="auth-aside-title">Accept your workspace invitation</h2>
+            <p className="auth-aside-lead">
+              Invitations are single-use, time-bounded (24–72 hours), cryptographically bound to your work email and workspace, and require multi-factor authentication.
             </p>
           </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onBackToSignIn}>
-            Back to Sign In
-          </button>
-        </div>
-
-        {error && (
-          <div className="error-banner" role="alert" style={{ marginBottom: "1rem" }}>
-            {error}
+          <ul className="auth-pillar-list">
+            <li className="auth-pillar-item">
+              <strong>Work-Email Bound</strong>
+              <span>Only the exact invited work email address can activate this membership.</span>
+            </li>
+            <li className="auth-pillar-item">
+              <strong>Second Verification Step</strong>
+              <span>Identity provider MFA is required before activating access.</span>
+            </li>
+          </ul>
+          <div className="auth-aside-footer">
+            <span>Zoiko Abate Identity Perimeter</span>
           </div>
-        )}
+        </aside>
 
-        <form onSubmit={(e) => void handleSubmit(e)} style={{ display: "grid", gap: "1rem" }}>
-          <div>
-            <label htmlFor="accept-invite-token" className="context-label" style={{ display: "block", marginBottom: "0.3rem" }}>
-              Signed Invitation Token
-            </label>
-            <input
-              id="accept-invite-token"
-              type="text"
-              className="select-control"
-              style={{ width: "100%", fontFamily: "monospace" }}
-              value={inviteToken}
-              onChange={(e) => setInviteToken(e.target.value)}
-              placeholder="Paste signed invitation token"
-              required
-            />
-          </div>
-
-          <div>
-            <label htmlFor="accept-invite-email" className="context-label" style={{ display: "block", marginBottom: "0.3rem" }}>
-              Work Email Address
-            </label>
-            <input
-              id="accept-invite-email"
-              type="email"
-              className="select-control"
-              style={{ width: "100%" }}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@organization.com"
-              autoComplete="email"
-              required
-            />
-          </div>
-
-          {devTokenEnabled ? (
+        <section className="auth-card-panel" aria-labelledby="accept-invite-heading">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem", flexWrap: "wrap" }}>
             <div>
-              <label htmlFor="accept-invite-subject" className="context-label" style={{ display: "block", marginBottom: "0.3rem" }}>
-                OIDC Subject Identifier (Optional in local dev)
-              </label>
-              <input
-                id="accept-invite-subject"
-                type="text"
-                className="select-control"
-                style={{ width: "100%" }}
-                value={externalSubject}
-                onChange={(e) => setExternalSubject(e.target.value)}
-                placeholder="oidc|user-work-email"
-              />
+              <span className="ds-badge ds-badge--aubergine">Single-use invitation</span>
+              <h1 id="accept-invite-heading" className="ds-auth-heading" style={{ marginTop: "0.5rem" }}>
+                Accept Workspace Invitation
+              </h1>
+              <p className="ds-auth-lead">
+                Enter your invitation token and work email to activate your workspace membership.
+              </p>
             </div>
-          ) : (
-            <div>
-              <label htmlFor="accept-invite-idtoken" className="context-label" style={{ display: "block", marginBottom: "0.3rem" }}>
-                Verified OIDC ID Token (with MFA claim)
-              </label>
-              <input
-                id="accept-invite-idtoken"
-                type="password"
-                className="select-control"
-                style={{ width: "100%" }}
-                value={idToken}
-                onChange={(e) => setIdToken(e.target.value)}
-                placeholder="eyJhbGciOiJSUzI1NiIs..."
-                autoComplete="off"
-                required
-              />
+            <button type="button" className="ds-btn ds-btn--secondary ds-btn--sm" onClick={onBackToSignIn}>
+              Back to Sign In
+            </button>
+          </div>
+
+          {error && (
+            <div className="error-banner" role="alert">
+              {error}
             </div>
           )}
 
-          <div
-            style={{
-              background: "#F5F2F8",
-              borderLeft: "4px solid #2B1B38",
-              padding: "0.75rem 1rem",
-              borderRadius: 4
-            }}
-          >
-            <label htmlFor="accept-invite-mfa" style={{ display: "flex", alignItems: "flex-start", gap: "0.6rem", cursor: "pointer", color: "#2F343A" }}>
+          <form onSubmit={(e) => void handleSubmit(e)} style={{ display: "grid", gap: "1rem" }}>
+            <div className="ds-field">
+              <label htmlFor="accept-invite-token" className="ds-field-label">
+                Signed Invitation Token
+              </label>
               <input
-                id="accept-invite-mfa"
-                type="checkbox"
-                checked={mfaVerified}
-                onChange={(e) => setMfaVerified(e.target.checked)}
-                style={{ marginTop: "0.2rem" }}
+                id="accept-invite-token"
+                type="text"
+                className="form-input monospace"
+                style={{ width: "100%" }}
+                value={inviteToken}
+                onChange={(e) => setInviteToken(e.target.value)}
+                placeholder="Paste signed invitation token"
+                required
               />
-              <span>
-                <strong>Confirm Multi-Factor Authentication (MFA):</strong> I have completed MFA verification with my Identity Provider to activate this workspace membership.
-              </span>
-            </label>
-          </div>
+            </div>
 
-          <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
-            <button type="submit" className="btn btn-primary" disabled={busy}>
-              {busy ? "Activating Membership..." : "Accept Invitation & Sign In"}
-            </button>
-          </div>
-        </form>
-      </section>
+            <div className="ds-field">
+              <label htmlFor="accept-invite-email" className="ds-field-label">
+                Work Email Address
+              </label>
+              <input
+                id="accept-invite-email"
+                type="email"
+                className="form-input"
+                style={{ width: "100%" }}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@organization.com"
+                autoComplete="email"
+                required
+              />
+            </div>
+
+            {devTokenEnabled ? (
+              <div className="ds-field">
+                <label htmlFor="accept-invite-subject" className="ds-field-label">
+                  OIDC Subject Identifier (Optional in local dev)
+                </label>
+                <input
+                  id="accept-invite-subject"
+                  type="text"
+                  className="form-input"
+                  style={{ width: "100%" }}
+                  value={externalSubject}
+                  onChange={(e) => setExternalSubject(e.target.value)}
+                  placeholder="oidc|user-work-email"
+                />
+              </div>
+            ) : (
+              <div className="ds-field">
+                <label htmlFor="accept-invite-idtoken" className="ds-field-label">
+                  Verified OIDC ID Token (with MFA claim)
+                </label>
+                <input
+                  id="accept-invite-idtoken"
+                  type="password"
+                  className="form-input"
+                  style={{ width: "100%" }}
+                  value={idToken}
+                  onChange={(e) => setIdToken(e.target.value)}
+                  placeholder="eyJhbGciOiJSUzI1NiIs..."
+                  autoComplete="off"
+                  required
+                />
+              </div>
+            )}
+
+            <div className="ds-auth-callout">
+              <label htmlFor="accept-invite-mfa" style={{ display: "flex", alignItems: "flex-start", gap: "0.6rem", cursor: "pointer", color: "var(--ds-ink-800)" }}>
+                <input
+                  id="accept-invite-mfa"
+                  type="checkbox"
+                  checked={mfaVerified}
+                  onChange={(e) => setMfaVerified(e.target.checked)}
+                  style={{ marginTop: "0.2rem" }}
+                />
+                <span>
+                  <strong>Confirm Multi-Factor Authentication (MFA):</strong> I have completed MFA verification with my Identity Provider to activate this workspace membership.
+                </span>
+              </label>
+            </div>
+
+            <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
+              <button type="submit" className="ds-btn ds-btn--primary" disabled={busy}>
+                {busy ? "Activating Membership..." : "Accept Invitation & Sign In"}
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
     </main>
   );
 }

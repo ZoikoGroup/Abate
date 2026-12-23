@@ -1,7 +1,8 @@
 // frontend/src/components/CorrectionBanner.tsx
-// Zoiko Abate Shared Component - Phase Build Guide Section F.6
+// Append-only revision notice banner using unified flat brand tokens.
 import React from "react";
 import { formatTenantDateTime } from "../utils/datetime";
+import { InfoIcon } from "./ui/Icons";
 
 export interface CorrectionBannerProps {
   revisionNumber: number;
@@ -27,10 +28,11 @@ export const CorrectionBanner: React.FC<CorrectionBannerProps> = ({
       role="status"
       aria-label="Correction notice"
       style={{
-        background: "linear-gradient(135deg, rgba(226, 109, 90, 0.08) 0%, rgba(141, 154, 150, 0.12) 100%)",
-        borderLeft: "4px solid #B84230",
-        padding: "0.75rem 1rem",
-        borderRadius: "4px",
+        background: "var(--ds-ivory-50)",
+        border: "1px solid var(--ds-ivory-200)",
+        borderLeft: "3px solid var(--ds-coral-marker)",
+        padding: "0.875rem 1rem",
+        borderRadius: "8px",
         margin: "0.75rem 0",
         display: "flex",
         alignItems: "flex-start",
@@ -39,38 +41,29 @@ export const CorrectionBanner: React.FC<CorrectionBannerProps> = ({
         flexWrap: "wrap"
       }}
     >
-      <div style={{ fontSize: "0.85rem", color: "#2F343A", lineHeight: 1.5 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.25rem" }}>
-          <span
-            style={{
-              background: "#B84230",
-              color: "#FFFFFF",
-              fontSize: "0.68rem",
-              fontWeight: 700,
-              padding: "0.15rem 0.4rem",
-              borderRadius: "3px",
-              letterSpacing: "0.03em"
-            }}
-          >
-            REVISION #{revisionNumber}
+      <div style={{ fontSize: "0.875rem", color: "var(--ds-ink-800)", lineHeight: 1.5 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.25rem", flexWrap: "wrap" }}>
+          <span className="ds-badge ds-badge--coral">
+            <InfoIcon size={12} aria-hidden="true" />
+            <span>REVISION #{revisionNumber}</span>
           </span>
-          <strong style={{ color: "#2B1B38" }}>Correction Notice (Append-Only Ledger)</strong>
+          <strong style={{ color: "var(--ds-aubergine-900)" }}>Correction Notice (Append-Only Ledger)</strong>
         </div>
         <div>
           A correction was made after <strong>{formatTenantDateTime(supersededAt)}</strong>. This result may be out of date; prior records remain preserved in the immutable audit log and are never overwritten.
         </div>
         {reason && (
-          <div style={{ marginTop: "0.25rem", fontStyle: "italic", opacity: 0.9 }}>
+          <div style={{ marginTop: "0.25rem", color: "var(--ds-ink-600)" }}>
             Reason: {reason}
           </div>
         )}
         {auditRef && (
-          <div style={{ marginTop: "0.25rem", fontSize: "0.75rem", fontFamily: "monospace", opacity: 0.8 }}>
+          <div style={{ marginTop: "0.25rem", fontSize: "0.75rem", fontFamily: "var(--font-mono)", color: "var(--ds-ink-600)" }}>
             Audit Reference: {auditRef}
           </div>
         )}
         {supersededById && (
-          <div style={{ marginTop: "0.25rem", fontSize: "0.78rem" }}>
+          <div style={{ marginTop: "0.25rem", fontSize: "0.8rem" }}>
             Updated record: <code className="monospace">{supersededById}</code>
           </div>
         )}
@@ -79,18 +72,8 @@ export const CorrectionBanner: React.FC<CorrectionBannerProps> = ({
         {supersededById && onViewUpdated && (
           <button
             type="button"
+            className="ds-btn ds-btn--secondary ds-btn--sm"
             onClick={() => onViewUpdated(supersededById)}
-            style={{
-              background: "#B84230",
-              color: "#FFFFFF",
-              border: "none",
-              borderRadius: "4px",
-              padding: "0.35rem 0.75rem",
-              fontSize: "0.75rem",
-              fontWeight: 600,
-              cursor: "pointer",
-              whiteSpace: "nowrap"
-            }}
           >
             View Updated Result
           </button>
@@ -98,18 +81,8 @@ export const CorrectionBanner: React.FC<CorrectionBannerProps> = ({
         {onViewHistory && (
           <button
             type="button"
+            className="ds-btn ds-btn--primary ds-btn--sm"
             onClick={onViewHistory}
-            style={{
-              background: "#2B1B38",
-              color: "#FFFFFF",
-              border: "none",
-              borderRadius: "4px",
-              padding: "0.35rem 0.75rem",
-              fontSize: "0.75rem",
-              fontWeight: 600,
-              cursor: "pointer",
-              whiteSpace: "nowrap"
-            }}
           >
             View Audit Stream
           </button>
@@ -118,4 +91,3 @@ export const CorrectionBanner: React.FC<CorrectionBannerProps> = ({
     </div>
   );
 };
-

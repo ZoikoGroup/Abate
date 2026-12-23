@@ -351,19 +351,16 @@ export function IngestionTab({
 
   return (
     <div className="tab-pane ds-stack" id="ingestion-tab">
-      <Card>
-        <PageHeader
-          headingLevel="h2"
-          title="Ingestion & Work-State Ledger (Phase 2)"
-          description="Manage approved connectors, inspect strict schema allowlists, review ingestion receipts, and audit the append-only pseudonymized work ledger."
-          badge={<Badge tone={staleCount > 0 || staleCorrCount > 0 ? "coral" : "aubergine"}>S02 / S03</Badge>}
-          actions={
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadData()} disabled={loading}>
-              {loading ? "Refreshing..." : "↻ Refresh"}
-            </button>
-          }
-        />
-      </Card>
+      <PageHeader
+        title="Connections"
+        description="Manage approved connectors, inspect schema allowlists, review sync receipts, and audit the pseudonymized work ledger."
+        badge={<Badge tone={staleCount > 0 || staleCorrCount > 0 ? "coral" : "aubergine"}>{staleCount > 0 || staleCorrCount > 0 ? "Needs review" : "Active"}</Badge>}
+        actions={
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadData()} disabled={loading}>
+            {loading ? "Refreshing..." : "Refresh"}
+          </button>
+        }
+      />
 
       {feedback && (
         <div

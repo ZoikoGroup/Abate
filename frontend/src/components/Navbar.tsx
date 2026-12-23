@@ -6,12 +6,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { PRESET_TENANTS, type SystemHealth, type TenantWorkspaceItem } from "../api/client";
 import { NotificationCenter } from "./NotificationCenter";
+import { DemoToolsDrawer } from "./Demo/DemoToolsDrawer";
 import {
-  Building2Icon,
   ChevronDownIcon,
   LogOutIcon,
   PlayCircleIcon,
-  RefreshCwIcon,
   ShieldCheckIcon,
   UserIcon
 } from "./ui/Icons";
@@ -69,6 +68,7 @@ export function Navbar({
 }: NavbarProps) {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [profileOpen, setProfileOpen] = useState(false);
+  const [demoDrawerOpen, setDemoDrawerOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -99,22 +99,24 @@ export function Navbar({
     ? Math.max(0, Math.floor((Date.parse(sessionExpiresAt) - nowMs) / 60_000))
     : null;
   const currentTenant = PRESET_TENANTS.find((t) => t.id === currentTenantId) || PRESET_TENANTS[0];
-  const tenantOptions =
-    availableTenants.length > 0
-      ? availableTenants.map((t) => ({ id: t.id, name: t.name, region: t.region }))
-      : PRESET_TENANTS.map((t) => ({ id: t.id, name: t.name, region: t.region }));
-  if (currentTenantId && !tenantOptions.some((t) => t.id === currentTenantId)) {
-    tenantOptions.unshift({ id: currentTenantId, name: activeTenantName || currentTenantId, region: "" });
-  }
   const isPresetTenant = PRESET_TENANTS.some((t) => t.id === currentTenantId);
   const principalLabel = authenticatedSubject || (isPresetTenant ? currentTenant.subject : "Not signed in");
   const shortSubject = principalLabel.replace(/^auth0\|/i, "");
+  const formattedRole = currentRole
+    ? currentRole
+      .toLowerCase()
+      .split("_")
+      .map((p) => (p === "dpo" ? "DPO" : p.charAt(0).toUpperCase() + p.slice(1)))
+      .join(" ")
+    : "Member";
+  void onSelectTenant;
+  void availableTenants;
 
   const ribbons = (
     <>
       {environmentLabel === "DEMO" && (
         <div className="env-ribbon env-ribbon-demo" role="status">
-          <strong>DEMO</strong> — Synthetic demo data. Not customer data.
+          Synthetic demo data. Not customer data.
         </div>
       )}
       {environmentLabel === "STAGING" && (
@@ -201,116 +203,6 @@ export function Navbar({
         </div>
 
         <div className="header-toolbar">
-          {devTokenEnabled ? (
-            <>
-              <div className="header-context-field">
-                <Building2Icon size={15} className="header-field-icon" />
-                <label htmlFor="tenant-select" className="sr-only">Active Tenant Scope:</label>
-                <select
-                  id="tenant-select"
-                  className="header-select"
-                  aria-label="Active Tenant Scope:"
-                  value={currentTenantId}
-                  onChange={(e) => onSelectTenant(e.target.value)}
-                >
-                  {tenantOptions.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.region ? `${t.name} [${t.region}]` : t.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="header-context-field">
-                <label htmlFor="role-select" className="sr-only">Effective Domain Role:</label>
-                <select
-                  id="role-select"
-                  className="header-select header-select--role"
-                  aria-label="Effective Domain Role:"
-                  value={currentRole}
-                  onChange={(e) => onSelectRole(e.target.value)}
-                >
-                  <option value="RISK_OWNER">Risk Owner (S05/S07)</option>
-                  <option value="CONTROL_OWNER">Control Owner</option>
-                  <option value="REVIEWER">Reviewer</option>
-                  <option value="EMPLOYER_ADMIN">Employer Admin</option>
-                </select>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="header-context-pill">
-                <Building2Icon size={14} />
-                {availableTenants.length > 1 ? (
-                  <select
-                    id="oidc-tenant-select"
-                    className="header-select"
-                    value={currentTenantId}
-                    onChange={(e) => onSelectTenant(e.target.value)}
-                    aria-label="Switch active tenant workspace"
-                  >
-                    {availableTenants.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} [{t.region}]
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="header-org-text">{activeTenantName || currentTenantId || "Workspace"}</span>
-                )}
-              </div>
-              <span className="ds-badge ds-badge--aubergine" title="Current Role">
-                {currentRole || "None"}
-              </span>
-            </>
-          )}
-
-          <div className={`health-indicator ${health ? "online" : "offline"}`}>
-            <span className="dot" />
-            <span>{health ? `Backend Connected (v${health.version})` : "Backend Disconnected"}</span>
-          </div>
-
-          <button
-            type="button"
-            className="header-icon-btn"
-            onClick={onRefresh}
-            disabled={loading}
-            aria-label="Refresh live data"
-            title={loading ? "Refreshing..." : "Refresh live data"}
-          >
-            <RefreshCwIcon size={16} />
-          </button>
-
-          <NotificationCenter
-            token={token}
-            displayTimezone={displayTimezone}
-            onNavigatePath={onNavigatePath}
-          />
-
-          {devTokenEnabled && onOpenDemo && (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm demo-launch-btn"
-              onClick={onOpenDemo}
-              aria-label="Launch Guided Live Demo Console"
-            >
-              <PlayCircleIcon size={15} />
-              <span>Demo</span>
-            </button>
-          )}
-
-          {devTokenEnabled && onOpenSuperAdmin && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={onOpenSuperAdmin}
-              aria-label="Open Super Admin Console"
-            >
-              <ShieldCheckIcon size={15} />
-              <span>Super Admin</span>
-            </button>
-          )}
-
           {remainingMin !== null && authenticatedSubject && (
             <span
               className="monospace-badge"
@@ -321,13 +213,36 @@ export function Navbar({
             </span>
           )}
 
+          <NotificationCenter
+            token={token}
+            displayTimezone={displayTimezone}
+            onNavigatePath={onNavigatePath}
+          />
+
+          <span className="ds-badge ds-badge--aubergine" title="Current Role">
+            {formattedRole}
+          </span>
+
+          {devTokenEnabled && (
+            <button
+              type="button"
+              className="ds-btn ds-btn--secondary ds-btn--sm"
+              onClick={() => setDemoDrawerOpen(true)}
+              aria-haspopup="dialog"
+              aria-expanded={demoDrawerOpen}
+            >
+              <PlayCircleIcon size={15} />
+              <span>Demo tools</span>
+            </button>
+          )}
+
           <div className="header-profile-wrap" ref={profileRef}>
             <button
               type="button"
               className="header-profile-trigger"
               aria-haspopup="menu"
               aria-expanded={profileOpen}
-              aria-label="User profile menu"
+              aria-label="Account menu"
               onClick={() => setProfileOpen((v) => !v)}
             >
               <UserIcon size={15} />
@@ -342,10 +257,10 @@ export function Navbar({
               style={{ display: profileOpen ? "block" : "none" }}
             >
               <div className="header-profile-summary">
-                <div className="header-profile-label">Principal Identity</div>
+                <div className="header-profile-label">Signed in as</div>
                 <div className="header-profile-value monospace">{principalLabel}</div>
                 <div className="header-profile-role-row">
-                  <span className="ds-badge ds-badge--aubergine">{currentRole || "Member"}</span>
+                  <span className="ds-badge ds-badge--aubergine">{formattedRole}</span>
                   {activeTenantName && <span className="text-xs text-muted">{activeTenantName}</span>}
                 </div>
               </div>
@@ -361,6 +276,19 @@ export function Navbar({
                     }}
                   >
                     Account &amp; Sessions
+                  </button>
+                )}
+                {authenticatedSubject && onSignOut && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="header-menu-item"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      onSignOut();
+                    }}
+                  >
+                    Sign Out
                   </button>
                 )}
                 {authenticatedSubject && onSignOutEverywhere && (
@@ -380,20 +308,23 @@ export function Navbar({
               </div>
             </div>
           </div>
-
-          {authenticatedSubject && onSignOut && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm header-signout-btn"
-              onClick={onSignOut}
-              aria-label={devTokenEnabled ? "Sign out of session" : "Sign out of OIDC session"}
-            >
-              <LogOutIcon size={15} />
-              <span>Sign Out</span>
-            </button>
-          )}
         </div>
       </div>
+
+      {devTokenEnabled && (
+        <DemoToolsDrawer
+          open={demoDrawerOpen}
+          onClose={() => setDemoDrawerOpen(false)}
+          currentRole={currentRole}
+          onSelectRole={onSelectRole}
+          principalLabel={principalLabel}
+          health={health}
+          loading={loading}
+          onRefresh={onRefresh}
+          onOpenDemo={onOpenDemo}
+          onOpenSuperAdmin={onOpenSuperAdmin}
+        />
+      )}
     </header>
   );
 }

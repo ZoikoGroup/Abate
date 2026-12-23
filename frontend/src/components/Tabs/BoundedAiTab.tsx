@@ -481,9 +481,9 @@ export function BoundedAiTab({
       )}
 
       <Card
-        title="Live Bounded AI Explanation Panel"
-        subtitle="Connected directly to the released baseline metric artifact. Drafts never mutate controls or approvals without explicit human acceptance."
-        actions={<Badge tone="aubergine">DOMAIN S08</Badge>}
+        title="AI Explanation Assistant"
+        subtitle="Connected directly to the released baseline metric artifact. Drafts never change controls or approvals without explicit human acceptance."
+        actions={<Badge tone="aubergine">Advisory only</Badge>}
       >
         <div id="ai-live-assistant">
           <AiPanel
@@ -504,7 +504,7 @@ export function BoundedAiTab({
       {actionAttempt && (
         <Card
           title="Signed Action Grant & Attempt State"
-          subtitle="Domain S09: Cryptographically bound grant token with parameter hash."
+          subtitle="Cryptographically bound grant token with parameter hash."
           actions={<Badge tone="aubergine">{actionAttempt.state}</Badge>}
         >
           <div style={{ fontSize: "0.825rem", display: "flex", flexDirection: "column", gap: "0.4rem" }}>

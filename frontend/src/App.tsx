@@ -1012,6 +1012,9 @@ export default function App() {
             sectorProfile={sectorProfile}
             tenantName={tenantInfo?.name || currentTenant?.name}
             tenantRegion={tenantInfo?.region || currentTenant?.region || null}
+            currentTenantId={activeTenantId}
+            availableTenants={availableTenants}
+            onSelectTenant={handleSelectTenant}
             userSubject={authenticatedSubject || (devTokenEnabled ? currentTenant?.subject : null)}
             currentRole={activeRole}
             onOpenAccount={() => handleNavigatePath("/app/account")}

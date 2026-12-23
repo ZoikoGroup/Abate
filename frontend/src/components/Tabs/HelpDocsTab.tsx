@@ -3,6 +3,7 @@
 // Zero external CDN dependencies (CSP script-src 'self' clean) and zero overclaim wording.
 import { useEffect, useMemo, useState } from "react";
 import { StateView, type ViewState } from "../StateView";
+import { PageHeader } from "../ui";
 
 interface GlossaryEntry {
   term: string;
@@ -172,7 +173,11 @@ export function HelpDocsTab() {
         : { kind: "ok" };
 
   return (
-    <div className="tab-pane" style={{ display: "grid", gap: "1.25rem" }}>
+    <div className="tab-pane ds-stack">
+      <PageHeader
+        title="Help & API Reference"
+        description="Plain-English glossary, collection boundaries, and self-hosted OpenAPI 3.1 contract."
+      />
       <section className="card" aria-labelledby="help-glossary-heading">
         <div className="card-header">
           <div>

@@ -9,7 +9,7 @@ test.describe("Audit Verifier & Merkle Tree E2E", () => {
   test("verifies clean bundles, issues live backend packages, detects tampering, and supports file upload", async ({ page }) => {
     await page.goto(BASE_URL);
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText(/Backend Connected/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
     // 1. Open Evidence tab
     await page.locator("nav.tabs-navigation").getByRole("button", { name: "Evidence", exact: true }).click();

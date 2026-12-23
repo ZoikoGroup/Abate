@@ -18,11 +18,11 @@ const TAB_CATALOG: readonly TabMeta[] = [
   { tab: "dashboard", navKeys: ["DASHBOARD"], group: "Workspace", label: "Overview", keywords: "dashboard home summary overview" },
   { tab: "organizations", navKeys: ["ORGANIZATIONS"], group: "Workspace", label: "Organizations", keywords: "org teams units hierarchy memberships" },
   { tab: "ingestion", navKeys: ["INGESTION"], group: "Workspace", label: "Connections", keywords: "connectors sync receipts facts ingestion work ledger" },
-  { tab: "analytics", navKeys: ["COHORT_ANALYTICS"], group: "Workspace", label: "Analytics & Privacy Release", keywords: "metrics cohort release privacy csv analytics" },
+  { tab: "analytics", navKeys: ["COHORT_ANALYTICS"], group: "Workspace", label: "Analytics", keywords: "metrics cohort release privacy csv analytics" },
   { tab: "hazards", navKeys: ["HAZARD_CONTROL"], group: "Workspace", label: "Hazards & Controls", keywords: "risk causes approval verification intervention controls" },
   { tab: "verifier", navKeys: ["VERIFIER"], group: "Workspace", label: "Evidence", keywords: "merkle package hash audit verifier evidence" },
   { tab: "ai", navKeys: ["BOUNDED_AI"], group: "Workspace", label: "AI Assistant", keywords: "bounded ai proposals actions kill switch assistant" },
-  { tab: "outcomes", navKeys: ["OUTCOMES"], group: "Workspace", label: "Outcomes & AI Change", keywords: "plane b work design assessment outcomes" },
+  { tab: "outcomes", navKeys: ["OUTCOMES"], group: "Workspace", label: "Outcomes", keywords: "plane b work design assessment outcomes ai change" },
   { tab: "tenant_admin", navKeys: ["TENANT_ADMIN"], group: "Administration", label: "Users & Roles", keywords: "users roles invites onboarding usage sessions offboarding tenant admin" },
   { tab: "retention", navKeys: ["RETENTION"], group: "Administration", label: "Data Lifecycle", keywords: "retention erasure rights requests legal holds lifecycle" },
   { tab: "sector", navKeys: ["POLICY_SECTOR", "SECTOR_PACK", "LEGAL_PRACTICE"], group: "Administration", label: "Policy & Sector", keywords: "policy sector pack jurisdiction consultation entitlements" },
@@ -80,7 +80,6 @@ export function WorkspaceStrip({
     }
   ];
   if (currentMeta) {
-    breadcrumbs.push({ label: currentMeta.group });
     breadcrumbs.push({ label: currentMeta.label });
   }
 
@@ -116,8 +115,8 @@ export function WorkspaceStrip({
               setQuery(next);
               setOpen(true);
             }}
-            placeholder="Search or jump to view..."
-            ariaLabel="Jump to workspace view"
+            placeholder="Jump to a view"
+            ariaLabel="Jump to a view"
             onFocus={() => setOpen(true)}
             onBlur={() => {
               window.setTimeout(() => setOpen(false), 120);

@@ -4,7 +4,7 @@
 // Platform Super Admin runs in its own isolated shell (SuperAdminConsole.tsx).
 
 import React, { useEffect, useRef, useState } from "react";
-import type { TenantSectorProfile } from "../api/client";
+import { PRESET_TENANTS, type TenantSectorProfile, type TenantWorkspaceItem } from "../api/client";
 import { getSectorUi, isSectorPackActive } from "../utils/vocabulary";
 import {
   ActivityIcon,
@@ -62,6 +62,9 @@ export interface SidebarProps {
   sectorProfile: TenantSectorProfile | null;
   tenantName?: string;
   tenantRegion?: string | null;
+  currentTenantId?: string;
+  availableTenants?: TenantWorkspaceItem[];
+  onSelectTenant?: (tenantId: string) => void;
   userSubject?: string | null;
   currentRole?: string | null;
   onOpenAccount?: () => void;
@@ -102,6 +105,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   sectorProfile,
   tenantName,
   tenantRegion,
+  currentTenantId,
+  availableTenants = [],
+  onSelectTenant,
   userSubject,
   currentRole,
   onOpenAccount,
@@ -175,7 +181,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     workspaceItems.push({ tab: "ai", icon: <SparklesIcon size={18} />, label: "AI Assistant" });
   }
   if (isNavAllowed("OUTCOMES")) {
-    workspaceItems.push({ tab: "outcomes", icon: <GitCompareArrowsIcon size={18} />, label: "Outcomes & AI Change" });
+    workspaceItems.push({ tab: "outcomes", icon: <GitCompareArrowsIcon size={18} />, label: "Outcomes" });
   }
 
   const adminItems: NavEntry[] = [];
@@ -205,7 +211,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   if (devTokenEnabled) {
     demoItems.push(
       { icon: <PlayCircleIcon size={18} />, label: "Live Demo Console", demoAction: true },
-      { icon: <FastForwardIcon size={18} />, label: "30-Day Simulation (Simulation)", demoAction: true }
+      { icon: <FastForwardIcon size={18} />, label: "30-Day Simulation", demoAction: true }
     );
     if (isNavAllowed("ISOLATION")) {
       demoItems.push({ tab: "isolation", icon: <ShieldIcon size={18} />, label: "Tenant Isolation Lab" });
@@ -284,6 +290,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const activePackLabel = activePackActive ? getSectorUi(sectorProfile).navLabel : null;
   const displaySubject = userSubject || "Authenticated Principal";
   const displayRole = formatRoleDisplay(currentRole);
+
+  const tenantOptions =
+    availableTenants.length > 0
+      ? availableTenants.map((t) => ({ id: t.id, name: t.name, region: t.region }))
+      : devTokenEnabled
+        ? PRESET_TENANTS.map((t) => ({ id: t.id, name: t.name, region: t.region }))
+        : [];
+  const canSwitchTenant = Boolean(onSelectTenant && currentTenantId && tenantOptions.length > 1);
 
   return (
     <>
@@ -364,20 +378,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="sidebar-org-context" data-testid="sidebar-org-context">
               <div className="sidebar-org-row">
                 <Building2Icon size={15} className="sidebar-org-icon" />
-                <span className="sidebar-org-name" title={tenantName}>{tenantName}</span>
-                {tenantRegion && <span className="sidebar-org-region">{tenantRegion}</span>}
+                {canSwitchTenant && onSelectTenant ? (
+                  <>
+                    <label htmlFor="tenant-select" className="sr-only">Active workspace</label>
+                    <select
+                      id="tenant-select"
+                      className="sidebar-tenant-select"
+                      aria-label="Active workspace"
+                      value={currentTenantId}
+                      onChange={(e) => onSelectTenant(e.target.value)}
+                    >
+                      {tenantOptions.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.region ? `${t.name} (${t.region})` : t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                ) : (
+                  <>
+                    <span className="sidebar-org-name" title={tenantName}>{tenantName}</span>
+                    {tenantRegion && <span className="sidebar-org-region">{tenantRegion}</span>}
+                  </>
+                )}
               </div>
               {activePackLabel && (
                 <div className="sidebar-pack-tag" title={activePackLabel}>
                   {activePackLabel}
                 </div>
               )}
-            </div>
-          )}
-
-          {devTokenEnabled && !isCompactRail && (
-            <div className="sidebar-synthetic-banner" role="note">
-              Synthetic demo data. Not customer data.
             </div>
           )}
         </div>

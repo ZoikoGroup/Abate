@@ -32,7 +32,7 @@ test.describe("Responsive Layouts, Keyboard Traversal & Sector-Neutral Core", ()
       await expect(orgBtn).toBeVisible();
       await orgBtn.click();
 
-      const createBtn = page.getByRole("button", { name: /Create Organization/i });
+      const createBtn = page.getByRole("button", { name: "Add unit" });
       await expect(createBtn).toBeVisible();
       const box = await createBtn.boundingBox();
       expect(box, `${vp.name} create button must have a bounding box`).not.toBeNull();

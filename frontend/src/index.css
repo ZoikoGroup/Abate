@@ -3,32 +3,35 @@
 
 :root {
   --aubergine: #2B1B38;
-  --coral: #B84230;
+  --aubergine-deep: #1C1226;
+  --coral: #E26D5A;
+  --coral-text: #2B1B38;
   --graphite: #2F343A;
   --sage: #8D9A96;
   --ivory: #F6F4EF;
 
   --text: var(--graphite);
   --surface: var(--ivory);
-  --accent: var(--coral);
+  --accent: var(--aubergine);
 
   --card-bg: #FFFFFF;
-  --card-border: #E2DFD6;
-  --muted-text: #606870;
+  --card-border: #E3DED4;
+  --muted-text: #4D545B;
+  --sidebar-muted: #C4BACF;
   --light-sage: #E8ECEB;
 
   --success: #1E6B52;
   --success-bg: #EAF5F1;
   --danger: #A32828;
   --danger-bg: #FBEBEB;
-  --warning: #B45309;
+  --warning: #9A4809;
   --warning-bg: #FEF3C7;
 
-  --font-family: "Inter", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 
-  --shadow-sm: 0 1px 3px rgba(43, 27, 56, 0.05);
-  --shadow-md: 0 4px 6px -1px rgba(43, 27, 56, 0.08), 0 2px 4px -2px rgba(43, 27, 56, 0.04);
+  --shadow-sm: none;
+  --shadow-md: 0 2px 8px rgba(43, 27, 56, 0.06);
 }
 
 * {
@@ -178,17 +181,24 @@ body {
 }
 
 .select-control {
-  background: #352345;
-  color: #FFFFFF;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  padding: 0.4rem 0.75rem;
-  border-radius: 6px;
+  min-height: 44px;
+  background: var(--card-bg);
+  color: var(--graphite);
+  border: 1px solid var(--card-border);
+  padding: 0.625rem 0.875rem;
+  border-radius: 8px;
+  font-family: inherit;
   font-size: 0.875rem;
-  cursor: pointer;
+  line-height: 1.4;
 }
 
-.select-control:focus {
-  outline: 2px solid var(--coral);
+.select-control:hover {
+  border-color: var(--sage);
+}
+
+.select-control:focus-visible {
+  outline: 3px solid var(--aubergine);
+  outline-offset: 2px;
 }
 
 .monospace-badge {
@@ -678,7 +688,7 @@ body {
 
 .badge-coral {
   background: var(--coral);
-  color: #FFFFFF;
+  color: var(--aubergine);
 }
 
 .badge-success {
@@ -853,7 +863,7 @@ body {
 .rule-list li::before,
 .subrule-list li::before {
   content: "•";
-  color: var(--coral);
+  color: var(--aubergine);
   font-weight: bold;
   position: absolute;
   left: 0;
@@ -885,7 +895,7 @@ body {
   font-family: var(--font-mono);
   font-weight: 700;
   font-size: 0.75rem;
-  color: var(--coral);
+  color: var(--aubergine);
 }
 
 .domain-name {
@@ -951,7 +961,7 @@ body {
 .btn-link {
   background: none;
   border: none;
-  color: var(--coral);
+  color: var(--aubergine);
   font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
@@ -1764,7 +1774,7 @@ pre {
 }
 
 .auth-link-btn:hover {
-  color: var(--coral);
+  color: var(--aubergine);
 }
 
 @media (max-width: 860px) {

@@ -83,17 +83,17 @@ export function IsolationTab({
   };
 
   return (
-    <div className="tab-pane">
+    <div className="tab-pane ds-stack">
       {!token && <StateView state={{ kind: "unauthorized" }} />}
       <div className="card">
         <div className="card-header">
           <div>
-            <h3>Domain S01: Tenant Isolation & Security Boundary</h3>
+            <h1>Tenant Isolation Lab</h1>
             <p className="card-desc">
-              All queries run through <code>withTenant(tenantId, fn)</code> with transaction-local context and PostgreSQL forced Row-Level Security.
+              Verify database-enforced tenant boundaries using transaction-local context and forced Row-Level Security.
             </p>
           </div>
-          <span className="badge badge-aubergine">FORCED RLS</span>
+          <span className="ds-badge ds-badge--aubergine">Forced RLS</span>
         </div>
 
         <div className="grid-2col">

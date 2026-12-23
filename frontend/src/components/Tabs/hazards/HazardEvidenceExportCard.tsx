@@ -46,7 +46,7 @@ export function HazardEvidenceExportCard({
 
       {evidencePackage && (
         <div style={{ background: "var(--aubergine)", color: "#FFFFFF", padding: "1rem", borderRadius: "8px", fontSize: "0.8rem" }}>
-          <div style={{ marginBottom: "0.5rem", fontWeight: 700, color: "var(--coral)" }}>
+          <div style={{ marginBottom: "0.5rem", fontWeight: 700, color: "var(--ds-coral-600)" }}>
             MANIFEST SHA-256: {evidencePackage.manifest.manifestHash}
           </div>
           <div style={{ marginBottom: "0.5rem", color: "#D1D5DB" }}>
