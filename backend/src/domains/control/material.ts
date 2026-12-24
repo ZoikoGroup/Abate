@@ -1,5 +1,6 @@
 // backend/src/domains/control/material.ts
 import crypto from "node:crypto";
+import { canonicalJson } from "../../platform/canonical";
 
 export interface InterventionDraft {
   hazardId: string;
@@ -11,20 +12,7 @@ export interface InterventionDraft {
   verificationPlan: any;
 }
 
-/**
- * stableStringify: Deterministic JSON serialization sorting object keys recursively
- */
-export function stableStringify(obj: any): string {
-  if (obj === null || typeof obj !== "object") {
-    return JSON.stringify(obj);
-  }
-  if (Array.isArray(obj)) {
-    return `[${obj.map(stableStringify).join(",")}]`;
-  }
-  const keys = Object.keys(obj).sort();
-  const pairs = keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`);
-  return `{${pairs.join(",")}}`;
-}
+export const stableStringify = canonicalJson;
 
 /**
  * materialHash: Computes SHA-256 over only the fields that matter to the decision:
@@ -42,6 +30,6 @@ export function materialHash(i: InterventionDraft): string {
     dueDate: i.dueDate,
     verificationPlan: i.verificationPlan
   };
-  return crypto.createHash("sha256").update(stableStringify(norm)).digest("hex");
+  return crypto.createHash("sha256").update(canonicalJson(norm)).digest("hex");
 }
 
