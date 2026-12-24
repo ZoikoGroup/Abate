@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { Tx } from "../../platform/db/with-tenant";
 import { AppError } from "../../platform/errors";
 import { buildMerkleTree, MerkleLeafProof } from "../../platform/merkle";
-import { stableStringify } from "./material";
+import { canonicalJson } from "../../platform/canonical";
 
 export interface EvidenceItem {
   type: string;
@@ -31,6 +31,11 @@ export interface EvidenceManifest {
   manifestHash: string;
 }
 
+function idList(value: unknown): string[] {
+  if (Array.isArray(value)) return value as string[];
+  return typeof value === "string" ? JSON.parse(value) : [];
+}
+
 export interface EvidencePackage {
   manifest: EvidenceManifest;
   artifacts: EvidenceItem[];
@@ -56,7 +61,7 @@ export async function exportEvidencePackage(
     throw new AppError("NOT_FOUND", "Not found.");
   }
   const hazard = hRes.rows[0];
-  const hStr = stableStringify(hazard);
+  const hStr = canonicalJson(hazard);
   artifacts.push({
     type: "hazard",
     id: hazard.id,
@@ -68,7 +73,7 @@ export async function exportEvidencePackage(
   // 2. Causes
   const cRes = await tx.q("SELECT * FROM cause WHERE hazard_id = $1 AND tenant_id = $2", [hazardId, tx.tenantId]);
   for (const c of cRes.rows) {
-    const cStr = stableStringify(c);
+    const cStr = canonicalJson(c);
     artifacts.push({
       type: "cause",
       id: c.id,
@@ -81,7 +86,7 @@ export async function exportEvidencePackage(
   // 3. Interventions (Controls)
   const iRes = await tx.q("SELECT * FROM intervention WHERE hazard_id = $1 AND tenant_id = $2", [hazardId, tx.tenantId]);
   for (const i of iRes.rows) {
-    const iStr = stableStringify(i);
+    const iStr = canonicalJson(i);
     artifacts.push({
       type: "intervention",
       id: i.id,
@@ -93,7 +98,7 @@ export async function exportEvidencePackage(
     // 4. Approvals for this intervention
     const aRes = await tx.q("SELECT * FROM approval WHERE intervention_id = $1 AND tenant_id = $2", [i.id, tx.tenantId]);
     for (const a of aRes.rows) {
-      const aStr = stableStringify(a);
+      const aStr = canonicalJson(a);
       artifacts.push({
         type: "approval",
         id: a.id,
@@ -106,7 +111,7 @@ export async function exportEvidencePackage(
     // 5. Implementation Receipts
     const rRes = await tx.q("SELECT * FROM implementation_receipt WHERE intervention_id = $1 AND tenant_id = $2", [i.id, tx.tenantId]);
     for (const r of rRes.rows) {
-      const rStr = stableStringify(r);
+      const rStr = canonicalJson(r);
       artifacts.push({
         type: "implementation_receipt",
         id: r.id,
@@ -119,7 +124,7 @@ export async function exportEvidencePackage(
     // 6. Evaluations
     const eRes = await tx.q("SELECT * FROM evaluation WHERE intervention_id = $1 AND tenant_id = $2", [i.id, tx.tenantId]);
     for (const e of eRes.rows) {
-      const eStr = stableStringify(e);
+      const eStr = canonicalJson(e);
       artifacts.push({
         type: "evaluation",
         id: e.id,
@@ -130,16 +135,23 @@ export async function exportEvidencePackage(
     }
   }
 
-  // 7. Originating Release
-  const relRes = await tx.q("SELECT * FROM released_artifact WHERE release_id = $1 AND tenant_id = $2", [hazard.originating_release_id, tx.tenantId]);
-  if (relRes.rowCount && relRes.rowCount > 0) {
+  // 7. The releases the chain rests on: the originating one, and every one a verification compared
+  const releaseIds = new Set<string>([hazard.originating_release_id]);
+  for (const item of artifacts.filter((x) => x.type === "evaluation")) {
+    const e = item.data;
+    for (const id of [e.baseline_release_id, e.post_release_id, ...idList(e.adjacent_release_ids), ...idList(e.adjacent_post_release_ids)]) {
+      if (id) releaseIds.add(id);
+    }
+  }
+  for (const releaseId of releaseIds) {
+    const relRes = await tx.q("SELECT * FROM released_artifact WHERE release_id = $1 AND tenant_id = $2", [releaseId, tx.tenantId]);
     const rel = relRes.rows[0];
-    const relStr = stableStringify(rel);
+    if (!rel) continue;
     artifacts.push({
       type: "released_artifact",
       id: rel.release_id,
       version: rel.metric_version,
-      sha256: crypto.createHash("sha256").update(relStr).digest("hex"),
+      sha256: crypto.createHash("sha256").update(canonicalJson(rel)).digest("hex"),
       data: rel
     });
   }
@@ -167,7 +179,7 @@ export async function exportEvidencePackage(
 
   const manifestHash = crypto
     .createHash("sha256")
-    .update(stableStringify(manifestBase))
+    .update(canonicalJson(manifestBase))
     .digest("hex");
 
   return {

@@ -37,7 +37,7 @@ export interface AdjacentCohortPair {
   post: ReleaseView | { value: number | null; status: string };
 }
 
-function worsens(
+export function worsens(
   direction: "DECREASE" | "INCREASE",
   adj: AdjacentCohortPair | ReleaseView | { value: number | null; status: string },
   tolerance = 0

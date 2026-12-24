@@ -1481,7 +1481,9 @@ export class MemoryClient {
     // Work Fact Revision Select All
     if (upper.includes("FROM WORK_FACT_REVISION")) {
       let rows = Array.from(memDb.workFactRevisions.values()).filter(r => r.tenant_id === this.tenantContext);
-      if (upper.includes("KIND = 'WORK'") || upper.includes("KIND='WORK'")) {
+      // Conditions inside an IN (SELECT ...) pick which records to load, not which rows: return every revision
+      const byRecord = upper.includes(" IN (");
+      if (!byRecord && (upper.includes("KIND = 'WORK'") || upper.includes("KIND='WORK'"))) {
         rows = rows.filter(r => r.kind === "WORK");
       }
       if (params.length > 0) {
@@ -1493,7 +1495,7 @@ export class MemoryClient {
           rows = rows.filter(r => r.subject_pseudonym === params[0]);
         }
       }
-      if (params.length >= 3 && upper.includes("START_AT >= $2") && upper.includes("END_AT <= $3")) {
+      if (!byRecord && params.length >= 3 && upper.includes("START_AT >= $2") && upper.includes("END_AT <= $3")) {
         const pStart = new Date(params[1] as string | Date).getTime();
         const pEnd = new Date(params[2] as string | Date).getTime();
         rows = rows.filter(r => new Date(r.start_at).getTime() >= pStart && new Date(r.end_at).getTime() <= pEnd);
@@ -1818,13 +1820,14 @@ export class MemoryClient {
     // Released Artifact Insert
     if (upper.includes("INSERT INTO RELEASED_ARTIFACT")) {
       let releaseId: any, tId: any, metricId: any, version: any, val: any, unit: any, pStart: any, pEnd: any, quality: any, interpretation: any, status: any, artifactHash: any, plane: any;
-      if (params.length === 10) {
-        [releaseId, tId, metricId, version, val, pStart, pEnd, quality, interpretation, artifactHash] = params;
+      let cohortRef: any;
+      if (params.length === 10 || params.length === 11) {
+        [releaseId, tId, metricId, version, val, pStart, pEnd, quality, interpretation, artifactHash, cohortRef] = params;
         unit = "percent";
         status = "RELEASED";
         plane = "A";
       } else {
-        [releaseId, tId, metricId, version, val, unit, pStart, pEnd, quality, interpretation, status, artifactHash, plane] = params;
+        [releaseId, tId, metricId, version, val, unit, pStart, pEnd, quality, interpretation, status, artifactHash, plane, cohortRef] = params;
       }
       if (this.tenantContext && tId !== this.tenantContext) {
         throw new Error("RLS WITH CHECK violation: cross-tenant released_artifact write rejected");
@@ -1842,6 +1845,7 @@ export class MemoryClient {
         interpretation,
         status: status || "RELEASED",
         artifact_hash: artifactHash,
+        cohort_ref: cohortRef ?? null,
         plane: plane || (upper.includes("'B'") ? "B" : "A")
       };
       memDb.releasedArtifacts.set(releaseId, artifact);
@@ -1881,7 +1885,7 @@ export class MemoryClient {
 
     // Disclosure Ledger Insert
     if (upper.includes("INSERT INTO DISCLOSURE_LEDGER")) {
-      const [tId, metricId, wStart, wEnd, hash, members, releaseId] = params;
+      const [tId, metricId, wStart, wEnd, hash, members, releaseId, contributorSet] = params;
       if (this.tenantContext && tId !== this.tenantContext) {
         throw new Error("RLS WITH CHECK violation: cross-tenant disclosure_ledger write rejected");
       }
@@ -1893,7 +1897,8 @@ export class MemoryClient {
         window_end: wEnd,
         cohort_set_hash: hash,
         cohort_members: typeof members === "string" ? members : JSON.stringify(members),
-        release_id: releaseId
+        release_id: releaseId,
+        contributor_set: contributorSet ?? null
       };
       memDb.disclosureLedger.push(entry);
       return { rows: [entry], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
@@ -2226,6 +2231,7 @@ export class MemoryClient {
           rec.residual_risk = residualRisk;
           if (postReleaseId !== undefined) rec.post_release_id = postReleaseId;
           rec.concluded_at = concludedAt;
+          if (params[6] !== undefined) rec.adjacent_post_release_ids = JSON.parse(params[6]);
           return { rows: [rec], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
         }
       } else {

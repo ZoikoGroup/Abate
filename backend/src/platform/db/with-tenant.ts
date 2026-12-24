@@ -1,9 +1,13 @@
 // backend/src/platform/db/with-tenant.ts
-import { Pool, PoolClient, QueryResult } from "pg";
+import { Pool, PoolClient, QueryResult, types } from "pg";
 import { loadConfig } from "../config";
 import { AppError } from "../errors";
 
 import { memDb, MemoryClient } from "./mem-db";
+
+// Keep DATE columns as "YYYY-MM-DD". The default turns them into local-midnight Date objects, which shift
+// by a day in JSON and break string comparison and hashing.
+types.setTypeParser(types.builtins.DATE, (value: string) => value);
 export { memDb };
 const cfg = loadConfig();
 

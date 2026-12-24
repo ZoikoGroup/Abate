@@ -657,7 +657,8 @@ registerIngestRoutes(app);
 app.get("/api/v2/metrics/definitions", async (req: Request, res: Response) => {
   try {
     const who = await authenticate(getHeader(req, "authorization"));
-    await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+    const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+    authorize(actor, "release.read", { tenantId: who.tenantId }, who.purpose);
     let rawDefs: any[] = await withTenant(who.tenantId, async (tx) => (await tx.q("SELECT * FROM metric_definition")).rows);
     if (rawDefs.length === 0) {
       rawDefs = [{
@@ -700,6 +701,7 @@ app.post("/api/v2/releases/query", async (req: Request, res: Response) => {
   try {
     const who = await authenticate(getHeader(req, "authorization"));
     const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+    authorize(actor, "release.query", { tenantId: who.tenantId }, who.purpose);
 
     // Validate top-level & query fields strictly so unknown/prohibited fields are rejected (400 VALIDATION)
     const bodyObj = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
@@ -746,6 +748,11 @@ app.post("/api/v2/releases/query", async (req: Request, res: Response) => {
       releaseClass: rawQuery.releaseClass || "CLASS_B"
     });
 
+    // The compiler implements one formula; any other name would publish that same number under a false label
+    if (query.metricId !== "BOUNDARY_INTRUSION_SHARE" || query.metricVersion !== 1) {
+      throw new AppError("VALIDATION", "The request failed validation on field(s): metricId.", undefined, undefined, ["metricId"]);
+    }
+
     const out = await compileRelease(who.tenantId, query, customCohortMembers);
 
     // Playbook mandate: Identical body shape for every suppression reason (FLOOR, OVERLAP, RESIDUAL, QUALITY)
@@ -771,6 +778,8 @@ app.get("/api/v2/releases/:id", async (req: Request, res: Response) => {
     const who = await authenticate(getHeader(req, "authorization"));
     const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
 
+    authorize(actor, "release.read", { tenantId: who.tenantId }, who.purpose);
+
     // Phase 7: The API refuses to return a Plane-B release from an assurance endpoint
     const release = await getRelease(actor, String(req.params.id), "A");
     res.status(200).json(release);
@@ -785,6 +794,7 @@ app.get("/api/v2/releases/:id/export.csv", async (req: Request, res: Response) =
     const who = await authenticate(getHeader(req, "authorization"));
     const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
 
+    authorize(actor, "release.read", { tenantId: who.tenantId }, who.purpose);
     const release = await getRelease(actor, String(req.params.id), "A");
     if (release.status !== "RELEASED") {
       throw new AppError("NOT_FOUND", "No approved release found to export.");

@@ -434,6 +434,7 @@ export async function run30DayHttpSimulation(
     });
 
     // Days 11-16: Privacy Release Gate
+    let verificationBaselineId = "";
     let postReleaseId = "";
     await record("Days 11-16", "Privacy Release (Class B 28d Valid vs Short Window Blocked)", "POST /api/v2/releases/query", async () => {
       const shortWin = await httpCall(baseUrl, "POST", "/api/v2/releases/query", {
@@ -466,8 +467,23 @@ export async function run30DayHttpSimulation(
       assert.strictEqual(validWin.body.status, "RELEASED");
       assert.strictEqual("contributorCount" in validWin.body, false, "Release leaked contributorCount");
       assert.strictEqual("contributor_count" in validWin.body, false, "Release leaked contributor_count");
-      postReleaseId = validWin.body.releaseId;
-      assert.ok(postReleaseId);
+      verificationBaselineId = validWin.body.releaseId;
+      assert.ok(verificationBaselineId);
+
+      // The same cohort after the change: what verification compares the March result with
+      const after = await httpCall(baseUrl, "POST", "/api/v2/releases/query", {
+        token: tokenA,
+        body: {
+          metricId: "BOUNDARY_INTRUSION_SHARE",
+          metricVersion: 1,
+          cohortRef: `org:${orgAId}`,
+          periodStart: "2026-04-01",
+          periodEnd: "2026-04-30",
+          releaseClass: "CLASS_B"
+        }
+      });
+      assert.strictEqual(after.body.status, "RELEASED", `post-period release failed: ${after.raw}`);
+      postReleaseId = after.body.releaseId;
       return `Short Class B window suppressed (NOT_AVAILABLE); 29d release issued (${postReleaseId.slice(0, 8)})`;
     });
 
@@ -552,7 +568,7 @@ export async function run30DayHttpSimulation(
       // Implementation receipt
       const impl = await httpCall(baseUrl, "POST", `/api/v2/controls/${controlId}/implementation`, {
         token: tokenA,
-        body: { kind: "MANUAL", completedOn: "2026-03-22", evidenceRefs: ["roster://trial-prep-rotations-v2"] }
+        body: { kind: "MANUAL", completedOn: "2026-04-01", evidenceRefs: ["roster://trial-prep-rotations-v2"] }
       });
       assert.ok(impl.status === 200 || impl.status === 201, `implementation failed: ${impl.raw}`);
 
@@ -560,7 +576,7 @@ export async function run30DayHttpSimulation(
       const pin = await httpCall(baseUrl, "POST", `/api/v2/controls/${controlId}/verification/pin`, {
         token: tokenA,
         body: {
-          baselineReleaseId,
+          baselineReleaseId: verificationBaselineId,
           postReleaseId,
           adjacentReleaseIds: [],
           direction: "DECREASE",
