@@ -413,7 +413,7 @@ async function main() {
     const postRel = await expressCall("POST", "/api/v2/releases/query", {
       token: riskOwnerToken,
       body: {
-        query: { periodStart: "2026-04-01", periodEnd: "2026-04-29", releaseClass: "CLASS_B", cohortRef: `org:be007-post-${crypto.randomUUID()}` },
+        query: { periodStart: "2026-04-01", periodEnd: "2026-04-29", releaseClass: "CLASS_B", cohortRef: "cohort:seed-baseline" },
         customCohortMembers: Array.from({ length: 10 }, (_, i) => `be007-post-${crypto.randomUUID()}-${i}`)
       }
     });

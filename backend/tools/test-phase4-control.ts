@@ -541,12 +541,17 @@ async function main() {
       const baseRelId = crypto.randomUUID();
       const postRelId = crypto.randomUUID();
       const adjRelId = crypto.randomUUID();
-      const pStart = "2026-03-01T00:00:00.000Z";
-      const pEnd = "2026-03-31T00:00:00.000Z";
+      const adjPostRelId = crypto.randomUUID();
+      // Implemented 2026-06-15: March is before, July is after
+      const march = ["2026-03-01T00:00:00.000Z", "2026-03-31T00:00:00.000Z"];
+      const july = ["2026-07-01T00:00:00.000Z", "2026-07-31T00:00:00.000Z"];
 
       // Seed released artifacts via canonical least-privilege roles (live PG + mem-db parity):
-      // primary improved 30% -> 15%, adjacent worsened to 18% (above 5% tolerance)
-      for (const [id, val] of [[baseRelId, 30.0], [postRelId, 15.0], [adjRelId, 18.0]] as const) {
+      // primary improved 30% -> 15%, adjacent worsened 8% -> 18% (above 5% tolerance)
+      for (const [id, val, cohort, [pStart, pEnd]] of [
+        [baseRelId, 30.0, "primary", march], [postRelId, 15.0, "primary", july],
+        [adjRelId, 8.0, "adjacent", march], [adjPostRelId, 18.0, "adjacent", july]
+      ] as const) {
         const snapId = crypto.randomUUID();
         const decId = crypto.randomUUID();
         await withProtectedCompute(tenantAId, async (tx) => {
@@ -556,7 +561,7 @@ async function main() {
                source_cutoff, code_digest, membership_version, value, quality, contributor_count, lineage
              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
             [
-              snapId, tenantAId, "BOUNDARY_INTRUSION_SHARE", 1, `cohort:p4-tor-${id.slice(0, 8)}`, pStart, pEnd,
+              snapId, tenantAId, "BOUNDARY_INTRUSION_SHARE", 1, `cohort:p4-tor-${cohort}-${baseRelId.slice(0, 8)}`, pStart, pEnd,
               pEnd, "sha256-p4-tor", "1", val, "VALID", 16, JSON.stringify({})
             ]
           );
@@ -573,9 +578,9 @@ async function main() {
             [id, tenantAId, decId, snapId, "BOUNDARY_INTRUSION_SHARE", 1, "CLASS_B", "RELEASED", "A"]
           );
           await tx.q(
-            `INSERT INTO released_artifact (release_id, tenant_id, metric_id, metric_version, value, unit, period_start, period_end, quality, interpretation, status, artifact_hash, plane)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-            [id, tenantAId, "BOUNDARY_INTRUSION_SHARE", 1, val, "percent", pStart, pEnd, "VALID", "Transfer-of-risk test artifact", "RELEASED", `hash-${id}`, "A"]
+            `INSERT INTO released_artifact (release_id, tenant_id, metric_id, metric_version, value, unit, period_start, period_end, quality, interpretation, status, artifact_hash, plane, cohort_ref)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+            [id, tenantAId, "BOUNDARY_INTRUSION_SHARE", 1, val, "percent", pStart, pEnd, "VALID", "Transfer-of-risk test artifact", "RELEASED", `hash-${id}`, "A", `cohort:p4-tor-${cohort}-${baseRelId.slice(0, 8)}`]
           );
         });
       }
@@ -629,14 +634,14 @@ async function main() {
       // Concluding EFFECTIVE MUST be blocked (409) because adjacent cohort worsened
       const blockedEffective = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/verification/conclude`, {
         token: tokenA,
-        body: { outcome: "EFFECTIVE", residualRisk: "Ignoring adjacent spillover", postReleaseId: postRelId }
+        body: { outcome: "EFFECTIVE", residualRisk: "Ignoring adjacent spillover", postReleaseId: postRelId, adjacentPostReleaseIds: [adjPostRelId] }
       });
       assert.strictEqual(blockedEffective.status, 409, "EFFECTIVE closure must be blocked when risk transferred to adjacent cohort");
 
       // Concluding PARTIALLY_EFFECTIVE with residual risk note succeeds
       const partialOk = await expressCall("POST", `/api/v2/controls/${ctrl.body.id}/verification/conclude`, {
         token: tokenA,
-        body: { outcome: "PARTIALLY_EFFECTIVE", residualRisk: "Risk transferred to adjacent cohort; follow-up control opened", postReleaseId: postRelId }
+        body: { outcome: "PARTIALLY_EFFECTIVE", residualRisk: "Risk transferred to adjacent cohort; follow-up control opened", postReleaseId: postRelId, adjacentPostReleaseIds: [adjPostRelId] }
       });
       assert.strictEqual(partialOk.status, 200);
       assert.strictEqual(partialOk.body.evaluation.outcome, "PARTIALLY_EFFECTIVE");
@@ -655,7 +660,7 @@ async function main() {
         const rel = await expressCall("POST", "/api/v2/releases/query", {
           token: tokenA,
           body: {
-            query: { periodStart: "2026-04-01", periodEnd: "2026-04-29", releaseClass: "CLASS_B", cohortRef: `org:p4-integrity-${tag}-${crypto.randomUUID()}` },
+            query: { periodStart: "2026-07-01", periodEnd: "2026-07-29", releaseClass: "CLASS_B", cohortRef: "cohort:seed-baseline" },
             customCohortMembers: Array.from({ length: 10 }, (_, i) => `p4-integrity-${tag}-${crypto.randomUUID()}-${i}`)
           }
         });

@@ -54,6 +54,7 @@
     "test-identity-races": "tsx tools/test-identity-races.ts",
     "test-ingest-races": "tsx tools/test-ingest-races.ts",
     "test-release-gates": "tsx tools/test-release-gates.ts",
+    "test-control-integrity": "tsx tools/test-control-integrity.ts",
     "test-s3-exports": "tsx tools/test-s3-exports.ts",
     "test-ingest": "tsx tools/test-phase2-ingestion.ts",
     "test-privacy": "tsx tools/test-reconstruction.ts",

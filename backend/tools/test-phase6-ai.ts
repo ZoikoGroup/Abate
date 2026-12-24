@@ -727,7 +727,7 @@ async function main() {
       const postRel = await expressCall("POST", "/api/v2/releases/query", {
         token: tokenA,
         body: {
-          query: { periodStart: "2026-04-01", periodEnd: "2026-04-29", releaseClass: "CLASS_B", cohortRef: `org:manual-cycle-post-${crypto.randomUUID()}` },
+          query: { periodStart: "2026-07-01", periodEnd: "2026-07-29", releaseClass: "CLASS_B", cohortRef: "cohort:seed-baseline" },
           customCohortMembers: Array.from({ length: 10 }, (_, i) => `manual-cycle-post-${crypto.randomUUID()}-${i}`)
         }
       });
