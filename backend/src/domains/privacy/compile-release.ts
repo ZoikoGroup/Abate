@@ -401,8 +401,8 @@ export async function compileRelease(
     await tx.q(
       `INSERT INTO released_artifact (
         release_id, tenant_id, metric_id, metric_version, value, unit,
-        period_start, period_end, quality, interpretation, status, artifact_hash
-      ) VALUES ($1, $2, $3, $4, $5, 'percent', $6, $7, $8, $9, 'RELEASED', $10)`,
+        period_start, period_end, quality, interpretation, status, artifact_hash, cohort_ref
+      ) VALUES ($1, $2, $3, $4, $5, 'percent', $6, $7, $8, $9, 'RELEASED', $10, $11)`,
       [
         releaseId,
         tenantId,
@@ -413,7 +413,8 @@ export async function compileRelease(
         q.periodEnd,
         computedMetric.quality,
         interpretation,
-        artifactHash
+        artifactHash,
+        q.cohortRef
       ]
     );
 

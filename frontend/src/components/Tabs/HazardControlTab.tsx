@@ -233,15 +233,19 @@ export function HazardControlTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recordedHazard?.id]);
 
-  // CONTROLLED / VERIFIED_CLOSURE need a CLOSED control and no control still in progress (enforced server-side).
+  // VERIFIED_CLOSURE needs an EFFECTIVE control, CONTROLLED one not found to fail, and none in progress (enforced server-side).
   const hazardControls = hazardDetail?.controls ?? [];
-  const hasClosedControl = hazardControls.some(c => c.state === "CLOSED");
+  const hasQualifyingControl = hazardControls.some(c => c.state === "CLOSED" && (dispositionValue === "VERIFIED_CLOSURE"
+    ? c.evaluation?.outcome === "EFFECTIVE"
+    : c.evaluation?.outcome !== "NOT_EFFECTIVE"));
   const hasActiveControl = hazardControls.some(c => !["CLOSED", "CANCELLED", "SUPERSEDED"].includes(c.state));
   const closureDisposition = dispositionValue === "CONTROLLED" || dispositionValue === "VERIFIED_CLOSURE";
   const closureBlockedReason = !closureDisposition
     ? null
-    : !hasClosedControl
-      ? "This disposition needs at least one CLOSED control on this hazard."
+    : !hasQualifyingControl
+      ? dispositionValue === "VERIFIED_CLOSURE"
+        ? "Verified closure needs a CLOSED control on this hazard verified as EFFECTIVE."
+        : "This disposition needs a CLOSED control on this hazard that was not found NOT_EFFECTIVE."
       : hasActiveControl
         ? "This disposition is blocked while a control on this hazard is still in progress."
         : null;

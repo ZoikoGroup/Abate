@@ -19,7 +19,7 @@ import {
   SetDispositionInput,
   type ControlDetailView
 } from "../contracts/control";
-import { materialHash, computeAllowedActions, exportEvidencePackage, evaluateSuggestion, assertVerificationConcludable } from "../domains/control";
+import { materialHash, computeAllowedActions, exportEvidencePackage, worsens, assertVerificationConcludable } from "../domains/control";
 import { getReleaseTx } from "../domains/privacy";
 import { resolvePolicy, recordDecisionEnvelope } from "../domains/lifecycle";
 import { emitControlApprovalRequested, emitControlOverdueNotification } from "../domains/notifications";
@@ -62,6 +62,46 @@ export function registerControlRoutes(app: Express): void {
     if (status !== "RELEASED") {
       throw new AppError("VALIDATION", `${label} must be a RELEASED cohort result for this tenant.`);
     }
+  }
+
+  const dayOf = (value: unknown) => new Date(value as string).toISOString().slice(0, 10);
+
+  async function releaseRow(tx: any, releaseId: string): Promise<any> {
+    return (await tx.q("SELECT * FROM released_artifact WHERE release_id = $1", [releaseId])).rows[0];
+  }
+
+  async function latestCompletedOn(tx: any, controlId: string): Promise<string> {
+    const rows = (await tx.q("SELECT * FROM implementation_receipt WHERE intervention_id = $1", [controlId])).rows;
+    const completedOn = toDateOnly(latestRow(rows, "recorded_at")?.completed_on);
+    if (!completedOn) throw new AppError("CONFLICT", "No implementation receipt found for this control.");
+    return completedOn;
+  }
+
+  // A before/after pair measures the same metric for the same cohort, on either side of the implementation
+  function assertComparable(baseline: any, other: any, label: string): void {
+    if (other.metric_id !== baseline.metric_id || Number(other.metric_version) !== Number(baseline.metric_version)) {
+      throw new AppError("VALIDATION", `${label} must measure the same metric and version as its baseline.`);
+    }
+    if (!baseline.cohort_ref || other.cohort_ref !== baseline.cohort_ref) {
+      throw new AppError("VALIDATION", `${label} must measure the same cohort as its baseline.`);
+    }
+  }
+
+  function assertBeforeImplementation(release: any, completedOn: string, label: string): void {
+    if (dayOf(release.period_end) > completedOn) {
+      throw new AppError("VALIDATION", `${label} must cover a period that ended by the implementation date (${completedOn}).`);
+    }
+  }
+
+  function assertAfterImplementation(release: any, completedOn: string, label: string): void {
+    if (dayOf(release.period_start) < completedOn) {
+      throw new AppError("VALIDATION", `${label} must cover a period starting on or after the implementation date (${completedOn}).`);
+    }
+  }
+
+  async function latestOutcome(tx: any, controlId: string): Promise<string | null> {
+    const rows = (await tx.q("SELECT * FROM evaluation WHERE intervention_id = $1", [controlId])).rows;
+    return latestRow(rows.filter((e: any) => e.concluded_at), "concluded_at")?.outcome ?? null;
   }
 
   async function auditControlCommand(
@@ -253,7 +293,8 @@ export function registerControlRoutes(app: Express): void {
     try {
       validateAllowedQueryParams(req, ["limit", "cursor", "disposition"]);
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "hazard.read", { tenantId: who.tenantId }, who.purpose);
       const filterDisposition = typeof req.query.disposition === "string" ? req.query.disposition : undefined;
 
       const out = await withTenant(who.tenantId, async (tx) => {
@@ -297,6 +338,7 @@ export function registerControlRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "hazard.read", { tenantId: who.tenantId }, who.purpose);
       const role = who.role || actor.memberships[0]?.domain_role || "RISK_OWNER";
       const hazardId = String(req.params.id);
 
@@ -510,6 +552,7 @@ export function registerControlRoutes(app: Express): void {
       validateAllowedQueryParams(req, ["limit", "cursor", "state", "hazardId"]);
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "control.read", { tenantId: who.tenantId }, who.purpose);
       const role = who.role || actor.memberships[0]?.domain_role || "RISK_OWNER";
       const limit = parseLimit(req, 100, 500);
       const filterState = typeof req.query.state === "string" && req.query.state.trim() ? req.query.state.trim().toUpperCase() : undefined;
@@ -614,6 +657,7 @@ export function registerControlRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "control.read", { tenantId: who.tenantId }, who.purpose);
       const role = who.role || actor.memberships[0]?.domain_role || "RISK_OWNER";
       const controlId = String(req.params.id);
 
@@ -745,7 +789,7 @@ export function registerControlRoutes(app: Express): void {
             throw new AppError("CONFLICT", `Version mismatch: Approval target version ${ifMatch} does not match current control version ${control.version}.`);
           }
 
-          if (control.state !== "APPROVAL_REQUIRED" && control.state !== "PROPOSED") {
+          if (!["APPROVAL_REQUIRED", "PROPOSED", "REOPENED"].includes(control.state)) {
             throw new AppError("CONFLICT", `Cannot approve control in state ${control.state}.`);
           }
 
@@ -870,6 +914,10 @@ export function registerControlRoutes(app: Express): void {
       const ifMatch = getHeader(req, "if-match");
 
       const out = await withTenant(who.tenantId, async (tx) => {
+        const hazardId = (await tx.q("SELECT * FROM intervention WHERE id = $1 AND tenant_id = $2", [controlId, who.tenantId])).rows[0]?.hazard_id;
+        const hazard = hazardId
+          ? (await tx.q("SELECT * FROM hazard WHERE id = $1 AND tenant_id = $2 FOR UPDATE", [hazardId, who.tenantId])).rows[0]
+          : null;
         const iRes = await tx.q("SELECT * FROM intervention WHERE id = $1 AND tenant_id = $2 FOR UPDATE", [controlId, who.tenantId]);
         if (!iRes.rowCount || iRes.rowCount === 0) {
           throw new AppError("NOT_FOUND", "Control not found.");
@@ -888,6 +936,13 @@ export function registerControlRoutes(app: Express): void {
         await auditControlCommand(tx, actor, who.purpose, "control.reopen", "intervention", control.id, Number(control.version), [
           `intervention/${control.id}`
         ]);
+        if (hazard && ["CONTROLLED", "VERIFIED_CLOSURE"].includes(hazard.disposition)) {
+          await tx.q("UPDATE hazard SET disposition = $1, version = version + 1 WHERE id = $2", ["OPEN", hazard.id]);
+          await auditControlCommand(tx, actor, who.purpose, "hazard.reopen", "hazard", hazard.id, Number(hazard.version) + 1, [
+            `hazard/${hazard.id}`,
+            `intervention/${control.id}`
+          ]);
+        }
         const updated = await loadControl(tx, control.id);
         return await buildControlDetailView(tx, updated, role, updated.owner_principal_id === actor.principalId);
       });
@@ -972,11 +1027,25 @@ export function registerControlRoutes(app: Express): void {
           throw new AppError("CONFLICT", `Control must be IMPLEMENTED before pinning verification plan (current state ${control.state}).`);
         }
         await requireReleasedEvidence(tx, input.baselineReleaseId, "Baseline release");
+        const completedOn = await latestCompletedOn(tx, control.id);
+        const baseline = await releaseRow(tx, input.baselineReleaseId);
+        assertBeforeImplementation(baseline, completedOn, "Baseline release");
         if (input.postReleaseId) {
           if (input.postReleaseId === input.baselineReleaseId) {
             throw new AppError("VALIDATION", "Post-period release must differ from the baseline release.");
           }
           await requireReleasedEvidence(tx, input.postReleaseId, "Post-period release");
+          const post = await releaseRow(tx, input.postReleaseId);
+          assertComparable(baseline, post, "Post-period release");
+          assertAfterImplementation(post, completedOn, "Post-period release");
+        }
+        for (const id of input.adjacentReleaseIds ?? []) {
+          await requireReleasedEvidence(tx, id, "Adjacent baseline release");
+          const adjacent = await releaseRow(tx, id);
+          if (adjacent.cohort_ref === baseline.cohort_ref) {
+            throw new AppError("VALIDATION", "An adjacent cohort must differ from the cohort being verified.");
+          }
+          assertBeforeImplementation(adjacent, completedOn, "Adjacent baseline release");
         }
 
         const evalId = crypto.randomUUID();
@@ -1038,13 +1107,26 @@ export function registerControlRoutes(app: Express): void {
         if (!evaluation) {
           throw new AppError("CONFLICT", "No verification plan found. Must pin plan before concluding.");
         }
-        const effectivePostReleaseId = input.postReleaseId || evaluation.post_release_id || null;
-        if (effectivePostReleaseId) {
+        // A pinned result binds only while it stands: once corrected data makes it stale, its replacement may be used
+        const pinned = evaluation.post_release_id;
+        const pinnedStands = pinned ? (await getReleaseTx(tx, pinned)).status === "RELEASED" : false;
+        if (pinnedStands && input.postReleaseId && input.postReleaseId !== pinned) {
+          throw new AppError("CONFLICT", "The post-period release was pinned in the verification plan and cannot be replaced.");
+        }
+        const effectivePostReleaseId = input.postReleaseId || pinned || null;
+        // INCONCLUSIVE claims nothing, so evidence that no longer stands must not keep the control open
+        const judging = input.outcome !== "INCONCLUSIVE";
+        const completedOn = await latestCompletedOn(tx, control.id);
+        const baseline = await releaseRow(tx, evaluation.baseline_release_id);
+        if (effectivePostReleaseId && (judging || input.postReleaseId)) {
           // The baseline is not post-period evidence; reusing it would "verify" a control against its own starting point
           if (effectivePostReleaseId === evaluation.baseline_release_id) {
             throw new AppError("VALIDATION", "Post-period release must differ from the baseline release.");
           }
           await requireReleasedEvidence(tx, effectivePostReleaseId, "Post-period release");
+          const post = await releaseRow(tx, effectivePostReleaseId);
+          assertComparable(baseline, post, "Post-period release");
+          assertAfterImplementation(post, completedOn, "Post-period release");
         }
         const planObj = typeof evaluation.plan === "string"
           ? (() => { try { return JSON.parse(evaluation.plan); } catch { return {}; } })()
@@ -1055,28 +1137,47 @@ export function registerControlRoutes(app: Express): void {
             ? (() => { try { return JSON.parse(evaluation.adjacent_release_ids); } catch { return []; } })()
             : []);
 
+        const adjacentPostIds = input.adjacentPostReleaseIds ?? [];
+        const adjacentPosts: any[] = [];
+        for (const id of adjacentPostIds) {
+          await requireReleasedEvidence(tx, id, "Adjacent post-period release");
+          const post = await releaseRow(tx, id);
+          assertAfterImplementation(post, completedOn, "Adjacent post-period release");
+          adjacentPosts.push(post);
+        }
+
+        // Transfer of risk is a change: each adjacent cohort's post-period result against its own pinned baseline
+        const level = async (id: string) => {
+          const artifact = await getReleaseTx(tx, id);
+          const value = artifact.status === "RELEASED" && artifact.value !== null && artifact.value !== undefined ? Number(artifact.value) : null;
+          return { status: artifact.status, value };
+        };
         let transferOfRisk = false;
-        if (evaluation.baseline_release_id && effectivePostReleaseId && adjacentIds.length > 0) {
-          const baseArt = await getReleaseTx(tx, evaluation.baseline_release_id);
-          const postArt = await getReleaseTx(tx, effectivePostReleaseId);
-          const adjRaw = await Promise.all(adjacentIds.map((id) => getReleaseTx(tx, id)));
-          const adjArts = adjRaw
-            .filter((a): a is NonNullable<typeof a> => Boolean(a))
-            .map((a) => ({ status: String(a.status || "RELEASED"), value: a.status === "RELEASED" && a.value !== null && a.value !== undefined ? Number(a.value) : null }));
-          if (baseArt && postArt && adjArts.length > 0) {
-            const suggestion = evaluateSuggestion(
-              {
-                direction: planObj.direction || "DECREASE",
-                criteria: typeof planObj.criteria === "number" ? planObj.criteria : 0,
-                adjacentTolerance: typeof planObj.adjacentTolerance === "number" ? planObj.adjacentTolerance : 5.0,
-                seriesBreak: Boolean(evaluation.series_break)
-              },
-              { status: String(baseArt.status || "RELEASED"), value: baseArt.status === "RELEASED" && baseArt.value !== null && baseArt.value !== undefined ? Number(baseArt.value) : null },
-              { status: String(postArt.status || "RELEASED"), value: postArt.status === "RELEASED" && postArt.value !== null && postArt.value !== undefined ? Number(postArt.value) : null },
-              adjArts
-            );
-            transferOfRisk = Boolean(suggestion.transferOfRiskFlag);
+        let adjacentUnmeasured = false;
+        const matched = new Set<any>();
+        for (const id of judging ? adjacentIds : []) {
+          const adjacentBaseline = await releaseRow(tx, id);
+          const post = adjacentPosts.find((p) => p.cohort_ref === adjacentBaseline.cohort_ref);
+          if (post) {
+            assertComparable(adjacentBaseline, post, "Adjacent post-period release");
+            matched.add(post);
           }
+          const before = await level(id);
+          if (!post || before.value === null) {
+            adjacentUnmeasured = true;
+            continue;
+          }
+          transferOfRisk ||= worsens(
+            planObj.direction || "DECREASE",
+            { baseline: before, post: await level(post.release_id) },
+            typeof planObj.adjacentTolerance === "number" ? planObj.adjacentTolerance : 5.0
+          );
+        }
+        if (judging && matched.size !== adjacentPosts.length) {
+          throw new AppError("VALIDATION", "Each adjacent post-period release must belong to an adjacent cohort pinned in the plan.");
+        }
+        if (adjacentUnmeasured && input.outcome === "EFFECTIVE") {
+          throw new AppError("CONFLICT", "Each adjacent cohort in the plan needs a comparable post-period result before closing as EFFECTIVE.");
         }
 
         assertVerificationConcludable({
@@ -1088,15 +1189,16 @@ export function registerControlRoutes(app: Express): void {
 
         const now = new Date().toISOString();
         await tx.q(
-          "UPDATE evaluation SET outcome = $1, reviewer_id = $2, residual_risk = $3, post_release_id = $4, concluded_at = $5 WHERE id = $6",
-          [input.outcome, actor.principalId, input.residualRisk, effectivePostReleaseId, now, evaluation.id]
+          "UPDATE evaluation SET outcome = $1, reviewer_id = $2, residual_risk = $3, post_release_id = $4, concluded_at = $5, adjacent_post_release_ids = $7 WHERE id = $6",
+          [input.outcome, actor.principalId, input.residualRisk, effectivePostReleaseId, now, evaluation.id, JSON.stringify(adjacentPostIds)]
         );
 
         await tx.q("UPDATE intervention SET state = $1 WHERE id = $2", ["CLOSED", control.id]);
         await auditControlCommand(tx, actor, who.purpose, "control.verification.conclude", "intervention", control.id, Number(control.version), [
           `intervention/${control.id}`,
           `evaluation/${evaluation.id}`,
-          ...(effectivePostReleaseId ? [`release/${effectivePostReleaseId}`] : [])
+          ...(effectivePostReleaseId ? [`release/${effectivePostReleaseId}`] : []),
+          ...adjacentPostIds.map((id) => `release/${id}`)
         ]);
 
         const updated = await loadControl(tx, control.id);
@@ -1138,14 +1240,21 @@ export function registerControlRoutes(app: Express): void {
 
         if (input.disposition === "CONTROLLED" || input.disposition === "VERIFIED_CLOSURE") {
           const controls = (await tx.q(
-            `SELECT state FROM intervention
+            `SELECT id, state FROM intervention
              WHERE hazard_id = $1 AND tenant_id = $2
              FOR UPDATE`,
             [hazardId, who.tenantId]
           )).rows;
-          const hasClosedControl = controls.some((control: any) => control.state === "CLOSED");
-          if (!hasClosedControl) {
-            throw new AppError("CONFLICT", "CONTROLLED and VERIFIED_CLOSURE require at least one CLOSED control on this hazard.");
+          // Verified closure needs a control found EFFECTIVE; CONTROLLED needs one that was not found to fail
+          const outcomes: Array<string | null> = [];
+          for (const control of controls.filter((x: any) => x.state === "CLOSED")) {
+            outcomes.push(await latestOutcome(tx, control.id));
+          }
+          if (input.disposition === "VERIFIED_CLOSURE" && !outcomes.includes("EFFECTIVE")) {
+            throw new AppError("CONFLICT", "VERIFIED_CLOSURE requires a CLOSED control on this hazard verified as EFFECTIVE.");
+          }
+          if (!outcomes.some((outcome) => outcome !== "NOT_EFFECTIVE")) {
+            throw new AppError("CONFLICT", "CONTROLLED requires a CLOSED control on this hazard that was not found NOT_EFFECTIVE.");
           }
           const inProgress = controls.find((control: any) => !["CLOSED", "CANCELLED", "SUPERSEDED"].includes(control.state));
           if (inProgress) {
@@ -1189,7 +1298,12 @@ export function registerControlRoutes(app: Express): void {
       const hazardId = String(req.params.id);
 
       const out = await withTenant(who.tenantId, async (tx) => {
-        return await exportEvidencePackage(tx, hazardId, actor.principalId);
+        const pkg = await exportEvidencePackage(tx, hazardId, actor.principalId);
+        await auditControlCommand(tx, actor, who.purpose, "evidence.export", "hazard", hazardId, Number(pkg.manifest.items[0].version), [
+          `evidence_package/${pkg.manifest.packageId}`,
+          `hazard/${hazardId}`
+        ]);
+        return pkg;
       });
 
       res.status(200).json(out);

@@ -144,7 +144,8 @@ export function computeAllowedActions(
       break;
 
     case "REOPENED":
-      if (canEdit) actions.push("request_approval", "edit");
+      if (canApprove) actions.push("approve");
+      if (canEdit) actions.push("edit");
       break;
 
     default:

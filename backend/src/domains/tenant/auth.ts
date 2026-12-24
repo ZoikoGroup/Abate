@@ -281,6 +281,8 @@ export const PERMISSION_REGISTRY: Record<string, PermissionRule> = {
   "action.read": { allowedRoles: READ_ROLES },
   "action.propose": { allowedRoles: ACTION_ROLES },
   "action.dispatch": { allowedRoles: ACTION_ROLES },
+  "hazard.read": { allowedRoles: READ_ROLES },
+  "control.read": { allowedRoles: READ_ROLES },
   "control.approve": { allowedRoles: APPROVAL_ROLES },
   "control.create": { allowedRoles: CORE_GOVERNANCE_ROLES },
   "control.implement": { allowedRoles: ["RISK_OWNER", "CONTROL_OWNER", "IMPLEMENTATION_OWNER", "EMPLOYER_ADMIN"] },

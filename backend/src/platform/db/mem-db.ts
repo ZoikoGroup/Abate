@@ -1820,13 +1820,14 @@ export class MemoryClient {
     // Released Artifact Insert
     if (upper.includes("INSERT INTO RELEASED_ARTIFACT")) {
       let releaseId: any, tId: any, metricId: any, version: any, val: any, unit: any, pStart: any, pEnd: any, quality: any, interpretation: any, status: any, artifactHash: any, plane: any;
-      if (params.length === 10) {
-        [releaseId, tId, metricId, version, val, pStart, pEnd, quality, interpretation, artifactHash] = params;
+      let cohortRef: any;
+      if (params.length === 10 || params.length === 11) {
+        [releaseId, tId, metricId, version, val, pStart, pEnd, quality, interpretation, artifactHash, cohortRef] = params;
         unit = "percent";
         status = "RELEASED";
         plane = "A";
       } else {
-        [releaseId, tId, metricId, version, val, unit, pStart, pEnd, quality, interpretation, status, artifactHash, plane] = params;
+        [releaseId, tId, metricId, version, val, unit, pStart, pEnd, quality, interpretation, status, artifactHash, plane, cohortRef] = params;
       }
       if (this.tenantContext && tId !== this.tenantContext) {
         throw new Error("RLS WITH CHECK violation: cross-tenant released_artifact write rejected");
@@ -1844,6 +1845,7 @@ export class MemoryClient {
         interpretation,
         status: status || "RELEASED",
         artifact_hash: artifactHash,
+        cohort_ref: cohortRef ?? null,
         plane: plane || (upper.includes("'B'") ? "B" : "A")
       };
       memDb.releasedArtifacts.set(releaseId, artifact);
@@ -2229,6 +2231,7 @@ export class MemoryClient {
           rec.residual_risk = residualRisk;
           if (postReleaseId !== undefined) rec.post_release_id = postReleaseId;
           rec.concluded_at = concludedAt;
+          if (params[6] !== undefined) rec.adjacent_post_release_ids = JSON.parse(params[6]);
           return { rows: [rec], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
         }
       } else {

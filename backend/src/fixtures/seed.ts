@@ -215,6 +215,7 @@ export async function seedTwoTenants(opts: SeedTwoTenantsOptions = {}) {
   memDb.privacyReleases.set(baselineReleaseId, baselineRelease);
 
   const baselineArtifact = {
+    cohort_ref: "cohort:seed-baseline",
     release_id: baselineReleaseId,
     tenant_id: tA.id,
     metric_id: "BOUNDARY_INTRUSION_SHARE",
@@ -673,8 +674,8 @@ export async function seedTwoTenants(opts: SeedTwoTenantsOptions = {}) {
           );
           await client.query(
             `INSERT INTO released_artifact (release_id, tenant_id, metric_id, metric_version, value, unit, period_start, period_end,
-               quality, interpretation, status, artifact_hash)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+               quality, interpretation, status, artifact_hash, cohort_ref)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'cohort:seed-baseline')
              ON CONFLICT (release_id) DO NOTHING`,
             [ba.release_id, tA.id, ba.metric_id, ba.metric_version, ba.value, ba.unit, ba.period_start, ba.period_end,
             ba.quality, ba.interpretation, ba.status, ba.artifact_hash]
