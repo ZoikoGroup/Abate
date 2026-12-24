@@ -1481,7 +1481,9 @@ export class MemoryClient {
     // Work Fact Revision Select All
     if (upper.includes("FROM WORK_FACT_REVISION")) {
       let rows = Array.from(memDb.workFactRevisions.values()).filter(r => r.tenant_id === this.tenantContext);
-      if (upper.includes("KIND = 'WORK'") || upper.includes("KIND='WORK'")) {
+      // Conditions inside an IN (SELECT ...) pick which records to load, not which rows: return every revision
+      const byRecord = upper.includes(" IN (");
+      if (!byRecord && (upper.includes("KIND = 'WORK'") || upper.includes("KIND='WORK'"))) {
         rows = rows.filter(r => r.kind === "WORK");
       }
       if (params.length > 0) {
@@ -1493,7 +1495,7 @@ export class MemoryClient {
           rows = rows.filter(r => r.subject_pseudonym === params[0]);
         }
       }
-      if (params.length >= 3 && upper.includes("START_AT >= $2") && upper.includes("END_AT <= $3")) {
+      if (!byRecord && params.length >= 3 && upper.includes("START_AT >= $2") && upper.includes("END_AT <= $3")) {
         const pStart = new Date(params[1] as string | Date).getTime();
         const pEnd = new Date(params[2] as string | Date).getTime();
         rows = rows.filter(r => new Date(r.start_at).getTime() >= pStart && new Date(r.end_at).getTime() <= pEnd);
@@ -1881,7 +1883,7 @@ export class MemoryClient {
 
     // Disclosure Ledger Insert
     if (upper.includes("INSERT INTO DISCLOSURE_LEDGER")) {
-      const [tId, metricId, wStart, wEnd, hash, members, releaseId] = params;
+      const [tId, metricId, wStart, wEnd, hash, members, releaseId, contributorSet] = params;
       if (this.tenantContext && tId !== this.tenantContext) {
         throw new Error("RLS WITH CHECK violation: cross-tenant disclosure_ledger write rejected");
       }
@@ -1893,7 +1895,8 @@ export class MemoryClient {
         window_end: wEnd,
         cohort_set_hash: hash,
         cohort_members: typeof members === "string" ? members : JSON.stringify(members),
-        release_id: releaseId
+        release_id: releaseId,
+        contributor_set: contributorSet ?? null
       };
       memDb.disclosureLedger.push(entry);
       return { rows: [entry], rowCount: 1, command: "INSERT", oid: 0, fields: [] };

@@ -3,8 +3,8 @@ import { loadConfig } from "../../platform/config";
 import crypto from "node:crypto";
 import { withProtectedCompute, withReleaseCompiler, Tx } from "../../platform/db/with-tenant";
 import { SemanticQuery } from "../../contracts/release";
-import { boundaryIntrusionShare } from "../measure/boundary-intrusion";
-import { Interval } from "../measure/intervals";
+import { boundaryIntrusionShare, BoundaryIntrusionResult } from "../measure/boundary-intrusion";
+import { Interval, union, intersect } from "../measure/intervals";
 import { AppError } from "../../platform/errors";
 import { isKillSwitchActive } from "../ai/kill-switch";
 import { derivePseudonym, deriveTenantPseudonymKey } from "../work/pseudonym";
@@ -61,15 +61,116 @@ function isSubset(subset: Set<string>, superset: Set<string>): boolean {
   return true;
 }
 
+/** Whether publishing `current` after `prior` would let a reader single out a group of 1 to 4 people. */
+function differencingReason(current: Set<string>, prior: Set<string>, profile: PrivacyProfile): "RESIDUAL" | "OVERLAP" | null {
+  // (a) Parent-Child Residual Check: e.g. Parent 14, Child 10 -> residual 4
+  for (const [child, parent] of [[prior, current], [current, prior]]) {
+    if (isSubset(child, parent)) {
+      const residual = parent.size - child.size;
+      if (residual > 0 && residual < profile.residualMin) return "RESIDUAL";
+    }
+  }
+  // (b) Symmetric Difference Check: |(A \ B) U (B \ A)| must not be 1..4
+  const symDiff = symmetricDifference(current, prior);
+  return symDiff.size > 0 && symDiff.size < profile.overlapMin ? "OVERLAP" : null;
+}
+
+function parseSet(json: unknown): Set<string> {
+  try {
+    const parsed = JSON.parse(String(json));
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** 09:00-17:00 on every day of the window, in the given IANA time zone (handles DST). */
+function buildLocalSchedule(pStartMs: number, pEndMs: number, tzName: string): Interval[] {
+  const oneDay = 24 * 3600 * 1000;
+  const schedule: Interval[] = [];
+  let safeTz = "UTC";
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone: tzName || "UTC" }).format(new Date(pStartMs));
+    safeTz = tzName || "UTC";
+  } catch {
+    safeTz = "UTC";
+  }
+  const format = new Intl.DateTimeFormat("en-US", {
+    timeZone: safeTz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false
+  });
+  const offsetMsAt = (utcMs: number): number => {
+    const parts = format.formatToParts(new Date(utcMs));
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value || "0");
+    const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"), get("second"));
+    return asUtc - utcMs;
+  };
+  for (let day = pStartMs - oneDay; day <= pEndMs + oneDay; day += oneDay) {
+    const d = new Date(day);
+    const baseUtc9 = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 9, 0, 0, 0);
+    const baseUtc17 = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 17, 0, 0, 0);
+    schedule.push({ start: baseUtc9 - offsetMsAt(baseUtc9), end: baseUtc17 - offsetMsAt(baseUtc17) });
+  }
+  return schedule;
+}
+
+/**
+ * The cohort's share of work outside schedule. Overlapping records are merged within one person only:
+ * two people working the same hour are two hours of work, and each is judged in their record's time zone.
+ */
+function cohortShare(facts: any[], pStartMs: number, pEndMs: number) {
+  const schedules = new Map<string, Interval[]>();
+  const byPerson = new Map<string, Map<string, Interval[]>>();
+  for (const f of facts) {
+    const zones = byPerson.get(String(f.subject_pseudonym)) ?? new Map<string, Interval[]>();
+    byPerson.set(String(f.subject_pseudonym), zones);
+    const tz = String(f.work_tz || "UTC");
+    const work = zones.get(tz) ?? [];
+    zones.set(tz, work);
+    work.push({ start: new Date(f.start_at).getTime(), end: new Date(f.end_at).getTime() });
+  }
+
+  let total = 0;
+  let outside = 0;
+  const contributors: string[] = [];
+  for (const [person, zones] of byPerson) {
+    const work: Interval[] = [];
+    const scheduledWork: Interval[] = [];
+    for (const [tz, intervals] of zones) {
+      let schedule = schedules.get(tz);
+      if (!schedule) schedules.set(tz, (schedule = buildLocalSchedule(pStartMs, pEndMs, tz)));
+      work.push(...intervals);
+      scheduledWork.push(...intersect(intervals, schedule));
+    }
+    const own = boundaryIntrusionShare(work, union(scheduledWork));
+    if (own.totalWorkMinutes === 0) continue;
+    contributors.push(person);
+    total += own.totalWorkMinutes;
+    outside += own.outsideScheduleMinutes;
+  }
+
+  const metric: BoundaryIntrusionResult =
+    total === 0
+      ? { quality: "NOT_APPLICABLE", value: null, totalWorkMinutes: 0, outsideScheduleMinutes: 0 }
+      : { quality: "VALID", value: Math.round((outside / total) * 1000) / 10, totalWorkMinutes: total, outsideScheduleMinutes: outside };
+  return { metric, contributors };
+}
+
 /**
  * compileRelease: Core privacy release compiler (Domain S06)
  * Enforces:
  * 1. Tenant-wide serialization lock via advisory lock
  * 2. Idempotent equivalent query reuse
  * 3. Contributor floor (n >= 10), on the cohort and again on the people whose facts are measured
- * 4. Window minimums (28 days for Class B)
- * 5. Cross-request overlap differencing (symmetric difference >= 5)
- * 6. Parent/child residual differencing (residual >= 5)
+ * 4. Window rules: already ended; 28 days for Class B
+ * 5. Cross-request overlap differencing (symmetric difference >= 5), on the cohort and on the people measured
+ * 6. Parent/child residual differencing (residual >= 5), likewise
  * 7. Single atomic persistence of decision + release + artifact + disclosure ledger
  * 8. Never reveals suppressed contributor counts or rules to caller
  */
@@ -153,60 +254,42 @@ export async function compileRelease(
       return suppress("FLOOR");
     }
 
-    // 5. Window Length Check (positive window for all classes; minimum 4 weeks / 28 days for Class B)
+    // 5. Window Check: positive and already over for every class (a release is reused for the same query, so
+    // one made mid-window would stay partial for good); at least 4 weeks for Class B
     const startMs = new Date(q.periodStart).getTime();
     const endMs = new Date(q.periodEnd).getTime();
     const days = (endMs - startMs) / (24 * 3600 * 1000);
-    if (!Number.isFinite(days) || days <= 0) {
+    if (!Number.isFinite(days) || days <= 0 || endMs > Date.now()) {
       return suppress("WINDOW");
     }
     if ((q.releaseClass === "CLASS_B" || q.releaseClass === "CLASS_C") && days < profile.minWindowDays) {
       return suppress("WINDOW");
     }
 
-    // 6. Check Disclosure Ledger for Differencing Attacks
+    // 6. Check Disclosure Ledger for Differencing Attacks. Every release is computed from the same work
+    // facts, so earlier releases count whichever metric id they were published under
     const priorDisclosures = await tx.q(
-      `SELECT cohort_members FROM disclosure_ledger
-       WHERE tenant_id = $1 AND metric_id = $2`,
-      [tenantId, q.metricId]
+      `SELECT cohort_members, contributor_set FROM disclosure_ledger WHERE tenant_id = $1`,
+      [tenantId]
     );
 
     for (const priorRow of priorDisclosures.rows) {
-      let priorMembers: string[] = [];
-      try {
-        priorMembers = JSON.parse(priorRow.cohort_members);
-      } catch {
-        priorMembers = [];
-      }
-      const priorSet = new Set(priorMembers);
-
-      // (a) Parent-Child Residual Check: e.g. Parent 14, Child 10 -> residual 4
-      if (isSubset(priorSet, memberSet)) {
-        const residual = memberSet.size - priorSet.size;
-        if (residual > 0 && residual < profile.residualMin) {
-          return suppress("RESIDUAL");
-        }
-      }
-      if (isSubset(memberSet, priorSet)) {
-        const residual = priorSet.size - memberSet.size;
-        if (residual > 0 && residual < profile.residualMin) {
-          return suppress("RESIDUAL");
-        }
-      }
-
-      // (b) Symmetric Difference Check: |(A \ B) U (B \ A)| must not be 1..4
-      const symDiff = symmetricDifference(memberSet, priorSet);
-      if (symDiff.size > 0 && symDiff.size < profile.overlapMin) {
-        return suppress("OVERLAP");
-      }
+      const reason = differencingReason(memberSet, parseSet(priorRow.cohort_members), profile);
+      if (reason) return suppress(reason);
     }
 
-    // 7. Deterministic Measurement Computation & Protected Snapshot via abate_protected_compute
-    const snapshotId = crypto.randomUUID();
+    // 7. Deterministic Measurement Computation via abate_protected_compute
+    const pStart = new Date(q.periodStart).getTime();
+    const pEnd = new Date(q.periodEnd).getTime();
     const computed = await withProtectedCompute(tenantId, async (computeTx) => {
+      // Every revision of each record that was ever work in this window: a correction that moved a shift
+      // away or turned it into a break has to supersede the old revision, not be filtered out before it
       const factsRes = await computeTx.q(
-        `SELECT connection_id, source_record_id, subject_pseudonym, work_tz, revision, start_at, end_at FROM work_fact_revision
-         WHERE tenant_id = $1 AND kind = 'WORK' AND start_at >= $2 AND end_at <= $3`,
+        `SELECT connection_id, source_record_id, subject_pseudonym, work_tz, kind, revision, start_at, end_at
+         FROM work_fact_revision
+         WHERE tenant_id = $1 AND (connection_id, source_record_id) IN (
+           SELECT connection_id, source_record_id FROM work_fact_revision
+           WHERE tenant_id = $1 AND kind = 'WORK' AND start_at >= $2 AND end_at <= $3)`,
         [tenantId, q.periodStart, q.periodEnd]
       );
 
@@ -220,118 +303,72 @@ export async function compileRelease(
         }
       }
 
-      // Helper: build 09:00-17:00 schedule intervals in a worker's IANA work_tz (handles DST cleanly)
-      const buildLocalSchedule = (pStartMs: number, pEndMs: number, tzName: string): Interval[] => {
-        const oneDay = 24 * 3600 * 1000;
-        const schedule: Interval[] = [];
-        let safeTz = "UTC";
-        try {
-          new Intl.DateTimeFormat("en-GB", { timeZone: tzName || "UTC" }).format(new Date(pStartMs));
-          safeTz = tzName || "UTC";
-        } catch {
-          safeTz = "UTC";
-        }
-        const offsetMsAt = (utcMs: number): number => {
-          const parts = new Intl.DateTimeFormat("en-US", {
-            timeZone: safeTz,
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-            hour12: false
-          }).formatToParts(new Date(utcMs));
-          const get = (t: string) => Number(parts.find((p) => p.type === t)?.value || "0");
-          const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"), get("second"));
-          return asUtc - utcMs;
-        };
-        for (let day = pStartMs - oneDay; day <= pEndMs + oneDay; day += oneDay) {
-          const d = new Date(day);
-          const baseUtc9 = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 9, 0, 0, 0);
-          const baseUtc17 = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 17, 0, 0, 0);
-          const off9 = offsetMsAt(baseUtc9);
-          const off17 = offsetMsAt(baseUtc17);
-          schedule.push({ start: baseUtc9 - off9, end: baseUtc17 - off17 });
-        }
-        return schedule;
-      };
-
-      // Keep only this cohort's facts. Filtered after the revision dedupe, so a correction is judged on its latest revision.
+      // Keep only this cohort's work in the window, judged on each record's latest revision
       const latestFacts = Array.from(latestByRecord.values()).filter((r: any) =>
+        r.kind === "WORK" &&
+        new Date(r.start_at).getTime() >= pStart &&
+        new Date(r.end_at).getTime() <= pEnd &&
         cohortPseudonyms.has(String(r.subject_pseudonym))
       );
-
-      // Contributor floor on the people actually measured: a cohort of 10 where only 2 have facts would release those 2.
-      const contributors = new Set(latestFacts.map((r: any) => String(r.subject_pseudonym))).size;
-      if (contributors > 0 && contributors < profile.contributorFloor) {
-        return { floorBreached: true as const };
-      }
-      const workIntervals: Interval[] = latestFacts.map((r: any) => ({
-        start: new Date(r.start_at).getTime(),
-        end: new Date(r.end_at).getTime()
-      }));
-
-      const pStart = new Date(q.periodStart).getTime();
-      const pEnd = new Date(q.periodEnd).getTime();
-      const primaryTz = String(latestFacts[0]?.work_tz || "UTC");
-      const scheduleIntervals = buildLocalSchedule(pStart, pEnd, primaryTz);
-
-      let metric = boundaryIntrusionShare(workIntervals, scheduleIntervals);
-
-      // Demo/test only: with no work facts the seeded environments use the golden baseline (25.0% VALID) so the walkthrough
-      // has a number to show. Anywhere else, "no data" must never be released as a valid measurement.
-      if (metric.quality === "NOT_APPLICABLE" && (cfg.appEnv === "local" || cfg.appEnv === "test")) {
-        metric = {
-          quality: "VALID",
-          value: 25.0,
-          totalWorkMinutes: 240,
-          outsideScheduleMinutes: 60
-        };
-      }
-
-      if (metric.quality === "VALID" && metric.value !== null) {
-        await computeTx.q(
-          `INSERT INTO metric_snapshot (
-            id, tenant_id, metric_id, metric_version, cohort_ref,
-            period_start, period_end, source_cutoff, code_digest, membership_version,
-            value, quality, contributor_count, lineage
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-          [
-            snapshotId,
-            tenantId,
-            q.metricId,
-            q.metricVersion,
-            q.cohortRef,
-            q.periodStart,
-            q.periodEnd,
-            new Date().toISOString(),
-            "git:zab-eng-001-phase3-sha256",
-            "v1.0",
-            metric.value,
-            metric.quality,
-            contributors,
-            JSON.stringify({
-              source: "work_fact_revision",
-              formula: "outside_schedule_minutes / total_work_minutes",
-              schedule: "09:00-17:00 UTC",
-              totalMinutes: metric.totalWorkMinutes,
-              outsideMinutes: metric.outsideScheduleMinutes
-            })
-          ]
-        );
-      }
-
-      return { floorBreached: false as const, metric };
+      return cohortShare(latestFacts, pStart, pEnd);
     });
 
-    if (computed.floorBreached) {
+    // Contributor floor on the people actually measured: a cohort of 10 where only 2 have facts would release those 2.
+    const contributors = new Set(computed.contributors);
+    if (contributors.size > 0 && contributors.size < profile.contributorFloor) {
       return suppress("FLOOR");
     }
-    const computedMetric = computed.metric;
+    // Differencing on the people measured: two cohorts can differ by five members and one person with data
+    if (contributors.size > 0) {
+      for (const priorRow of priorDisclosures.rows) {
+        const prior = parseSet(priorRow.contributor_set);
+        const reason = prior.size > 0 ? differencingReason(contributors, prior, profile) : null;
+        if (reason) return suppress(reason);
+      }
+    }
+
+    let computedMetric = computed.metric;
+    // Demo/test only: with no work facts the seeded environments use the golden baseline (25.0% VALID) so the walkthrough
+    // has a number to show. Anywhere else, "no data" must never be released as a valid measurement.
+    if (computedMetric.quality === "NOT_APPLICABLE" && (cfg.appEnv === "local" || cfg.appEnv === "test")) {
+      computedMetric = { quality: "VALID", value: 25.0, totalWorkMinutes: 240, outsideScheduleMinutes: 60 };
+    }
     if (computedMetric.quality !== "VALID" || computedMetric.value === null) {
       return suppress("QUALITY");
     }
+
+    const snapshotId = crypto.randomUUID();
+    await withProtectedCompute(tenantId, async (computeTx) => {
+      await computeTx.q(
+        `INSERT INTO metric_snapshot (
+          id, tenant_id, metric_id, metric_version, cohort_ref,
+          period_start, period_end, source_cutoff, code_digest, membership_version,
+          value, quality, contributor_count, lineage
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+        [
+          snapshotId,
+          tenantId,
+          q.metricId,
+          q.metricVersion,
+          q.cohortRef,
+          q.periodStart,
+          q.periodEnd,
+          new Date().toISOString(),
+          "git:zab-eng-001-phase3-sha256",
+          "v1.0",
+          computedMetric.value,
+          computedMetric.quality,
+          contributors.size,
+          JSON.stringify({
+            source: "work_fact_revision",
+            formula: "outside_schedule_minutes / total_work_minutes",
+            schedule: "09:00-17:00 in each record's work_tz",
+            totalMinutes: computedMetric.totalWorkMinutes,
+            outsideMinutes: computedMetric.outsideScheduleMinutes
+          })
+        ]
+      );
+    });
 
     // 8. Atomic Persistence: Decision + Release + Artifact + Disclosure Ledger (abate_release_compiler)
     const decisionId = crypto.randomUUID();
@@ -386,9 +423,9 @@ export async function compileRelease(
 
     await tx.q(
       `INSERT INTO disclosure_ledger (
-        tenant_id, metric_id, window_start, window_end, cohort_set_hash, cohort_members, release_id
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [tenantId, q.metricId, q.periodStart, q.periodEnd, cohortSetHash, cohortMembersJson, releaseId]
+        tenant_id, metric_id, window_start, window_end, cohort_set_hash, cohort_members, release_id, contributor_set
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [tenantId, q.metricId, q.periodStart, q.periodEnd, cohortSetHash, cohortMembersJson, releaseId, JSON.stringify([...contributors])]
     );
 
     return {
