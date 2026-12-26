@@ -216,7 +216,8 @@ export async function acknowledgeCorrection(args: {
     requestHash: computeRequestHash({ correctionId: args.correctionId, ...input }),
     actor: args.actor,
     body: async (tx) => {
-      const current = (await tx.q("SELECT * FROM correction WHERE id = $1", [args.correctionId])).rows
+      // Locked, so that of two reviewers only the first is recorded
+      const current = (await tx.q("SELECT * FROM correction WHERE id = $1 FOR UPDATE", [args.correctionId])).rows
         .find((c: any) => c.id === args.correctionId);
       if (!current) {
         throw new AppError("NOT_FOUND", "Not found.");

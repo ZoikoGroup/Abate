@@ -1,5 +1,6 @@
 // backend/src/contracts/retention.ts
 import { z } from "zod";
+import { calendarDate } from "./control";
 
 // ==========================================
 // Phase 5 (B5): Jurisdiction Packs & Retention
@@ -33,7 +34,7 @@ export const PublishPackInput = z.object({
   effectiveFrom: z.string().datetime(),
   sourceRefs: z.array(z.string().min(3)).min(1),
   accountableReviewer: z.string().min(3),
-  reviewDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  reviewDate: calendarDate,
   content: z.object({
     title: z.string().min(3),
     description: z.string().optional(),
@@ -68,7 +69,7 @@ export const PlaceLegalHoldInput = z.object({
   matterRef: z.string().min(2).optional(),
   reason: z.string().min(5),
   authority: z.string().min(2).max(160).optional(),
-  reviewDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()
+  reviewDate: calendarDate.optional()
 }).strict()
   .refine(i => i.caseRef !== undefined || i.matterRef !== undefined, {
     message: "caseRef is required.",

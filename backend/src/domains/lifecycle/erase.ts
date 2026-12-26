@@ -6,7 +6,7 @@ import { loadConfig } from "../../platform/config";
 import { AuthenticatedIdentity } from "../tenant/auth";
 import { RightsRequestInput, RightsRequestInputSchema } from "../../contracts/governance";
 import { holdCovers, HoldRow } from "./policy";
-import { purgeWithTombstones, finalizePurge, requireRetentionAdmin, type PurgePostCommit } from "./retention";
+import { purgeWithTombstones, finalizePurge, requireRetentionAdmin, lockLifecycle, type PurgePostCommit } from "./retention";
 import { derivePseudonym, deriveTenantPseudonymKey } from "../work/pseudonym";
 import { withIdentity } from "../../platform/db/with-tenant";
 
@@ -53,6 +53,7 @@ export async function requestErasure(args: {
     requestHash: computeRequestHash(input),
     actor: args.actor,
     body: async (tx) => {
+      await lockLifecycle(tx);
       const requestId = crypto.randomUUID();
       // Filter in SQL (was: load the tenant's entire fact ledger, then filter in JS); the JS check stays as a guard
       const facts = (await tx.q("SELECT * FROM work_fact_revision WHERE subject_pseudonym = $1", [subjectPseudonym])).rows
