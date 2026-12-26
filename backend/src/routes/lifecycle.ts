@@ -4,6 +4,7 @@ import { z } from "zod";
 import { toErrorResponse, AppError } from "../platform/errors";
 import { runCommand, computeRequestHash } from "../platform/command";
 import { authenticate, resolveActor, authorize } from "../domains/tenant/auth";
+import { writeAudit, type Actor } from "../platform/command";
 import { withTenant } from "../platform/db/with-tenant";
 import { applyCursorPagination, setPaginationHeaders, validateAllowedQueryParams } from "../platform/pagination";
 import { RightsRequestInputSchema, CorrectionInputSchema, AcknowledgeCorrectionInputSchema } from "../contracts/governance";
@@ -234,13 +235,23 @@ export function registerLifecycleRoutes(app: Express): void {
         if (!hazardId) {
           throw new AppError("NOT_FOUND", "No hazard available to generate evidence package.");
         }
-        return await issuePackage(tx, {
+        const issued = await issuePackage(tx, {
           hazardId,
           // evidence_package.issuer_principal_id is a uuid: the resolved principal, never the token's subject string
           issuerPrincipalId: actor.principalId,
           classification: input.classification,
           supersedesId: input.supersedesId ?? null
         });
+        await writeAudit(tx, actor, {
+          purpose: who.purpose,
+          command: "evidence_package.issue",
+          resourceType: "evidence_package",
+          resourceId: issued.id,
+          resourceVersion: 1,
+          result: "SUCCESS",
+          evidenceRefs: [`evidence_package/${issued.id}`, `hazard/${hazardId}`, `sha256:${issued.manifestHash}`]
+        });
+        return issued;
       });
 
       res.status(201).json(out);
@@ -254,7 +265,7 @@ export function registerLifecycleRoutes(app: Express): void {
     try {
       validateAllowedQueryParams(req, ["limit", "cursor", "state"]);
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(await resolveActor(who.tenantId, who.subject, new Date(), who.role), "evidence_package.read");
       const filterState = typeof req.query.state === "string" ? req.query.state : undefined;
       const rows = await withTenant(who.tenantId, async (tx) => {
         const result = await tx.q(`SELECT * FROM evidence_package WHERE tenant_id = $1 ORDER BY issued_at DESC LIMIT 500`, [who.tenantId]);
@@ -316,7 +327,7 @@ export function registerLifecycleRoutes(app: Express): void {
   app.get("/api/v2/corrections", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
-      await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(await resolveActor(who.tenantId, who.subject, new Date(), who.role), "evidence_package.read");
       const rows = await withTenant(who.tenantId, async (tx) => {
         const q = await tx.q("SELECT * FROM correction ORDER BY recorded_at DESC", []);
         return q.rows.map((r: any) => ({
@@ -407,6 +418,19 @@ export function registerLifecycleRoutes(app: Express): void {
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+  // An audit export is the audit log itself, so creating, listing and downloading one needs the right to read it
+  const authorizeExportType = (actor: Actor, exportType: string, purpose?: string) => {
+    if (exportType === "AUDIT_LOG") authorize(actor, "tenant.audit.read", { tenantId: actor.tenantId }, purpose);
+  };
+  const mayReadExport = (actor: Actor, exportType: string, purpose?: string) => {
+    try {
+      authorizeExportType(actor, exportType, purpose);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   app.post("/api/v2/exports", async (req: Request, res: Response) => {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
@@ -417,6 +441,7 @@ export function registerLifecycleRoutes(app: Express): void {
         throw new AppError("VALIDATION", "Missing required Idempotency-Key header.");
       }
       const input = CreateExportBody.parse(req.body);
+      authorizeExportType(actor, input.exportType, who.purpose);
 
       const cmd = await runCommand({
         tenantId: who.tenantId,
@@ -483,7 +508,7 @@ export function registerLifecycleRoutes(app: Express): void {
       const rows = await withTenant(who.tenantId, async (tx) =>
         listTenantExportsInTx(tx, who.tenantId, (typeRaw || undefined) as TenantExportType | undefined)
       );
-      const page = applyCursorPagination(rows, {
+      const page = applyCursorPagination(rows.filter((r) => mayReadExport(actor, r.exportType, who.purpose)), {
         cursor: typeof req.query.cursor === "string" ? req.query.cursor : undefined,
         limit,
         getKey: (r) => r.id
@@ -510,6 +535,7 @@ export function registerLifecycleRoutes(app: Express): void {
         if (!artifact) {
           throw new AppError("NOT_FOUND", "Export artifact not found.");
         }
+        authorizeExportType(actor, artifact.exportType, who.purpose);
         if (artifact.state !== "COMPLETED" || !artifact.sha256) {
           throw new AppError("CONFLICT", `Export artifact is in state ${artifact.state} and not ready for download.`);
         }
@@ -541,6 +567,7 @@ export function registerLifecycleRoutes(app: Express): void {
         if (!found) {
           throw new AppError("NOT_FOUND", "Export artifact not found.");
         }
+        authorizeExportType(actor, found.exportType, who.purpose);
         const buf = await readSignedExportBundle(found, who.tenantId, signedToken);
         return { artifact: found, bytes: buf };
       });

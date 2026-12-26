@@ -15,6 +15,9 @@ import {
 
 export { memoryObjectStore };
 
+const idList = (value: unknown): string[] =>
+  Array.isArray(value) ? value : typeof value === "string" ? JSON.parse(value) : [];
+
 export interface StoredEvidenceItem {
   type: string;
   id: string;
@@ -56,6 +59,7 @@ export async function issuePackage(
   const classification = args.classification || "RESTRICTED";
   const store = getObjectStore();
   const items: StoredEvidenceItem[] = [];
+  const evaluations: any[][] = [];
 
   // 1. Hazard
   const hRes = await tx.q("SELECT * FROM hazard WHERE id = $1 AND tenant_id = $2", [args.hazardId, tx.tenantId]);
@@ -64,6 +68,20 @@ export async function issuePackage(
   }
   const hazard = hRes.rows[0];
   items.push(await persistArtifact(store, tx.tenantId, "hazard", hazard.id, hazard.version, hazard));
+
+  if (args.supersedesId) {
+    const prev = (await tx.q("SELECT * FROM evidence_package WHERE id = $1 AND tenant_id = $2 FOR UPDATE", [args.supersedesId, tx.tenantId])).rows[0];
+    if (!prev) {
+      throw new AppError("NOT_FOUND", "The evidence package to supersede was not found.");
+    }
+    const scope = typeof prev.scope === "string" ? JSON.parse(prev.scope) : prev.scope;
+    if (scope?.hazardId !== hazard.id) {
+      throw new AppError("VALIDATION", "A package can only supersede a package of the same hazard.");
+    }
+    if (prev.state !== "ISSUED") {
+      throw new AppError("CONFLICT", `The evidence package to supersede is ${prev.state}; only the current one can be replaced.`);
+    }
+  }
 
   // 2. Causes
   const cRes = await tx.q("SELECT * FROM cause WHERE hazard_id = $1 AND tenant_id = $2", [hazard.id, tx.tenantId]);
@@ -93,26 +111,29 @@ export async function issuePackage(
     for (const e of eRes.rows) {
       items.push(await persistArtifact(store, tx.tenantId, "evaluation", e.id, 1, e));
     }
+    evaluations.push(eRes.rows);
   }
 
-  // 4. Released Artifact (asserts release is valid and not stale/withdrawn)
-  if (hazard.originating_release_id) {
-    const prRes = await tx.q(
-      "SELECT status FROM privacy_release WHERE id = $1 AND tenant_id = $2",
-      [hazard.originating_release_id, tx.tenantId]
-    );
-    if (prRes.rowCount && prRes.rowCount > 0 && prRes.rows[0].status !== "RELEASED") {
-      throw new AppError(
-        "CONFLICT",
-        `Originating release '${hazard.originating_release_id}' is '${prRes.rows[0].status}' and cannot be exported as current evidence.`
-      );
+  // 4. Released artifacts: the originating one, and every one a verification compared. Whatever the hazard rests
+  // on today (its origin and each control's latest verification) must still be RELEASED.
+  const comparedBy = (e: any): string[] =>
+    [e.baseline_release_id, e.post_release_id, ...idList(e.adjacent_release_ids), ...idList(e.adjacent_post_release_ids)].filter(Boolean);
+  const current = new Set<string>(hazard.originating_release_id ? [hazard.originating_release_id] : []);
+  const releaseIds = new Set<string>(current);
+  for (const rows of evaluations) {
+    const latest = [...rows].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at))[0];
+    if (latest) comparedBy(latest).forEach((id) => current.add(id));
+    rows.forEach((e) => comparedBy(e).forEach((id) => releaseIds.add(id)));
+  }
+  for (const releaseId of releaseIds) {
+    if (current.has(releaseId)) {
+      const pr = (await tx.q("SELECT status FROM privacy_release WHERE id = $1 AND tenant_id = $2", [releaseId, tx.tenantId])).rows[0];
+      if (pr && pr.status !== "RELEASED") {
+        throw new AppError("CONFLICT", `Release '${releaseId}' is '${pr.status}' and cannot be exported as current evidence.`);
+      }
     }
-    const relRes = await tx.q(
-      "SELECT * FROM released_artifact WHERE release_id = $1 AND tenant_id = $2",
-      [hazard.originating_release_id, tx.tenantId]
-    );
-    if (relRes.rowCount && relRes.rowCount > 0) {
-      const rel = relRes.rows[0];
+    const rel = (await tx.q("SELECT * FROM released_artifact WHERE release_id = $1 AND tenant_id = $2", [releaseId, tx.tenantId])).rows[0];
+    if (rel) {
       items.push(await persistArtifact(store, tx.tenantId, "released_artifact", rel.release_id, rel.metric_version, rel));
     }
   }
@@ -144,17 +165,6 @@ export async function issuePackage(
   await putVerified(store, manifestKey, manifestBytes, manifestHash);
   const now = new Date().toISOString();
 
-  // 6. Handle Supersession if provided
-  if (args.supersedesId) {
-    const prevRes = await tx.q("SELECT * FROM evidence_package WHERE id = $1 AND tenant_id = $2", [args.supersedesId, tx.tenantId]);
-    if (prevRes.rowCount && prevRes.rowCount > 0) {
-      await tx.q(
-        "UPDATE evidence_package SET state = 'SUPERSEDED', superseded_by_id = $1 WHERE id = $2",
-        [packageId, args.supersedesId]
-      );
-    }
-  }
-
   // 7. Persist Package and Items
   await tx.q(
     `INSERT INTO evidence_package (
@@ -181,6 +191,13 @@ export async function issuePackage(
         package_id, item_type, item_id, item_version, sha256, object_key
       ) VALUES ($1, $2, $3, $4, $5, $6)`,
       [packageId, it.type, it.id, it.version, it.sha256, it.objectKey]
+    );
+  }
+
+  if (args.supersedesId) {
+    await tx.q(
+      "UPDATE evidence_package SET state = 'SUPERSEDED', superseded_by_id = $1 WHERE id = $2",
+      [packageId, args.supersedesId]
     );
   }
 
@@ -273,7 +290,12 @@ export async function verifyStoredEvidencePackage(
 
   try {
     const manifestJson = await readVerified(store, manifestKey, pkg.manifestHash);
-    const parsed = JSON.parse(manifestJson) as { merkleRoot?: string; items?: Array<{ sha256: string }> };
+    const parsed = JSON.parse(manifestJson) as { merkleRoot?: string; items?: Array<{ type: string; id: string; sha256: string }> };
+    const issued = (parsed.items ?? []).map((it) => `${it.type}:${it.id}:${it.sha256}`).sort().join();
+    const recorded = (pkg.items ?? []).map((it) => `${it.itemType}:${it.itemId}:${it.sha256}`).sort().join();
+    if (issued !== recorded) {
+      errors.push("The recorded items do not match the issued manifest.");
+    }
     const leaves = (parsed.items ?? []).map((it) => it.sha256);
     const recomputedRoot = buildMerkleTree(leaves).root;
     merkleRoot = recomputedRoot;
