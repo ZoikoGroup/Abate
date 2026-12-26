@@ -17,6 +17,7 @@ import { AppError } from "../../platform/errors";
 import { checkPgHealth, withTenant, withWorker, type Tx } from "../../platform/db/with-tenant";
 import { memDb } from "../../platform/db/mem-db";
 import { emitJobFailedNotification } from "../notifications";
+import { lockLifecycle } from "./retention";
 
 export const MAX_EXPORT_BUNDLE_BYTES = 10 * 1024 * 1024; // 10 MiB hard ceiling per tenant export artifact
 
@@ -90,6 +91,8 @@ function buildVerifiableBundle(args: {
 
   for (const item of normalizedItems) {
     const serialized = canonicalJson(item.body);
+    // Scanned before it is embedded: inside the bundle its quotes are escaped, and field names go unmatched
+    assertSafeExportBundle(serialized);
     const hash = sha256Hex(serialized);
     const itemObjectKey = `items/${hash}.json`;
     itemsFiles[itemObjectKey] = serialized;
@@ -132,26 +135,21 @@ function buildVerifiableBundle(args: {
   return { bundleStr, bundleSha256, manifestHash };
 }
 
-export async function createTenantExportInTx(
-  tx: Tx,
-  args: {
-    tenantId: string;
-    requestedBy: string;
-    exportType: TenantExportType;
-    packageId?: string;
-    ttlDays?: number;
-  }
-): Promise<TenantExportArtifactRecord> {
-  const exportId = crypto.randomUUID();
-  const jobId = crypto.randomUUID();
-  const issuedAt = new Date().toISOString();
-  const expiresAt = new Date(Date.now() + (args.ttlDays ?? 7) * 86_400_000).toISOString();
+type ExportItem = { kind: string; id: string; body: unknown };
 
-  let items: Array<{ kind: string; id: string; body: unknown }> = [];
+const AUDIT_EXPORT_LIMIT = 1000;
 
-  if (args.exportType === "AUDIT_LOG") {
-    const res = await tx.q(`SELECT * FROM audit_event ORDER BY occurred_at DESC, id DESC LIMIT 1000`);
-    items = res.rows.map((r: any) => ({
+async function auditItems(tx: Tx): Promise<ExportItem[]> {
+  // One more than the limit shows whether anything older was left out
+  const res = await tx.q(`SELECT * FROM audit_event ORDER BY occurred_at DESC, id DESC LIMIT ${AUDIT_EXPORT_LIMIT + 1}`);
+  const rows = res.rows.slice(0, AUDIT_EXPORT_LIMIT);
+  return [
+    {
+      kind: "export_scope",
+      id: "audit_log",
+      body: { order: "newest first", included: rows.length, truncated: res.rows.length > AUDIT_EXPORT_LIMIT }
+    },
+    ...rows.map((r: any) => ({
       kind: "audit_event",
       id: String(r.id),
       body: {
@@ -167,27 +165,57 @@ export async function createTenantExportInTx(
         evidence_refs: r.evidence_refs ?? [],
         occurred_at: r.occurred_at
       }
-    }));
-  } else {
-    const pkgQuery = args.packageId
-      ? await tx.q(`SELECT * FROM evidence_package WHERE id = $1 AND tenant_id = $2`, [args.packageId, args.tenantId])
-      : await tx.q(`SELECT * FROM evidence_package WHERE tenant_id = $1 ORDER BY issued_at DESC LIMIT 1`, [args.tenantId]);
-    if (args.packageId && (!pkgQuery.rowCount || pkgQuery.rowCount === 0)) {
-      throw new AppError("NOT_FOUND", "Evidence package not found.");
-    }
-    if (pkgQuery.rows.length > 0) {
-      const pkg = pkgQuery.rows[0];
-      const itemRes = await tx.q(`SELECT * FROM evidence_item WHERE package_id = $1`, [pkg.id]);
-      items = [
-        { kind: "evidence_package", id: String(pkg.id), body: pkg },
-        ...itemRes.rows.map((it: any) => ({
-          kind: String(it.item_kind || "evidence_item"),
-          id: String(it.item_id || it.id),
-          body: it
-        }))
-      ];
-    }
+    }))
+  ];
+}
+
+/** The issued manifest and the content of everything it lists, so that a recipient can check the evidence itself. */
+async function packageItems(tx: Tx, tenantId: string, packageId?: string): Promise<ExportItem[]> {
+  const found = packageId
+    ? await tx.q(`SELECT * FROM evidence_package WHERE id = $1 AND tenant_id = $2`, [packageId, tenantId])
+    : await tx.q(`SELECT * FROM evidence_package WHERE tenant_id = $1 ORDER BY issued_at DESC LIMIT 1`, [tenantId]);
+  const pkg = found.rows[0];
+  if (!pkg) {
+    if (packageId) throw new AppError("NOT_FOUND", "Evidence package not found.");
+    return [];
   }
+
+  const store = getObjectStore();
+  const stored = async (key: string, sha256: string) => JSON.parse(await readVerified(store, key, sha256));
+  try {
+    const manifest = await stored(`t/${tenantId}/evidence-manifests/${pkg.id}.json`, pkg.manifest_hash);
+    const items: ExportItem[] = [
+      { kind: "evidence_package", id: String(pkg.id), body: pkg },
+      { kind: "evidence_manifest", id: String(pkg.id), body: manifest }
+    ];
+    for (const it of manifest.items) {
+      items.push({ kind: it.type, id: it.id, body: await stored(`t/${tenantId}/evidence/${it.sha256}`, it.sha256) });
+    }
+    return items;
+  } catch {
+    throw new AppError("CONFLICT", "The evidence package's stored artifacts are missing or altered, so it cannot be exported.");
+  }
+}
+
+const exportItems = (tx: Tx, tenantId: string, exportType: TenantExportType, packageId?: string): Promise<ExportItem[]> =>
+  exportType === "AUDIT_LOG" ? auditItems(tx) : packageItems(tx, tenantId, packageId);
+
+export async function createTenantExportInTx(
+  tx: Tx,
+  args: {
+    tenantId: string;
+    requestedBy: string;
+    exportType: TenantExportType;
+    packageId?: string;
+    ttlDays?: number;
+  }
+): Promise<TenantExportArtifactRecord> {
+  const exportId = crypto.randomUUID();
+  const jobId = crypto.randomUUID();
+  const issuedAt = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + (args.ttlDays ?? 7) * 86_400_000).toISOString();
+
+  const items = await exportItems(tx, args.tenantId, args.exportType, args.packageId);
 
   const { bundleStr, bundleSha256, manifestHash } = buildVerifiableBundle({
     exportId,
@@ -341,46 +369,7 @@ export async function executeQueuedTenantExport(
     try {
       const packageId = rec.objectKey.startsWith(pkgPrefix) ? rec.objectKey.slice(pkgPrefix.length) : undefined;
       const completed = await withTenant(tenantId, async (tx) => {
-        let items: Array<{ kind: string; id: string; body: unknown }> = [];
-        if (rec.exportType === "AUDIT_LOG") {
-          const res = await tx.q(`SELECT * FROM audit_event ORDER BY occurred_at DESC, id DESC LIMIT 1000`);
-          items = res.rows.map((r: any) => ({
-            kind: "audit_event",
-            id: String(r.id),
-            body: {
-              id: r.id,
-              tenant_id: r.tenant_id,
-              actor_id: r.actor_id,
-              purpose: r.purpose,
-              command: r.command,
-              resource_type: r.resource_type,
-              resource_id: r.resource_id,
-              resource_version: r.resource_version,
-              result: r.result,
-              evidence_refs: r.evidence_refs ?? [],
-              occurred_at: r.occurred_at
-            }
-          }));
-        } else {
-          const pkgQuery = packageId
-            ? await tx.q(`SELECT * FROM evidence_package WHERE id = $1 AND tenant_id = $2`, [packageId, tenantId])
-            : await tx.q(`SELECT * FROM evidence_package WHERE tenant_id = $1 ORDER BY issued_at DESC LIMIT 1`, [tenantId]);
-          if (packageId && (!pkgQuery.rowCount || pkgQuery.rowCount === 0)) {
-            throw new AppError("NOT_FOUND", "Evidence package not found.");
-          }
-          if (pkgQuery.rows.length > 0) {
-            const pkg = pkgQuery.rows[0];
-            const itemRes = await tx.q(`SELECT * FROM evidence_item WHERE package_id = $1`, [pkg.id]);
-            items = [
-              { kind: "evidence_package", id: String(pkg.id), body: pkg },
-              ...itemRes.rows.map((it: any) => ({
-                kind: String(it.item_kind || "evidence_item"),
-                id: String(it.item_id || it.id),
-                body: it
-              }))
-            ];
-          }
-        }
+        const items = await exportItems(tx, tenantId, rec.exportType, packageId);
         const { bundleStr, bundleSha256, manifestHash } = buildVerifiableBundle({
           exportId: rec.id,
           tenantId,
@@ -427,46 +416,7 @@ export async function executeQueuedTenantExport(
       ? String(row.object_key).slice(pkgPrefix.length)
       : undefined;
     try {
-      let items: Array<{ kind: string; id: string; body: unknown }> = [];
-      if (row.export_type === "AUDIT_LOG") {
-        const res = await tx.q(`SELECT * FROM audit_event ORDER BY occurred_at DESC, id DESC LIMIT 1000`);
-        items = res.rows.map((r: any) => ({
-          kind: "audit_event",
-          id: String(r.id),
-          body: {
-            id: r.id,
-            tenant_id: r.tenant_id,
-            actor_id: r.actor_id,
-            purpose: r.purpose,
-            command: r.command,
-            resource_type: r.resource_type,
-            resource_id: r.resource_id,
-            resource_version: r.resource_version,
-            result: r.result,
-            evidence_refs: r.evidence_refs ?? [],
-            occurred_at: r.occurred_at
-          }
-        }));
-      } else {
-        const pkgQuery = packageId
-          ? await tx.q(`SELECT * FROM evidence_package WHERE id = $1 AND tenant_id = $2`, [packageId, tenantId])
-          : await tx.q(`SELECT * FROM evidence_package WHERE tenant_id = $1 ORDER BY issued_at DESC LIMIT 1`, [tenantId]);
-        if (packageId && (!pkgQuery.rowCount || pkgQuery.rowCount === 0)) {
-          throw new AppError("NOT_FOUND", "Evidence package not found.");
-        }
-        if (pkgQuery.rows.length > 0) {
-          const pkg = pkgQuery.rows[0];
-          const itemRes = await tx.q(`SELECT * FROM evidence_item WHERE package_id = $1`, [pkg.id]);
-          items = [
-            { kind: "evidence_package", id: String(pkg.id), body: pkg },
-            ...itemRes.rows.map((it: any) => ({
-              kind: String(it.item_kind || "evidence_item"),
-              id: String(it.item_id || it.id),
-              body: it
-            }))
-          ];
-        }
-      }
+      const items = await exportItems(tx, tenantId, row.export_type as TenantExportType, packageId);
       const { bundleStr, bundleSha256, manifestHash } = buildVerifiableBundle({
         exportId: String(row.id),
         tenantId,
@@ -638,6 +588,7 @@ export async function purgeExpiredTenantExports(
   }
 
   return await withTenant(tenantId, async (tx) => {
+    await lockLifecycle(tx);
     const holdsRes = await tx.q(
       `SELECT id FROM legal_hold WHERE tenant_id = $1 AND released_at IS NULL AND scope_connection_id IS NULL LIMIT 1`,
       [tenantId]

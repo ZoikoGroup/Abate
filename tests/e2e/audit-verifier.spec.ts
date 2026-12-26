@@ -26,6 +26,9 @@ test.describe("Audit Verifier & Merkle Tree E2E", () => {
     const issueBtn = page.getByRole("button", { name: /Issue & Verify Live Package/i });
     await expect(issueBtn).toBeEnabled({ timeout: 10_000 });
     await issueBtn.click();
+    // Wait for the issued package itself: the text checked below is already on screen, and a late reply
+    // would overwrite the sample bundle that step 4 loads
+    await expect(page.getByText(/Issued & verified live backend evidence package/i)).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(/stored packages:/i)).toBeVisible({ timeout: 10_000 });
     await expect(
       page.getByText(/VERIFIED: Manifest Hash, Artifact SHA-256 Digests, and Merkle Root Match/i)

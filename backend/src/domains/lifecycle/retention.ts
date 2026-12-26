@@ -37,6 +37,14 @@ const DAY_MS = 24 * 3600 * 1000;
 // Retention and legal holds change what evidence survives; only accountable owners may set them.
 const RETENTION_ADMIN_ROLES = ["RISK_OWNER", "EMPLOYER_ADMIN", "DPO", "PRIVACY_OFFICER"];
 
+/**
+ * Makes everything that deletes, holds or re-configures a tenant's data take turns, until the transaction ends.
+ * Without it a hold could be confirmed while a purge that had not seen it was still deleting.
+ */
+export async function lockLifecycle(tx: Tx): Promise<void> {
+  await tx.q("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`lifecycle:${tx.tenantId}`]);
+}
+
 export function requireRetentionAdmin(actor: Actor, command: string, purpose?: string): void {
   // Pass the purpose like every other phase does, so the prohibited-purpose boundary applies here too
   authorize(actor, command, { tenantId: actor.tenantId }, purpose);
@@ -182,6 +190,7 @@ export async function setRetentionClass(args: {
     requestHash: computeRequestHash(input),
     actor: args.actor,
     body: async (tx) => {
+      await lockLifecycle(tx);
       const { pack } = await resolveTenantCoverage(tx, new Date());
       if (!pack) {
         throw new AppError("VALIDATION", "No approved jurisdiction pack is in effect for this tenant; retention cannot be configured.");
@@ -262,6 +271,7 @@ export async function placeLegalHold(args: {
     requestHash: computeRequestHash(input),
     actor: args.actor,
     body: async (tx) => {
+      await lockLifecycle(tx);
       if (input.scopeConnectionId) {
         const conn = await tx.q(`SELECT id FROM connection WHERE id = $1`, [input.scopeConnectionId]);
         if (!conn.rows.some((c: any) => c.id === input.scopeConnectionId)) {
@@ -547,6 +557,7 @@ export async function runRetention(args: {
     requestHash: computeRequestHash({ dataCategory: args.dataCategory }),
     actor: args.actor,
     body: async (tx) => {
+      await lockLifecycle(tx);
       const runId = crypto.randomUUID();
       const plan = await planRun(tx, args.dataCategory, now);
 
