@@ -1708,7 +1708,8 @@ async function run() {
         humanOverride: "Associates may discard or rewrite any generated draft",
         monitoringChanges: "No new individual monitoring; cohort-level review only",
         throughputAssumptions: "Decreases drafting time while preserving role clarity",
-        rolloutDate: "2026-06-01",
+        // Later than the baseline, which is measured up to today
+        rolloutDate: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
         trainingSupport: "Two-hour onboarding on review and override"
       });
     });

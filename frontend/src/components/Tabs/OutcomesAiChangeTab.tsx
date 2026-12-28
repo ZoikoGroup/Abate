@@ -36,8 +36,10 @@ function fmtOutcomeErr(err: unknown): string {
   return err instanceof Error ? err.message : "Operation failed.";
 }
 
-function rollingIsoWindow(days: number): { periodStart: string; periodEnd: string } {
-  const end = new Date();
+function rollingIsoWindow(days: number, notAfter?: string): { periodStart: string; periodEnd: string } {
+  // periodEnd is exclusive, so a window may end on `notAfter` itself
+  const today = new Date().toISOString().slice(0, 10);
+  const end = new Date(`${notAfter && notAfter < today ? notAfter : today}T00:00:00.000Z`);
   const start = new Date(end.getTime() - days * 86_400_000);
   return {
     periodStart: `${start.toISOString().slice(0, 10)}T00:00:00.000Z`,
@@ -234,19 +236,20 @@ export function OutcomesAiChangeTab({
     }
   };
 
-  const ensureReleasedArtifactId = async (): Promise<string> => {
+  /** `notAfter` asks for a baseline: a result whose period ends by that date. */
+  const ensureReleasedArtifactId = async (notAfter?: string): Promise<string> => {
     if (!token) return evalReleaseId;
     if (evalReleaseId) {
       try {
         const existing = await fetchRelease(evalReleaseId, token);
-        if (existing && existing.status === "RELEASED") {
+        if (existing && existing.status === "RELEASED" && (!notAfter || existing.periodEnd.slice(0, 10) <= notAfter)) {
           return evalReleaseId;
         }
       } catch {
         // Compile a fresh released artifact below when the baseline was invalidated/superseded
       }
     }
-    const { periodStart, periodEnd } = rollingIsoWindow(35);
+    const { periodStart, periodEnd } = rollingIsoWindow(35, notAfter);
     const compiled = await queryRelease(
       {
         metricId: "BOUNDARY_INTRUSION_SHARE",
@@ -351,7 +354,7 @@ export function OutcomesAiChangeTab({
     try {
       const payload: Record<string, unknown> = {};
       if (targetStage === "DETECT") {
-        const baselineId = await ensureReleasedArtifactId();
+        const baselineId = await ensureReleasedArtifactId(current.profile?.rolloutDate);
         payload.baselineReleaseIds = baselineId ? [baselineId] : [];
       } else if (targetStage === "ATTRIBUTE") {
         if (current.hazardIds.length > 0) {

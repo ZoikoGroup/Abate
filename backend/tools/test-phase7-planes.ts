@@ -39,6 +39,9 @@ import { runAiUseCase } from "../src/domains/ai";
 import { AppError } from "../src/platform/errors";
 import { expressCall } from "./simulate-30d-http";
 
+// Baselines below are measured up to today, so the rollout they precede has to be later.
+const ROLLOUT_DATE = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+
 console.log("\x1b[36m=== Abate Task Runner: test-phase7-planes (BE-009 Two-Plane Separation) ===\x1b[0m\n");
 
 let total = 0;
@@ -277,7 +280,7 @@ async function main() {
         humanOverride: "Associates may discard or rewrite any generated draft",
         monitoringChanges: "No new individual monitoring; cohort-level review only",
         throughputAssumptions: "Decreases drafting time while preserving role clarity",
-        rolloutDate: "2026-06-01",
+        rolloutDate: ROLLOUT_DATE,
         trainingSupport: "Two-hour onboarding on review and override"
       });
     });
@@ -672,7 +675,7 @@ async function main() {
       humanOverride: "Associate may discard any draft",
       monitoringChanges: "None",
       throughputAssumptions: "Neutral",
-      rolloutDate: "2026-06-01",
+      rolloutDate: ROLLOUT_DATE,
       trainingSupport: "Onboarding session"
     };
 
