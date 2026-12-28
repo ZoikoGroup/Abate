@@ -159,9 +159,29 @@ async function main() {
   });
 
   await check("Membership-backed org cohort (no customCohortMembers) resolves principal.external_subject on live Postgres", async () => {
-    const orgId = await withTenant(tenantA, async (tx) =>
-      String((await tx.q("SELECT id FROM organization WHERE tenant_id = $1 ORDER BY id LIMIT 1", [tenantA])).rows[0].id)
-    );
+    // A dedicated organization with its own members: the seeded org has already been published by earlier
+    // suites on this database, so a near-identical cohort would (correctly) be refused by the differencing guard.
+    const orgId = crypto.randomUUID();
+    await withTenant(tenantA, async (tx) => {
+      const parentId = String((await tx.q("SELECT id FROM organization WHERE tenant_id = $1 ORDER BY id LIMIT 1", [tenantA])).rows[0].id);
+      await tx.q("INSERT INTO organization (id, tenant_id, parent_id, name) VALUES ($1, $2, $3, $4)", [
+        orgId,
+        tenantA,
+        parentId,
+        `Release gates membership cohort ${run}`
+      ]);
+      for (let i = 0; i < 12; i++) {
+        const principalId = crypto.randomUUID();
+        await tx.q(
+          "INSERT INTO principal (id, tenant_id, external_subject, kind) SELECT $1, $2, $3, kind FROM principal LIMIT 1",
+          [principalId, tenantA, `release-gates|org-member|${run}|${i}`]
+        );
+        await tx.q(
+          "INSERT INTO effective_membership (id, tenant_id, principal_id, organization_id, domain_role, valid_from) VALUES ($1, $2, $3, $4, 'MEMBER', '2020-01-01')",
+          [crypto.randomUUID(), tenantA, principalId, orgId]
+        );
+      }
+    });
     const principals = await withTenant(tenantA, async (tx) =>
       (await tx.q(
         `SELECT DISTINCT p.external_subject
@@ -172,7 +192,7 @@ async function main() {
       )).rows.map((r: any) => String(r.external_subject))
     );
     assert.ok(principals.length >= 10, `expected >= 10 seeded org members, got ${principals.length}`);
-    // Use an ended 31-day window inside seedTwoTenants()'s 90-day effective_membership valid_from range.
+    // Use an ended 31-day window inside the cohort's effective_membership valid_from range.
     const dayMs = 24 * 3600 * 1000;
     const periodEnd = new Date(Date.now() - 2 * dayMs).toISOString();
     const periodStart = new Date(Date.now() - 33 * dayMs).toISOString();

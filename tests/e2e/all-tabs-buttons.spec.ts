@@ -5,6 +5,7 @@
 import { test, expect, type Page } from "@playwright/test";
 
 const BASE_URL = process.env.PLAYWRIGHT_TEST_BASE_URL || "http://127.0.0.1:5173";
+const TENANT_A_ID = "00000000-0000-4000-a000-00000000000a";
 const TENANT_B_ID = "00000000-0000-4000-b000-00000000000b";
 
 async function openTab(page: Page, tabName: string) {
@@ -438,7 +439,7 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
       const reqRes = await page.request.post("/api/v2/admin/feature-flags", {
         headers: { Authorization: `Bearer ${tok1}`, "x-csrf-token": csrf1 },
         data: {
-          tenantId: "00000000-0000-4000-a000-000000000001",
+          tenantId: TENANT_A_ID,
           flag,
           enabled: true,
           reason: `E2E four-eyes enable for ${flag}`
