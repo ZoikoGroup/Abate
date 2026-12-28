@@ -7,10 +7,8 @@ import { AuthenticatedIdentity } from "../tenant/auth";
 import { RightsRequestInput, RightsRequestInputSchema } from "../../contracts/governance";
 import { holdCovers, HoldRow } from "./policy";
 import { purgeWithTombstones, finalizePurge, requireRetentionAdmin, lockLifecycle, type PurgePostCommit } from "./retention";
-import { derivePseudonym, deriveTenantPseudonymKey } from "../work/pseudonym";
+import { deriveAllPseudonymsForSubject, deriveTenantPseudonymKey, parsePseudonymVersion } from "../work/pseudonym";
 import { withIdentity } from "../../platform/db/with-tenant";
-
-const cfg = loadConfig();
 
 export interface ErasureReceipt {
   requestId: string;
@@ -41,9 +39,23 @@ export async function requestErasure(args: {
   if (!args.idempotencyKey) {
     throw new AppError("VALIDATION", "Header 'Idempotency-Key' is required for all state-changing commands.");
   }
-  const tenantSecret = deriveTenantPseudonymKey(cfg.pseudonymSecret, args.who.tenantId);
-  // Same derivation as ingest, so an employee ID resolves to the pseudonym their facts are stored under
-  const subjectPseudonym = input.subjectRef ? derivePseudonym(tenantSecret, input.subjectRef) : input.subjectPseudonym!;
+  const runtimeCfg = loadConfig();
+  const tenantSecret = deriveTenantPseudonymKey(runtimeCfg.pseudonymSecret, args.who.tenantId, runtimeCfg.pseudonymKeyVersion);
+  // Same derivation as ingest (plus previous key version & pre-change unversioned v1), so an employee ID
+  // or v1 pseudonym resolves to every format their facts may be stored under.
+  let targetPseudonyms: string[];
+  if (input.subjectRef) {
+    targetPseudonyms = deriveAllPseudonymsForSubject(runtimeCfg, args.who.tenantId, input.subjectRef);
+  } else {
+    const rawPsn = input.subjectPseudonym!;
+    const parsed = parsePseudonymVersion(rawPsn);
+    targetPseudonyms = [rawPsn];
+    if (parsed && parsed.version === "v1") {
+      const alt = parsed.legacyUnversioned ? `v1:${parsed.digest}` : parsed.digest;
+      if (!targetPseudonyms.includes(alt)) targetPseudonyms.push(alt);
+    }
+  }
+  const subjectPseudonym = targetPseudonyms[0]!;
 
   let postCommit: PurgePostCommit | null = null;
   const out = await runCommand<ErasureReceipt>({
@@ -55,9 +67,14 @@ export async function requestErasure(args: {
     body: async (tx) => {
       await lockLifecycle(tx);
       const requestId = crypto.randomUUID();
-      // Filter in SQL (was: load the tenant's entire fact ledger, then filter in JS); the JS check stays as a guard
-      const facts = (await tx.q("SELECT * FROM work_fact_revision WHERE subject_pseudonym = $1", [subjectPseudonym])).rows
-        .filter((f: any) => f.subject_pseudonym === subjectPseudonym);
+      const targetSet = new Set(targetPseudonyms);
+      const facts: any[] = [];
+      for (const psn of targetPseudonyms) {
+        const res = await tx.q("SELECT * FROM work_fact_revision WHERE subject_pseudonym = $1", [psn]);
+        for (const f of res.rows) {
+          if (targetSet.has(String(f.subject_pseudonym))) facts.push(f);
+        }
+      }
       const holds: HoldRow[] = (await tx.q("SELECT * FROM legal_hold WHERE released_at IS NULL")).rows;
 
       const held = facts.filter((f: any) => holds.some(h => holdCovers(h, "WORK_FACT", f.connection_id)));
@@ -108,11 +125,13 @@ export async function requestErasure(args: {
   // pseudonym through the identity role as part of the same API request. The operation is
   // idempotent, so retries and completed-request replays remain safe.
   await withIdentity(args.who.tenantId, async (identityTx) => {
-    await identityTx.q(
-      `DELETE FROM identity_map
-       WHERE tenant_id = $1 AND subject_pseudonym = $2`,
-      [identityTx.tenantId, subjectPseudonym]
-    );
+    for (const psn of targetPseudonyms) {
+      await identityTx.q(
+        `DELETE FROM identity_map
+         WHERE tenant_id = $1 AND subject_pseudonym = $2`,
+        [identityTx.tenantId, psn]
+      );
+    }
   });
   return out;
 }

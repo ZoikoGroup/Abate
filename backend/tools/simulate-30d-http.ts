@@ -11,6 +11,8 @@ import { AddressInfo } from "node:net";
 import { PassThrough, Writable } from "node:stream";
 import { app } from "../src/index";
 import { seedTwoTenants } from "../src/fixtures/seed";
+import { withTenant } from "../src/platform/db/with-tenant";
+import { setFeatureFlag } from "../src/domains/performance";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
 import { memDb, isPostgresRequired } from "../src/platform/db/with-tenant";
 
@@ -651,11 +653,13 @@ export async function run30DayHttpSimulation(
       });
       assert.ok(crossPlane.status >= 400 && crossPlane.status < 500, `Cross-plane leak returned ${crossPlane.status}`);
 
-      // Trigger outcome flag & verify release dossier endpoint
-      await httpCall(baseUrl, "POST", "/api/v2/flags", {
+      // Verify tenant self-enable of Plane B flag is refused (403) and enable via platform fixture setup
+      const selfFlag = await httpCall(baseUrl, "POST", "/api/v2/flags", {
         token: tokenA,
         body: { flag: "outcomes_plane_b", enabled: true }
       });
+      assert.strictEqual(selfFlag.status, 403, "Tenant self-enable of outcomes_plane_b must be refused");
+      await withTenant(GOLDEN_01.tenantA.id, (tx) => setFeatureFlag(tx, "outcomes_plane_b", true, "platform-admin-sim", GOLDEN_01.tenantA.id));
       const defRes = await httpCall(baseUrl, "POST", "/api/v2/outcomes/definitions", {
         token: tokenA,
         body: {

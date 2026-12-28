@@ -4,7 +4,7 @@ import type { Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { AppConfig, isDevTokenEnabled, loadConfig } from "../../platform/config";
 import { AppError } from "../../platform/errors";
-import { OIDC_ASYMMETRIC_ALGS, readCookieFromHeader, verifyOidcJwt } from "../../platform/oidc";
+import { hasOidcMfaClaim, OIDC_ASYMMETRIC_ALGS, readCookieFromHeader, verifyOidcJwt } from "../../platform/oidc";
 import { isAdminSessionRevoked } from "../../platform/session-store";
 
 const initialCfg = loadConfig();
@@ -210,17 +210,7 @@ function validateSupportClaims(
   if (requireSuperAdmin && !isSuper) {
     throw new AppError("FORBIDDEN", "Super Admin privileges are required for this operation.");
   }
-  const amr: string[] = Array.isArray(decoded.amr) ? decoded.amr.map((x: any) => String(x).toLowerCase()) : [];
-  const acr = typeof decoded.acr === "string" ? decoded.acr.toLowerCase() : "";
-  const oidcMfaSatisfied =
-    amr.includes("mfa") ||
-    amr.includes("hwk") ||
-    amr.includes("otp") ||
-    amr.includes("webauthn") ||
-    amr.includes("fido") ||
-    acr.includes("mfa") ||
-    acr.includes("aal2") ||
-    acr.includes("aal3");
+  const oidcMfaSatisfied = hasOidcMfaClaim(decoded, loadConfig());
   const mfaVerified = authMethod === "oidc" ? oidcMfaSatisfied : decoded.mfa !== false;
 
   // Support operators can read cross-tenant operational state and flip kill switches, so the IdP
@@ -236,10 +226,10 @@ function validateSupportClaims(
   const rawStepUp = authMethod === "oidc"
     ? (typeof decoded.auth_time === "number" ? decoded.auth_time : null)
     : (typeof decoded.step_up_at === "number"
-        ? decoded.step_up_at
-        : typeof decoded.auth_time === "number"
-          ? decoded.auth_time
-          : null);
+      ? decoded.step_up_at
+      : typeof decoded.auth_time === "number"
+        ? decoded.auth_time
+        : null);
 
   return {
     operator: String(decoded.sub),

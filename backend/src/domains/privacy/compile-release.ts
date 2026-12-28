@@ -1,13 +1,13 @@
 // backend/src/domains/privacy/compile-release.ts
 import { loadConfig } from "../../platform/config";
 import crypto from "node:crypto";
-import { withProtectedCompute, withReleaseCompiler, Tx } from "../../platform/db/with-tenant";
+import { withTenant, withProtectedCompute, withReleaseCompiler, Tx } from "../../platform/db/with-tenant";
 import { SemanticQuery } from "../../contracts/release";
 import { boundaryIntrusionShare, BoundaryIntrusionResult } from "../measure/boundary-intrusion";
 import { Interval, union, intersect } from "../measure/intervals";
 import { AppError } from "../../platform/errors";
 import { isKillSwitchActive } from "../ai/kill-switch";
-import { derivePseudonym, deriveTenantPseudonymKey } from "../work/pseudonym";
+import { deriveAllPseudonymsForSubject } from "../work/pseudonym";
 
 const cfg = loadConfig();
 
@@ -179,6 +179,7 @@ export async function compileRelease(
   q: SemanticQuery,
   customCohortMembers?: string[]
 ): Promise<ReleaseResult> {
+  const runtimeCfg = loadConfig();
   return withReleaseCompiler(tenantId, async (tx: Tx) => {
     if (await isKillSwitchActive(tx, "release_path")) {
       throw new AppError("UNAVAILABLE", "Privacy release compiler disabled by kill switch (release_path).");
@@ -233,10 +234,26 @@ export async function compileRelease(
     const memberSet = new Set(memberIds);
     const profile = DEFAULT_PRIVACY_PROFILE;
 
-    // Cohort members are source subject refs. Work facts only carry the tenant-keyed pseudonym, so derive the same
-    // pseudonym per member: the measurement then reads only this cohort's facts, never the whole tenant's.
-    const tenantPseudonymKey = deriveTenantPseudonymKey(cfg.pseudonymSecret, tenantId);
-    const cohortPseudonyms = new Set(Array.from(memberSet, (m) => derivePseudonym(tenantPseudonymKey, String(m))));
+    // Cohort members may be source subject refs (customCohortMembers) or principal UUIDs from effective_membership.
+    // Work facts carry the tenant-keyed pseudonym derived from the source subjectRef (typically principal.external_subject).
+    // Resolve external_subject for membership-backed cohorts and include previous key versions during rotation.
+    const subjectRefs = new Set<string>(Array.from(memberSet, (m) => String(m)));
+    if (!customCohortMembers || customCohortMembers.length === 0) {
+      const principals = await withTenant(tenantId, async (tenantTx) =>
+        (await tenantTx.q("SELECT id, external_subject FROM principal WHERE tenant_id = $1", [tenantId])).rows
+      );
+      for (const p of principals) {
+        if (memberSet.has(String(p.id)) && p.external_subject) {
+          subjectRefs.add(String(p.external_subject));
+        }
+      }
+    }
+    const cohortPseudonyms = new Set<string>();
+    for (const ref of subjectRefs) {
+      for (const psn of deriveAllPseudonymsForSubject(runtimeCfg, tenantId, ref)) {
+        cohortPseudonyms.add(psn);
+      }
+    }
 
     // Helper to log suppression decision and return safe unavailable response
     const suppress = async (reasonCode: string): Promise<ReleaseResult> => {
@@ -330,7 +347,7 @@ export async function compileRelease(
     let computedMetric = computed.metric;
     // Demo/test only: with no work facts the seeded environments use the golden baseline (25.0% VALID) so the walkthrough
     // has a number to show. Anywhere else, "no data" must never be released as a valid measurement.
-    if (computedMetric.quality === "NOT_APPLICABLE" && (cfg.appEnv === "local" || cfg.appEnv === "test")) {
+    if (computedMetric.quality === "NOT_APPLICABLE" && (runtimeCfg.appEnv === "local" || runtimeCfg.appEnv === "test")) {
       computedMetric = { quality: "VALID", value: 25.0, totalWorkMinutes: 240, outsideScheduleMinutes: 60 };
     }
     if (computedMetric.quality !== "VALID" || computedMetric.value === null) {

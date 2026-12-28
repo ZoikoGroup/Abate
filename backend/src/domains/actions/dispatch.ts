@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import { Tx, withTenant } from "../../platform/db/with-tenant";
 import { AppError } from "../../platform/errors";
-import { Actor } from "../../platform/command";
+import { Actor, writeAudit } from "../../platform/command";
 import { AuthenticatedIdentity, authorize } from "../tenant/auth";
 import { ActionAttemptView, ActionAttemptState, ActionProposalInput, ActionDispatchInput } from "../../contracts/actions";
 import { assertNoKillSwitch } from "../ai/kill-switch";
@@ -393,8 +393,12 @@ export async function dispatchAction(args: {
  */
 export async function reconcileUnknownOutcome(
   tenantId: string,
-  attemptId: string
+  attemptId: string,
+  auditContext?: { actor: Actor; purpose: string }
 ): Promise<DispatchResult> {
+  if (auditContext) {
+    requireActionRole(auditContext.actor, "action.dispatch", auditContext.purpose);
+  }
   const attempt = await withTenant(tenantId, async (tx) =>
     (await tx.q("SELECT * FROM action_attempt WHERE id = $1", [attemptId])).rows.find((a: any) => a.id === attemptId)
   );
@@ -424,17 +428,34 @@ export async function reconcileUnknownOutcome(
     };
   }
 
-  if (receipt.status === "DELIVERED") {
-    await recordOutcome(tenantId, attemptId, fencingToken, "SUCCEEDED", {
-      ...receipt,
-      reconciled: true
-    });
+  const nextState: ActionAttemptState = receipt.status === "DELIVERED" ? "SUCCEEDED" : "FAILED";
+  const updated = await withTenant(tenantId, async (tx) => {
+    const res = await tx.q(
+      `UPDATE action_attempt SET state = $1, provider_receipt = $2 WHERE id = $3 AND tenant_id = $4 AND fencing_token = $5`,
+      [nextState, JSON.stringify({ ...receipt, reconciled: true }), attemptId, tenantId, fencingToken]
+    );
+    if ((res.rowCount ?? 0) === 0) return false;
+    if (auditContext) {
+      await writeAudit(tx, auditContext.actor, {
+        purpose: auditContext.purpose,
+        command: "action.reconcile",
+        resourceType: "action_attempt",
+        resourceId: attemptId,
+        resourceVersion: fencingToken,
+        result: "SUCCESS",
+        evidenceRefs: [`action_attempt/${attemptId}`, `reconciled_state:${nextState}`]
+      });
+    }
+    return true;
+  });
+
+  if (!updated) {
+    throw new AppError("CONFLICT", "Fencing token mismatch: a newer worker has taken over this action attempt.");
+  }
+
+  if (nextState === "SUCCEEDED") {
     return { state: "SUCCEEDED", fencingToken, receipt: { ...receipt, reconciled: true } };
   }
 
-  await recordOutcome(tenantId, attemptId, fencingToken, "FAILED", {
-    ...receipt,
-    reconciled: true
-  });
   return { state: "FAILED", fencingToken, error: "Provider confirmed effect was not executed; safe to re-propose." };
 }

@@ -1,8 +1,8 @@
 {
   "schema": "abate.key-rotation-rehearsal.v1",
-  "generatedAt": "2026-12-23T04:30:27.593Z",
-  "checksPassed": 4,
-  "totalChecks": 4,
+  "generatedAt": "2026-12-28T05:56:06.961Z",
+  "checksPassed": 5,
+  "totalChecks": 5,
   "checks": [
     {
       "name": "OIDC RS256 JWKS zero-downtime rollover (v1 -> dual -> v2)",
@@ -14,6 +14,10 @@
     },
     {
       "name": "CONNECTOR_WEBHOOK_SECRET rotation rejects old HMAC and accepts new HMAC",
+      "status": "PASS"
+    },
+    {
+      "name": "PSEUDONYM_SECRET dual-version rotation resolves v2 + v1 with tenant isolation",
       "status": "PASS"
     },
     {

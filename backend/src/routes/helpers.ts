@@ -50,3 +50,19 @@ export function parseAt(raw: unknown): Date | undefined {
   }
   return at;
 }
+
+/**
+ * Escapes a single CSV cell safely:
+ * - Numeric values (including negative numbers like -12.5) are returned unquoted and unprefixed.
+ * - Text cells starting with spreadsheet formula triggers (=, +, -, @, tab, CR) are neutralized
+ *   with a leading apostrophe, EXCEPT plain numeric strings like "-12.5".
+ */
+export function escapeCsvCell(value: unknown): string {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? String(value) : `""`;
+  }
+  const s = String(value ?? "");
+  const isPlainNumber = /^-?\d+(\.\d+)?$/.test(s);
+  const safe = !isPlainNumber && /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+}

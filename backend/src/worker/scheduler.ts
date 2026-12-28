@@ -177,7 +177,7 @@ export async function runConnectorFreshnessCheck(): Promise<{ checked: number; s
 
 export async function runTokenAndSessionCleanup(
   now: Date = new Date()
-): Promise<{ prunedSessions: number; prunedVerificationTokens: number }> {
+): Promise<{ prunedSessions: number; prunedVerificationTokens: number; prunedWebhookReplays: number }> {
   const cutoff24hMs = now.getTime() - 24 * 3600 * 1000;
   const cutoff7dMs = now.getTime() - 7 * 24 * 3600 * 1000;
 
@@ -208,7 +208,7 @@ export async function runTokenAndSessionCleanup(
         prunedVerificationTokens++;
       }
     }
-    return { prunedSessions, prunedVerificationTokens };
+    return { prunedSessions, prunedVerificationTokens, prunedWebhookReplays: 0 };
   }
 
   return await withWorker(async (tx) => {
@@ -223,9 +223,14 @@ export async function runTokenAndSessionCleanup(
        WHERE expires_at < now() - interval '24 hours'
           OR (used_at IS NOT NULL AND used_at < now() - interval '7 days')`
     );
+    const replayRes = await tx.q(
+      `DELETE FROM email_webhook_replay
+       WHERE expires_at <= now()`
+    );
     return {
       prunedSessions: Number(sessRes.rowCount || 0),
-      prunedVerificationTokens: Number(tokRes.rowCount || 0)
+      prunedVerificationTokens: Number(tokRes.rowCount || 0),
+      prunedWebhookReplays: Number(replayRes.rowCount || 0)
     };
   });
 }

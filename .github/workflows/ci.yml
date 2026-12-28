@@ -383,6 +383,18 @@ jobs:
           npm --prefix backend audit --omit=dev --audit-level=high
           npm --prefix frontend audit --omit=dev --audit-level=high
 
+      - name: Secret scan with Gitleaks (Phase 0 / G-09)
+        run: |
+          GITLEAKS_IMAGE="ghcr.io/gitleaks/gitleaks:v8.21.2"
+          docker pull "$GITLEAKS_IMAGE" || { GITLEAKS_IMAGE="zricethezav/gitleaks:v8.21.2"; docker pull "$GITLEAKS_IMAGE"; }
+          docker run --rm \
+            -v "$PWD:/repo:ro" \
+            "$GITLEAKS_IMAGE" detect \
+            --source=/repo \
+            --no-git \
+            --redact \
+            --exit-code 1
+
       - name: Validate Docker Compose configs, build container images and record digests
         run: |
           docker compose config -q

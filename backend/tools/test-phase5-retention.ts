@@ -25,6 +25,9 @@ import { resolvePolicy } from "../src/domains/lifecycle/resolve";
 import { issuePackage } from "../src/domains/lifecycle/evidence-pack";
 import { recordCorrection, acknowledgeCorrection } from "../src/domains/lifecycle/corrections";
 import { validateSectorPack } from "../src/domains/lifecycle/sector-pack";
+import { requestErasure } from "../src/domains/lifecycle/erase";
+import { resetConfigCache } from "../src/platform/config";
+import { deriveTenantPseudonymKey, deriveLegacyUnversionedPseudonym } from "../src/domains/work/pseudonym";
 import {
   setRetentionClass,
   placeLegalHold,
@@ -659,6 +662,133 @@ async function main() {
       /privacy|floor|cannotOverride/i,
       "Sector pack lowering privacy floor must be rejected"
     );
+  });
+
+  // Test 14: Dual-version pseudonym key rotation + pre-change unversioned fixture -> GDPR Art 17 erasure deletes ALL versions
+  await runTest("Test 14: Ingest under v1 + pre-change unversioned fixture -> rotate to v2 -> ingest -> erase deletes every version", async () => {
+    const prevSecret = process.env.PSEUDONYM_SECRET;
+    const prevVer = process.env.PSEUDONYM_KEY_VERSION;
+    const prevOldSecret = process.env.PSEUDONYM_SECRET_PREVIOUS;
+    const prevOldVer = process.env.PSEUDONYM_KEY_VERSION_PREVIOUS;
+
+    const secretV1 = "rotation-erasure-secret-v1-at-least-32-chars!!";
+    const secretV2 = "rotation-erasure-secret-v2-at-least-32-chars!!";
+    const subjectRef = `emp-rot-erase-${crypto.randomUUID().slice(0, 8)}`;
+    const recV1 = `rot-v1-${crypto.randomUUID().slice(0, 8)}`;
+    const recLegacy = `rot-legacy-${crypto.randomUUID().slice(0, 8)}`;
+    const recV2 = `rot-v2-${crypto.randomUUID().slice(0, 8)}`;
+
+    try {
+      // 1. Ingest under key v1
+      process.env.PSEUDONYM_SECRET = secretV1;
+      process.env.PSEUDONYM_KEY_VERSION = "v1";
+      delete process.env.PSEUDONYM_SECRET_PREVIOUS;
+      delete process.env.PSEUDONYM_KEY_VERSION_PREVIOUS;
+      resetConfigCache();
+
+      const batchV1 = await ingestBatch({
+        who: whoA,
+        actor: actorA,
+        batch: {
+          connectionId: connAId,
+          batchId: `batch-rot-v1-${crypto.randomUUID()}`,
+          items: [{
+            recordId: recV1,
+            revision: 1,
+            subjectRef,
+            startUtc: daysAgo(12, 8),
+            endUtc: daysAgo(12, 10),
+            workTz: "Europe/London",
+            kind: "WORK" as const
+          }]
+        }
+      });
+      assert.strictEqual((batchV1.body as any).accepted, 1);
+
+      // 2. Insert a pre-change unversioned v1 work_fact_revision fixture (simulating rows written before key-version prefixing)
+      const legacyPsn = deriveLegacyUnversionedPseudonym(deriveTenantPseudonymKey(secretV1, tenantAId, "v1"), subjectRef);
+      await withTenant(tenantAId, async (tx) => {
+        await tx.q(
+          `INSERT INTO work_fact_revision (
+            id, tenant_id, connection_id, source_record_id, revision,
+            subject_pseudonym, start_at, end_at, work_tz, kind, payload_hash, receipt_id
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          [
+            crypto.randomUUID(),
+            tenantAId,
+            connAId,
+            recLegacy,
+            1,
+            legacyPsn,
+            daysAgo(14, 8),
+            daysAgo(14, 10),
+            "Europe/London",
+            "WORK",
+            `legacy-hash-${recLegacy}`,
+            (batchV1.body as any).receiptId
+          ]
+        );
+      });
+
+      // 3. Rotate to v2 (keeping v1 as PSEUDONYM_SECRET_PREVIOUS) and ingest again
+      process.env.PSEUDONYM_SECRET = secretV2;
+      process.env.PSEUDONYM_KEY_VERSION = "v2";
+      process.env.PSEUDONYM_SECRET_PREVIOUS = secretV1;
+      process.env.PSEUDONYM_KEY_VERSION_PREVIOUS = "v1";
+      resetConfigCache();
+
+      const batchV2 = await ingestBatch({
+        who: whoA,
+        actor: actorA,
+        batch: {
+          connectionId: connAId,
+          batchId: `batch-rot-v2-${crypto.randomUUID()}`,
+          items: [{
+            recordId: recV2,
+            revision: 1,
+            subjectRef,
+            startUtc: daysAgo(10, 8),
+            endUtc: daysAgo(10, 10),
+            workTz: "Europe/London",
+            kind: "WORK" as const
+          }]
+        }
+      });
+      assert.strictEqual((batchV2.body as any).accepted, 1);
+
+      // Verify all 3 distinct pseudonym rows exist before erasure
+      const beforeV1 = await factBySource(recV1);
+      const beforeLegacy = await factBySource(recLegacy);
+      const beforeV2 = await factBySource(recV2);
+      assert.ok(beforeV1 && String(beforeV1.subject_pseudonym).startsWith("v1:"), "v1 row must carry v1: prefix");
+      assert.ok(beforeLegacy && !String(beforeLegacy.subject_pseudonym).includes(":"), "Pre-change fixture must be unversioned");
+      assert.ok(beforeV2 && String(beforeV2.subject_pseudonym).startsWith("v2:"), "v2 row must carry v2: prefix");
+
+      // 4. Erase subject by subjectRef -> all 3 rows (v1, pre-change unversioned, v2) must be deleted and verified
+      const erased = await requestErasure({
+        who: whoA,
+        actor: actorA,
+        idempotencyKey: `idem-rot-erase-${crypto.randomUUID()}`,
+        input: { subjectRef }
+      });
+      assert.strictEqual(erased.body.matched, 3, `Expected 3 matched facts across v1/legacy/v2, got ${erased.body.matched}`);
+      assert.strictEqual(erased.body.deleted, 3, `Expected 3 deleted facts, got ${erased.body.deleted}`);
+      assert.strictEqual(erased.body.verified, 3, `Expected 3 verified deletions, got ${erased.body.verified}`);
+
+      assert.strictEqual(await factBySource(recV1), undefined, "v1 row must be deleted");
+      assert.strictEqual(await factBySource(recLegacy), undefined, "Pre-change unversioned row must be deleted");
+      assert.strictEqual(await factBySource(recV2), undefined, "v2 row must be deleted");
+    } finally {
+      if (prevSecret === undefined) delete process.env.PSEUDONYM_SECRET;
+      else process.env.PSEUDONYM_SECRET = prevSecret;
+      if (prevVer === undefined) delete process.env.PSEUDONYM_KEY_VERSION;
+      else process.env.PSEUDONYM_KEY_VERSION = prevVer;
+      if (prevOldSecret === undefined) delete process.env.PSEUDONYM_SECRET_PREVIOUS;
+      else process.env.PSEUDONYM_SECRET_PREVIOUS = prevOldSecret;
+      if (prevOldVer === undefined) delete process.env.PSEUDONYM_KEY_VERSION_PREVIOUS;
+      else process.env.PSEUDONYM_KEY_VERSION_PREVIOUS = prevOldVer;
+      resetConfigCache();
+    }
   });
 
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);

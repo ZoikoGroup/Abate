@@ -3771,3 +3771,107 @@ export async function recordSectorConsultation(
     token
   });
 }
+
+// ==========================================
+// Order B Additions (Phases 2, 4, 5, 7)
+// ==========================================
+
+export async function startConnectionBackfill(
+  connectionId: string,
+  body: { windowStart: string; windowEnd: string },
+  idempotencyKey: string,
+  token: string
+): Promise<{ jobId: string; connectionId: string; status: string; progress: number; windowStart: string; windowEnd: string }> {
+  return api(`/api/v2/connections/${encodeURIComponent(connectionId)}/backfill`, {
+    method: "POST",
+    body: JSON.stringify(body),
+    idempotencyKey,
+    token
+  });
+}
+
+export async function fetchConnectionBackfillProgress(
+  connectionId: string,
+  jobId: string,
+  token: string
+): Promise<{ jobId: string; connectionId: string; state: string; progress: number; summary: Record<string, unknown>; errorCode: string | null }> {
+  return api(`/api/v2/connections/${encodeURIComponent(connectionId)}/backfill/${encodeURIComponent(jobId)}`, { token });
+}
+
+export async function rotateConnectionCredentials(
+  connectionId: string,
+  reason: string,
+  idempotencyKey: string,
+  token: string
+): Promise<{ connectionId: string; keyId: string; keyFingerprint: string; rotatedAt: string; newCredential: string }> {
+  return api(`/api/v2/connections/${encodeURIComponent(connectionId)}/rotate-credentials`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+    idempotencyKey,
+    token
+  });
+}
+
+export async function exportHazardRegisterCsv(token: string): Promise<string> {
+  const res = await fetch(`${BACKEND_URL}/api/v2/hazards/export.csv`, {
+    method: "GET",
+    credentials: "include",
+    headers: token ? { Authorization: `Bearer ${token}` } : {}
+  });
+  if (!res.ok) throw new Error(`Hazard export failed (${res.status})`);
+  return res.text();
+}
+
+export async function fetchLifecycleRightsRequests(
+  token: string
+): Promise<Array<{ id: string; status: string; deletedCount: number; heldExceptions: number; requestedAt: string; completedAt: string | null }>> {
+  return api("/api/v2/lifecycle/rights-requests", { token });
+}
+
+export async function exportAiChangeAssessmentReport(
+  assessmentId: string,
+  token: string
+): Promise<Record<string, unknown>> {
+  return api(`/api/v2/ai-changes/${encodeURIComponent(assessmentId)}/export`, { token });
+}
+
+export interface MetricDefinitionView {
+  id: string;
+  tenantId: string;
+  metricId: string;
+  version: number;
+  name: string;
+  description: string;
+  unit: string;
+  minContributors: number;
+  minWindowDays: number;
+  status: "DRAFT" | "APPROVED";
+  definitionHash: string;
+  createdBy: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  createdAt: string;
+}
+
+export async function fetchGovernedMetricDefinitions(token: string): Promise<MetricDefinitionView[]> {
+  return api<MetricDefinitionView[]>("/api/v2/metrics/definitions", { token });
+}
+
+export async function createMetricDefinitionDraft(
+  body: { metricId: string; name: string; description: string; unit: string; minContributors?: number; minWindowDays?: number },
+  token: string
+): Promise<MetricDefinitionView> {
+  return api<MetricDefinitionView>("/api/v2/metrics/definitions", {
+    method: "POST",
+    body: JSON.stringify(body),
+    token
+  });
+}
+
+export async function approveMetricDefinition(id: string, token: string): Promise<MetricDefinitionView> {
+  return api<MetricDefinitionView>(`/api/v2/metrics/definitions/${encodeURIComponent(id)}/approve`, {
+    method: "POST",
+    body: JSON.stringify({}),
+    token
+  });
+}

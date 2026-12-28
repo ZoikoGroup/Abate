@@ -14,6 +14,7 @@ import assert from "node:assert";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { setFeatureFlag } from "../src/domains/performance";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
 import { seedTwoTenants } from "../src/fixtures/seed";
 import { expressCall } from "./simulate-30d-http";
@@ -143,10 +144,7 @@ export async function runIndependentChallenge(
       const ctrlAId = GOLDEN_01.approvedControl.interventionId;
       const relAId = "00000000-0000-4000-a003-000000000001";
 
-      await expressCall("POST", "/api/v2/flags", {
-        token: tokA,
-        body: { flag: "ai_change_assessment", enabled: true }
-      });
+      await withTenant(tenantAId, (tx) => setFeatureFlag(tx, "ai_change_assessment", true, "platform-admin-seed", tenantAId));
       const aiRes = await expressCall("POST", "/api/v2/ai-changes", {
         token: tokA,
         body: {
@@ -165,11 +163,8 @@ export async function runIndependentChallenge(
       assert.strictEqual(aiRes.status, 201);
       const aiAssessmentId = aiRes.body.assessment.id as string;
 
-      // Enable Plane B flag so Tenant A can seed a Plane B outcome evaluation ID for isolation probing
-      await expressCall("POST", "/api/v2/flags", {
-        token: tokA,
-        body: { flag: "outcomes_plane_b", enabled: true }
-      });
+      // Enable Plane B flag via platform authority so Tenant A can seed a Plane B outcome evaluation ID for isolation probing
+      await withTenant(tenantAId, (tx) => setFeatureFlag(tx, "outcomes_plane_b", true, "platform-admin-seed", tenantAId));
 
       const evalRes = await expressCall("POST", "/api/v2/outcomes/evaluations", {
         token: tokA,
@@ -657,12 +652,13 @@ export async function runIndependentChallenge(
       const beforeHaz = await expressCall("GET", `/api/v2/hazards/${hazId}`, { token: tokA });
       assert.strictEqual(beforeHaz.status, 200);
 
-      // Enable outcomes_plane_b and inject prohibited Plane A claim
-      const flagRes = await expressCall("POST", "/api/v2/flags", {
+      // Confirm tenant self-enable of outcomes_plane_b is refused (403 FORBIDDEN; requires platform four-eyes)
+      const selfEnableRes = await expressCall("POST", "/api/v2/flags", {
         token: tokA,
         body: { flag: "outcomes_plane_b", enabled: true }
       });
-      assert.strictEqual(flagRes.status, 200);
+      assert.strictEqual(selfEnableRes.status, 403, "Tenant user must not self-enable outcomes_plane_b");
+      await withTenant(tenantAId, (tx) => setFeatureFlag(tx, "outcomes_plane_b", true, "platform-admin-seed", tenantAId));
 
       const badEval = await expressCall("POST", "/api/v2/outcomes/evaluations", {
         token: tokA,

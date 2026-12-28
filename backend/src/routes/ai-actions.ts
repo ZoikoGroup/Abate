@@ -397,8 +397,7 @@ export function registerAiActionRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-      authorize(actor, "action.dispatch", { tenantId: who.tenantId }, who.purpose);
-      const out = await reconcileUnknownOutcome(who.tenantId, String(req.params.id));
+      const out = await reconcileUnknownOutcome(who.tenantId, String(req.params.id), { actor, purpose: who.purpose });
       res.status(200).json(out);
     } catch (err) {
       toErrorResponse(err, res);

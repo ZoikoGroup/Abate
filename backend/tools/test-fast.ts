@@ -1066,6 +1066,353 @@ async function runTests() {
     }
   });
 
+  await it("Review 1(a): safePinnedHttpRequest pins vetted IP (preserving Host) and blocks IPv6, IPv4-mapped hex/dotted, NAT64, and metadata IPs", async () => {
+    const http = await import("node:http");
+    const { isPrivateOrReservedIp, safePinnedHttpRequest } = await import("../src/platform/ssrf.js");
+
+    // Exhaustive IPv4/IPv6/IPv4-mapped/NAT64/metadata block checks
+    for (const badIp of [
+      "169.254.169.254",
+      "127.0.0.1",
+      "10.0.0.5",
+      "::1",
+      "::",
+      "fe80::1",
+      "fc00::1",
+      "fd00:ec2::254",
+      "::ffff:169.254.169.254",
+      "::ffff:127.0.0.1",
+      "::ffff:a9fe:a9fe",
+      "::ffff:7f00:1",
+      "0:0:0:0:0:ffff:169.254.169.254",
+      "64:ff9b::a9fe:a9fe"
+    ]) {
+      assert.strictEqual(isPrivateOrReservedIp(badIp), true, `Must classify '${badIp}' as private/reserved`);
+    }
+    assert.strictEqual(isPrivateOrReservedIp("93.184.216.34"), false);
+    assert.strictEqual(isPrivateOrReservedIp("2606:2800:220:1:248:1893:25c8:1946"), false);
+
+    // Live local socket proof: custom dnsLookup pins 127.0.0.1 (in dev mode allowLocalInDev=true) while preserving Host header
+    let observedHost = "";
+    const srv = http.createServer((req, res) => {
+      observedHost = String(req.headers.host || "");
+      if (req.url === "/redirect") {
+        res.writeHead(302, { Location: "http://169.254.169.254/" });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+    const port = (srv.address() as any).port;
+    try {
+      const okRes = await safePinnedHttpRequest(`http://pinned-api.example:${port}/ok`, {
+        allowLocalInDev: true,
+        dnsLookup: async () => [{ address: "127.0.0.1" }]
+      });
+      assert.strictEqual(okRes.status, 200);
+      assert.strictEqual(okRes.pinnedIp, "127.0.0.1");
+      assert.strictEqual(observedHost, `pinned-api.example:${port}`, "Host header must remain the original hostname");
+
+      // Redirect must be refused fail-closed
+      await assert.rejects(
+        () => safePinnedHttpRequest(`http://pinned-api.example:${port}/redirect`, {
+          allowLocalInDev: true,
+          dnsLookup: async () => [{ address: "127.0.0.1" }]
+        }),
+        (err: any) => err?.code === "FORBIDDEN" && /redirect/i.test(String(err?.message))
+      );
+
+      // DNS returning IPv4-mapped metadata IPv6 must be refused even in dev mode
+      await assert.rejects(
+        () => safePinnedHttpRequest(`https://evil.example/v1`, {
+          allowLocalInDev: false,
+          dnsLookup: async () => [{ address: "::ffff:a9fe:a9fe" }]
+        }),
+        (err: any) => err?.code === "FORBIDDEN"
+      );
+    } finally {
+      srv.close();
+    }
+  });
+
+  await it("Review 1(c): Pseudonyms carry key version, isolate across tenants, and match pre-change unversioned fixtures", async () => {
+    const {
+      deriveTenantPseudonymKey,
+      derivePseudonym,
+      deriveLegacyUnversionedPseudonym,
+      deriveAllPseudonymsForSubject,
+      parsePseudonymVersion
+    } = await import("../src/domains/work/pseudonym.js");
+    const master = "master-pseudonym-secret-minimum-32-chars!!";
+    const rotated = "rotated-master-secret-minimum-32-chars!!";
+    const keyA_v1 = deriveTenantPseudonymKey(master, GOLDEN_01.tenantA.id, "v1");
+    const keyB_v1 = deriveTenantPseudonymKey(master, GOLDEN_01.tenantB.id, "v1");
+    const keyA_v2 = deriveTenantPseudonymKey(rotated, GOLDEN_01.tenantA.id, "v2");
+
+    const psnA_v1 = derivePseudonym(keyA_v1, "emp-shared-person@corp.example", "v1");
+    const psnA_legacy = deriveLegacyUnversionedPseudonym(keyA_v1, "emp-shared-person@corp.example");
+    const psnB_v1 = derivePseudonym(keyB_v1, "emp-shared-person@corp.example", "v1");
+    const psnA_v2 = derivePseudonym(keyA_v2, "emp-shared-person@corp.example", "v2");
+
+    assert.notStrictEqual(psnA_v1, psnB_v1, "Same subject in two tenants must produce distinct pseudonyms");
+    assert.notStrictEqual(psnA_v1, psnA_v2, "Rotated key version must produce a distinct versioned pseudonym");
+    assert.strictEqual(parsePseudonymVersion(psnA_v1)?.version, "v1");
+    assert.strictEqual(parsePseudonymVersion(psnA_v1)?.legacyUnversioned, false);
+    assert.strictEqual(parsePseudonymVersion(psnA_v2)?.version, "v2");
+    assert.strictEqual(parsePseudonymVersion(psnA_legacy)?.version, "v1", "Pre-change unversioned pseudonym must be read as v1");
+    assert.strictEqual(parsePseudonymVersion(psnA_legacy)?.legacyUnversioned, true);
+
+    // Pre-change unversioned fixture must match both before and after rotating to v2
+    const allV1 = deriveAllPseudonymsForSubject({ pseudonymSecret: master, pseudonymKeyVersion: "v1" }, GOLDEN_01.tenantA.id, "emp-shared-person@corp.example");
+    assert.ok(allV1.includes(psnA_v1) && allV1.includes(psnA_legacy), "v1 lookup must include pre-change unversioned pseudonym");
+
+    const allV2 = deriveAllPseudonymsForSubject(
+      { pseudonymSecret: rotated, pseudonymKeyVersion: "v2", pseudonymSecretPrevious: master, pseudonymKeyVersionPrevious: "v1" },
+      GOLDEN_01.tenantA.id,
+      "emp-shared-person@corp.example"
+    );
+    assert.ok(allV2.includes(psnA_v2) && allV2.includes(psnA_v1) && allV2.includes(psnA_legacy), "Rotated v2 lookup must match v2, v1, and pre-change unversioned pseudonym");
+  });
+
+  await it("Review 1(d): Configurable OIDC MFA amr/acr rules accept Entra, Okta, and Auth0 token shapes", async () => {
+    const { hasOidcMfaClaim } = await import("../src/platform/oidc.js");
+    // Entra ID with ngcmfa via OIDC_MFA_AMR_VALUES
+    const entraCfg = buildConfig({ OIDC_MFA_AMR_VALUES: "mfa,ngcmfa,hwk" });
+    assert.strictEqual(hasOidcMfaClaim({ amr: ["pwd", "ngcmfa"] }, entraCfg), true);
+    assert.strictEqual(hasOidcMfaClaim({ amr: ["pwd"] }, entraCfg), false);
+
+    // Okta with custom loa:2fa via OIDC_MFA_ACR_VALUES + OIDC_MFA_REQUIRE_ACR=1
+    const oktaCfg = buildConfig({ OIDC_MFA_ACR_VALUES: "loa:2fa,aal2", OIDC_MFA_REQUIRE_ACR: "1" });
+    assert.strictEqual(hasOidcMfaClaim({ amr: ["pwd", "otp"], acr: "urn:okta:loa:2fa:any" }, oktaCfg), true);
+    assert.strictEqual(hasOidcMfaClaim({ amr: ["mfa"], acr: "urn:okta:loa:1fa:pwd" }, oktaCfg), false, "OIDC_MFA_REQUIRE_ACR=1 must require acr match");
+
+    // Auth0 standard mfa claim
+    const defaultCfg = buildConfig({});
+    assert.strictEqual(hasOidcMfaClaim({ amr: ["mfa"] }, defaultCfg), true);
+  });
+
+  await it("Review 1(e): CSV escaping protects text formulas while leaving numeric and negative numbers untouched", async () => {
+    const { escapeCsvCell } = await import("../src/routes/helpers.js");
+    assert.strictEqual(escapeCsvCell(-12.5), "-12.5", "Negative numbers must not be escaped as formulas");
+    assert.strictEqual(escapeCsvCell(0), "0");
+    assert.strictEqual(escapeCsvCell("-42.3"), `"-42.3"`, "Negative numeric string must not be prefixed with apostrophe");
+    assert.strictEqual(escapeCsvCell("=CMD|' /C calc'!A0"), `"'=CMD|' /C calc'!A0"`);
+    assert.strictEqual(escapeCsvCell("+SUM(1,2)"), `"'+SUM(1,2)"`);
+    assert.strictEqual(escapeCsvCell("-HYPERLINK(1)"), `"'-HYPERLINK(1)"`);
+    assert.strictEqual(escapeCsvCell("@A1"), `"'@A1"`);
+  });
+
+  await it("Phase 8-9: Email webhook rejects stale timestamps (401) and replayed events (409) across workers/restarts", async () => {
+    const express = (await import("express")).default;
+    const http = await import("node:http");
+    const {
+      registerEmailWebhookRoutes,
+      clearEmailWebhookReplayCache,
+      claimEmailWebhookReplayKey
+    } = await import("../src/routes/webhooks-email.js");
+    const { canonicalJson } = await import("../src/platform/canonical.js");
+    clearEmailWebhookReplayCache();
+
+    // 0. DB-backed replay claim survives simulated process restart / second worker
+    const dbReplayStore = new Set<string>();
+    const fakeDbTx = {
+      q: async (sql: string, params?: any[]) => {
+        if (sql.includes("INSERT INTO email_webhook_replay")) {
+          const key = String(params?.[0] || "");
+          if (dbReplayStore.has(key)) return { rowCount: 0 };
+          dbReplayStore.add(key);
+          return { rowCount: 1 };
+        }
+        return { rowCount: 0 };
+      }
+    };
+    assert.strictEqual(await claimEmailWebhookReplayKey("rk-shared-1", "evt-db-1", fakeDbTx), true);
+    clearEmailWebhookReplayCache(); // Simulate process restart / different worker replica
+    assert.strictEqual(await claimEmailWebhookReplayKey("rk-shared-1", "evt-db-1", fakeDbTx), false, "DB-backed replay table must reject duplicates across restarts/workers");
+
+    const app = express();
+    app.use(express.json());
+    registerEmailWebhookRoutes(app);
+
+    const srv = http.createServer(app);
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+    const port = (srv.address() as any).port;
+    const secret = "abate-local-email-webhook-secret";
+    const postEvent = async (bodyObj: Record<string, unknown>, headers: Record<string, string>) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/v2/webhooks/email-events`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(bodyObj)
+      });
+      return { status: res.status, json: await res.json() };
+    };
+
+    try {
+      const payload = {
+        eventId: "evt-replay-test-1",
+        eventType: "BOUNCED",
+        providerMessageId: "msg-replay-test-1",
+        bounceReason: "550 User unknown"
+      };
+      const sig = signEmailWebhookPayload(canonicalJson(payload), secret);
+      const nowSec = Math.floor(Date.now() / 1000);
+
+      // 1. Stale timestamp (> 300s skew) on bounce webhook must be rejected with 401
+      const stale = await postEvent(payload, {
+        "x-email-webhook-signature": sig,
+        "x-email-webhook-timestamp": String(nowSec - 600)
+      });
+      assert.strictEqual(stale.status, 401, "Stale bounce webhook timestamp must be rejected");
+
+      // 2. Fresh timestamp + valid signature must succeed with 200
+      const first = await postEvent(payload, {
+        "x-email-webhook-signature": sig,
+        "x-email-webhook-timestamp": String(nowSec)
+      });
+      assert.strictEqual(first.status, 200, "Fresh signed bounce webhook must succeed");
+
+      // 3. Exact replay of the same eventId + signature must be rejected with 409 CONFLICT
+      const replay = await postEvent(payload, {
+        "x-email-webhook-signature": sig,
+        "x-email-webhook-timestamp": String(nowSec)
+      });
+      assert.strictEqual(replay.status, 409, "Replayed bounce webhook must be rejected with 409");
+    } finally {
+      srv.close();
+      clearEmailWebhookReplayCache();
+    }
+  });
+
+  await it("Order B (Phases 2 & 4): Async backfill job with progress, credential rotation, and approval expiry reminders", async () => {
+    const { seedTwoTenants } = await import("../src/fixtures/seed.js");
+    const { createDevToken, authenticate, resolveActor } = await import("../src/domains/tenant/auth.js");
+    const {
+      startConnectionBackfill,
+      getConnectionBackfillProgress,
+      rotateConnectionCredentials
+    } = await import("../src/domains/ingest/connections.js");
+    const { emitControlApprovalReminder } = await import("../src/domains/notifications/index.js");
+
+    await seedTwoTenants({ persistToPostgres: false });
+    const tenantA = GOLDEN_01.tenantA.id;
+    const connA = "00000000-0000-4000-a004-000000000001";
+    const tokenA = createDevToken({
+      tenantId: tenantA,
+      subject: "auth0|user-tenant-a-risk-owner",
+      role: "RISK_OWNER",
+      purpose: "WORKPLACE_RISK_ASSESSMENT"
+    });
+    const whoA = await authenticate(`Bearer ${tokenA}`);
+    const actorA = await resolveActor(tenantA, whoA.subject);
+
+    // 1. Backfill rejects inverted window
+    await assert.rejects(
+      () => startConnectionBackfill({
+        who: whoA,
+        actor: actorA,
+        connectionId: connA,
+        windowStart: "2026-03-10T00:00:00Z",
+        windowEnd: "2026-03-01T00:00:00Z"
+      }),
+      (e: any) => e?.code === "VALIDATION"
+    );
+
+    // 2. Backfill schedules tracked async_job and reports progress
+    const bf = await startConnectionBackfill({
+      who: whoA,
+      actor: actorA,
+      connectionId: connA,
+      windowStart: "2026-01-01T00:00:00Z",
+      windowEnd: "2026-01-31T00:00:00Z",
+      idempotencyKey: "bf-test-1"
+    });
+    const bfBody = bf.body as any;
+    assert.ok(bfBody.jobId && bfBody.status === "QUEUED" && bfBody.progress === 0);
+    const prog = await getConnectionBackfillProgress({
+      who: whoA,
+      actor: actorA,
+      connectionId: connA,
+      jobId: bfBody.jobId
+    });
+    assert.strictEqual(prog.state, "QUEUED");
+    assert.strictEqual(prog.progress, 0);
+
+    // 3. Connector credential rotation emits fresh key + fingerprint without leaking raw secret
+    const rot = await rotateConnectionCredentials({
+      who: whoA,
+      actor: actorA,
+      connectionId: connA,
+      reason: "quarterly_rotation",
+      idempotencyKey: "rot-test-1"
+    });
+    const rotBody = rot.body as any;
+    assert.ok(String(rotBody.newCredential).startsWith("abate_conn_"));
+    assert.strictEqual(String(rotBody.keyFingerprint).length, 16);
+
+    // 4. Approval expiry reminder carries IDs & link only (zero PII / contributor counts)
+    resetMemoryNotifications();
+    const sent = await emitControlApprovalReminder({
+      tenantId: tenantA,
+      controlId: "00000000-0000-4000-a005-000000000011",
+      version: 2,
+      reviewDate: "2027-01-15",
+      reason: "APPROVAL_EXPIRING",
+      fallbackPrincipalId: actorA.principalId
+    });
+    assert.ok(sent >= 1, "emitControlApprovalReminder must emit reminder notification");
+    const notifList = await listNotifications(tenantA, actorA.principalId);
+    assert.ok(notifList.items.some((n) => n.actionPath?.includes("/app/risk-assurance?control=")));
+  });
+
+  await it("Order B (Phase 3): Metric definition DRAFT -> APPROVED workflow is immutable after approval and enforces floor/window", async () => {
+    const {
+      resetMemoryMetricDefinitions,
+      listMetricDefinitions,
+      createMetricDefinitionDraft,
+      approveMetricDefinition
+    } = await import("../src/domains/privacy/metric-definitions.js");
+    resetMemoryMetricDefinitions();
+    const tenantA = GOLDEN_01.tenantA.id;
+
+    // Cannot lower contributor floor (< 10) or window (< 28d)
+    assert.throws(
+      () => createMetricDefinitionDraft({
+        tenantId: tenantA,
+        actorId: "actor-1",
+        metricId: "AFTER_HOURS_DENSITY",
+        name: "After-Hours Density",
+        description: "Cohort share of late-evening work intervals.",
+        unit: "PERCENT",
+        minContributors: 5
+      }),
+      (e: any) => e?.code === "VALIDATION"
+    );
+
+    const draft = createMetricDefinitionDraft({
+      tenantId: tenantA,
+      actorId: "actor-1",
+      metricId: "BOUNDARY_INTRUSION_SHARE",
+      name: "Boundary Intrusion Share v2",
+      description: "Revised cohort boundary intrusion definition with explicit weekend rest rules.",
+      unit: "PERCENT"
+    });
+    assert.strictEqual(draft.status, "DRAFT");
+    assert.strictEqual(draft.version, 2);
+
+    const approved = approveMetricDefinition({ tenantId: tenantA, definitionId: draft.id, approverId: "approver-1" });
+    assert.strictEqual(approved.status, "APPROVED");
+    assert.strictEqual(approved.approvedBy, "approver-1");
+
+    // Immutable after approval: re-approving must fail with 409 CONFLICT
+    assert.throws(
+      () => approveMetricDefinition({ tenantId: tenantA, definitionId: draft.id, approverId: "approver-2" }),
+      (e: any) => e?.code === "CONFLICT"
+    );
+    assert.ok(listMetricDefinitions(tenantA).length >= 2);
+  });
+
   console.log(`\x1b[32m[SUCCESS] ${passed} fast unit and policy tests passed.\x1b[0m`);
 }
 

@@ -33,14 +33,19 @@ function renderReleaseForModel(r: ReleaseView & { status: "RELEASED" }): string 
   ].join("\n");
 }
 
-export async function retrieveContext(actor: Actor, refs: ContextRef[], tx?: Tx): Promise<ContextItem[]> {
+export async function retrieveContext(
+  actor: Actor,
+  refs: ContextRef[],
+  tx?: Tx,
+  expectedPlane?: "A" | "B"
+): Promise<ContextItem[]> {
   const items: ContextItem[] = [];
 
   for (const r of refs) {
     if (r.type === "RELEASE") {
       try {
         // Reuse the caller's transaction when there is one: a second checkout while holding the first starves the pool
-        const v = tx ? await getReleaseTx(tx, r.id) : await getRelease(actor, r.id);
+        const v = tx ? await getReleaseTx(tx, r.id, expectedPlane) : await getRelease(actor, r.id, expectedPlane);
         // The one read path from Phase 3: suppressed, stale, or unavailable means model NEVER sees a value
         if (v.status !== "RELEASED") {
           continue;

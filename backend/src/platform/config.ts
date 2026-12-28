@@ -37,6 +37,9 @@ export interface AppConfig {
   authSecret: string;
   actionGrantSecret: string;
   pseudonymSecret: string;
+  pseudonymKeyVersion: string;
+  pseudonymSecretPrevious: string;
+  pseudonymKeyVersionPrevious: string;
   supportAuthSecret: string;
   fixedClock: string;
   disableDevToken: boolean;
@@ -50,6 +53,9 @@ export interface AppConfig {
   oidcTenantClaim: string;
   oidcRoleClaim: string;
   oidcMfaPolicy: "admins" | "all";
+  oidcMfaAmrValues: string[];
+  oidcMfaAcrValues: string[];
+  oidcMfaRequireAcr: boolean;
   postLogoutRedirectAllowlist: string[];
   sessionIdleTimeoutSeconds: number;
   sessionAbsoluteTimeoutSeconds: number;
@@ -201,6 +207,9 @@ export function buildConfig(inputEnv: NodeJS.ProcessEnv): AppConfig {
     // the login key neither re-identifies pseudonyms nor breaks erasure/dedupe. Falls back to AUTH_SECRET only in
     // local/test so seeded data keeps resolving; staging/production must set it (see validateRuntimeConfig).
     pseudonymSecret: env.PSEUDONYM_SECRET || env.AUTH_SECRET || DEV_DEFAULTS.authSecret,
+    pseudonymKeyVersion: (env.PSEUDONYM_KEY_VERSION || "v1").trim() || "v1",
+    pseudonymSecretPrevious: (env.PSEUDONYM_SECRET_PREVIOUS || "").trim(),
+    pseudonymKeyVersionPrevious: (env.PSEUDONYM_KEY_VERSION_PREVIOUS || "").trim(),
     actionGrantSecret: env.ACTION_GRANT_SECRET || DEV_DEFAULTS.actionGrantSecret,
     supportAuthSecret: env.SUPPORT_AUTH_SECRET || DEV_DEFAULTS.supportAuthSecret,
     fixedClock: env.FIXED_CLOCK || DEV_DEFAULTS.fixedClock,
@@ -218,6 +227,15 @@ export function buildConfig(inputEnv: NodeJS.ProcessEnv): AppConfig {
     oidcTenantClaim: env.OIDC_TENANT_CLAIM || "tenant_id",
     oidcRoleClaim: env.OIDC_ROLE_CLAIM || "role",
     oidcMfaPolicy: (env.OIDC_MFA_POLICY || "").toLowerCase() === "all" ? "all" : "admins",
+    oidcMfaAmrValues: (env.OIDC_MFA_AMR_VALUES || "mfa,hwk,otp,totp,sms,swk,webauthn,fido")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+    oidcMfaAcrValues: (env.OIDC_MFA_ACR_VALUES || "mfa,aal2,aal3,phr")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+    oidcMfaRequireAcr: env.OIDC_MFA_REQUIRE_ACR === "1" || env.OIDC_MFA_REQUIRE_ACR === "true",
     postLogoutRedirectAllowlist: (env.POST_LOGOUT_REDIRECT_ALLOWLIST || "")
       .split(",")
       .map((s) => s.trim())

@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import { expressCall } from "./simulate-30d-http";
 import { app } from "../src/index";
+import { setFeatureFlag } from "../src/domains/performance";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
 import { seedTwoTenants } from "../src/fixtures/seed";
 import { checkPgHealth, withPublicIntake, withPlatformAdmin, withTenant } from "../src/platform/db/with-tenant";
@@ -63,10 +64,7 @@ async function main() {
     assert.strictEqual(authA.status, 200);
     const tokenA = authA.body.token;
 
-    await expressCall("POST", "/api/v2/flags", {
-      token: tokenA,
-      body: { flag: "outcomes_plane_b", enabled: true }
-    });
+    await withTenant(GOLDEN_01.tenantA.id, (tx) => setFeatureFlag(tx, "outcomes_plane_b", true, "platform-admin-test", GOLDEN_01.tenantA.id));
 
     const outcomeKey = `OUTCOME_REAL_UUID_${uniq.toUpperCase()}`;
     const defRes = await expressCall("POST", "/api/v2/outcomes/definitions", {

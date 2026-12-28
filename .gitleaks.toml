@@ -1,0 +1,21 @@
+title = "Zoiko Abate Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow synthetic test fixtures, local dev compose files, and example secret templates (never real credentials)."
+paths = [
+  '''^ops/pilot-secrets\.example\.json$''',
+  '''^docker-compose\.yml$''',
+  '''^infra/docker-compose\.staging\.yml$''',
+  '''^\.github/workflows/ci\.yml$''',
+  '''^backend/db/init/01-roles\.sql$''',
+  '''^backend/src/fixtures/''',
+  '''^backend/tools/''',
+  '''^tests/''',
+  '''^frontend/tests/''',
+  '''^docs/''',
+  '''^evidence/''',
+  '''package-lock\.json$'''
+]

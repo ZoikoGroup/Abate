@@ -388,6 +388,34 @@ export function registerLifecycleRoutes(app: Express): void {
     }
   });
 
+  // Subject Rights Request History (GDPR Art 17 Erasure receipts; zero raw subject identifiers)
+  app.get("/api/v2/lifecycle/rights-requests", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "retention.read", { tenantId: who.tenantId }, who.purpose);
+      const rows = await withTenant(who.tenantId, async (tx) => {
+        const qRes = await tx.q(
+          `SELECT id, status, deleted_count, held_exceptions, requested_at, completed_at
+           FROM rights_request
+           ORDER BY requested_at DESC
+           LIMIT 200`
+        );
+        return (qRes.rows || []).map((r: any) => ({
+          id: String(r.id),
+          status: String(r.status),
+          deletedCount: Number(r.deleted_count ?? 0),
+          heldExceptions: Number(r.held_exceptions ?? 0),
+          requestedAt: r.requested_at,
+          completedAt: r.completed_at ?? null
+        }));
+      });
+      res.status(200).json(rows);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
   // Subject Rights Request (GDPR Art 17 Erasure)
   app.post("/api/v2/lifecycle/rights-requests", async (req: Request, res: Response) => {
     try {

@@ -158,6 +158,43 @@ async function main() {
     }
   });
 
+  await check("Membership-backed org cohort (no customCohortMembers) resolves principal.external_subject on live Postgres", async () => {
+    const orgId = await withTenant(tenantA, async (tx) =>
+      String((await tx.q("SELECT id FROM organization WHERE tenant_id = $1 ORDER BY id LIMIT 1", [tenantA])).rows[0].id)
+    );
+    const principals = await withTenant(tenantA, async (tx) =>
+      (await tx.q(
+        `SELECT DISTINCT p.external_subject
+         FROM effective_membership m
+         JOIN principal p ON p.id = m.principal_id
+         WHERE m.tenant_id = $1 AND m.organization_id = $2`,
+        [tenantA, orgId]
+      )).rows.map((r: any) => String(r.external_subject))
+    );
+    assert.ok(principals.length >= 10, `expected >= 10 seeded org members, got ${principals.length}`);
+    await load(principals.map((sub) => shift(sub, "2025-08-05", "20:00", "21:00")));
+    const res = await call("POST", "/releases/query", {
+      query: { metricId: "BOUNDARY_INTRUSION_SHARE", cohortRef: `org:${orgId}`, ...window("08") }
+    });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.status, "RELEASED");
+    assert.strictEqual(res.body.value, 100, "Membership-backed org query must compute 100% from ingested external_subject facts");
+
+    // Verify CSV channel parity: includes Limits & Assurance Label, zero contributor counts
+    const csvRes = await fetch(`${base}/releases/${res.body.releaseId}/export.csv`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.strictEqual(csvRes.status, 200);
+    const csvText = await csvRes.text();
+    assert.ok(csvText.includes("Limits,Assurance Label"), "CSV export must include Limits and Assurance Label columns");
+    assert.ok(!/contributor_count/i.test(csvText), "CSV export must never expose contributor_count");
+  });
+
+  await check("Metric recalculation rejects unknown metric IDs", async () => {
+    const bad = await call("POST", "/metrics/UNKNOWN_METRIC/recalculate", {});
+    assert.strictEqual(bad.status, 400);
+  });
+
   server.close();
   if (failed > 0) {
     console.error(`\n${failed} release gate checks FAILED (${passed} passed).`);

@@ -636,6 +636,92 @@ async function main() {
     }
   );
 
+  // --------------------------------------------------------------------------
+  // TEST 10: Membership-Backed Cohort Resolves principal.external_subject
+  // --------------------------------------------------------------------------
+  await runTest(
+    "Membership-Backed Cohort: org:<uuid> without customCohortMembers resolves principal.external_subject and measures ingested work facts",
+    async () => {
+      const who = {
+        tenantId: tenantAId,
+        subject: "auth0|user-tenant-a-risk-owner",
+        purpose: GOLDEN_01.tenantA.defaultPurpose,
+        role: "RISK_OWNER"
+      };
+      const actor = await resolveActor(tenantAId, who.subject);
+      const conn = await registerConnection({
+        who,
+        actor,
+        input: {
+          source: "ZoikoTime",
+          contractId: "00000000-0000-4000-a005-000000000001",
+          expectedCadenceSeconds: 3600
+        },
+        idempotencyKey: `recon-org-conn-${crypto.randomUUID()}`
+      });
+
+      const run = crypto.randomUUID().slice(0, 8);
+      // Seeded org 00000000-0000-4000-a001-000000000001 has 16 principals:
+      // auth0|user-tenant-a-risk-owner and auth0|user-tenant-a-member-002..016
+      const seededSubjects = [
+        "auth0|user-tenant-a-risk-owner",
+        ...Array.from({ length: 15 }, (_, i) => `auth0|user-tenant-a-member-${String(i + 2).padStart(3, "0")}`)
+      ];
+      // Ingest 100% outside-schedule work for all 16 seeded principals in Feb 2026 (distinct window)
+      const febStart = "2026-01-15T00:00:00Z";
+      const febEnd = "2026-02-15T00:00:00Z";
+      const batchKey = `recon-org-batch-${crypto.randomUUID()}`;
+      const ingest = await ingestBatch({
+        who,
+        actor,
+        batch: {
+          connectionId: conn.body.id,
+          batchId: batchKey,
+          items: seededSubjects.map((sub, idx) => ({
+            recordId: `org-ext-${run}-${idx}`,
+            revision: 1,
+            subjectRef: sub,
+            startUtc: "2026-01-20T20:00:00Z",
+            endUtc: "2026-01-20T21:00:00Z",
+            workTz: "UTC",
+            kind: "WORK" as const
+          }))
+        },
+        idempotencyKey: batchKey
+      });
+      assert.strictEqual(ingest.body.accepted, 16);
+
+      // Query WITHOUT customCohortMembers (staging/production path)
+      const orgRes = await compileRelease(tenantAId, {
+        metricId: "BOUNDARY_INTRUSION_SHARE",
+        metricVersion: 1,
+        cohortRef: "org:00000000-0000-4000-a001-000000000001",
+        periodStart: febStart,
+        periodEnd: febEnd,
+        releaseClass: "CLASS_B"
+      });
+      assert.strictEqual(orgRes.status, "RELEASED");
+      await withTenant(tenantAId, async (tx) => {
+        const row = (await tx.q("SELECT value FROM released_artifact WHERE release_id = $1", [orgRes.releaseId])).rows[0];
+        assert.strictEqual(
+          Number(row.value),
+          100,
+          "Membership-backed org cohort must resolve principal.external_subject and compute 100% outside-schedule share (not 25% golden fallback)"
+        );
+      });
+
+      // Review 1(b): Prove raw external_subject values NEVER reach logs, disclosure_ledger, or release responses
+      const canarySubject = "auth0|user-tenant-a-member-002";
+      await withReleaseCompiler(tenantAId, async (tx) => {
+        const ledger = (await tx.q("SELECT cohort_members, contributor_set, cohort_set_hash FROM disclosure_ledger WHERE tenant_id = $1", [tenantAId])).rows;
+        const serializedLedger = JSON.stringify(ledger);
+        assert.ok(!serializedLedger.includes(canarySubject), "Raw external_subject MUST NEVER appear in disclosure_ledger");
+        const artifacts = (await tx.q("SELECT * FROM released_artifact WHERE release_id = $1", [orgRes.releaseId])).rows;
+        assert.ok(!JSON.stringify(artifacts).includes(canarySubject), "Raw external_subject MUST NEVER appear in released_artifact");
+      });
+    }
+  );
+
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);
   console.log(`\n\x1b[32m[SUCCESS] All ${passed}/${total} Reconstruction Attack Lab tests PASSED.\x1b[0m\n`);
 }

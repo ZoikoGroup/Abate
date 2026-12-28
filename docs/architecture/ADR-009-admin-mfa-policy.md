@@ -11,9 +11,10 @@ If a customer's OIDC Identity Provider (IdP) does not emit an accepted MFA claim
 
 ## Decision: Accepted OIDC MFA Claims (`hasOidcMfaClaim` in `backend/src/platform/oidc.ts`)
 1. **Claim Extraction:** During OIDC JWT verification (`POST /api/v2/auth/oidc/exchange` or asymmetric Bearer JWT authentication), Abate computes `mfaVerified = hasOidcMfaClaim(claims)` and binds `mfa: boolean` into the signed HttpOnly `abate_session` cookie (and verifies it on every refresh).
-2. **Accepted Claim Values (RFC 8176 + NIST 800-63B):**
-   - `amr` (Authentication Methods References array, case-insensitive): `mfa`, `hwk`, `otp`, `totp`, `sms`, `swk`, `webauthn`, `fido`
-   - `acr` (Authentication Context Class Reference string, case-insensitive substring): `mfa`, `aal2`, `aal3`, `phr` (phishing-resistant)
+2. **Configurable Accepted Claim Values (RFC 8176 + NIST 800-63B):**
+   - `OIDC_MFA_AMR_VALUES` (comma-separated, case-insensitive; default `mfa,hwk,otp,totp,sms,swk,webauthn,fido`) — matched against the JWT `amr` array. Both tenant admins (`oidc.ts`) and platform operators (`support-auth.ts`) share this single `hasOidcMfaClaim(claims, cfg)` check.
+   - `OIDC_MFA_ACR_VALUES` (comma-separated substring list, case-insensitive; default `mfa,aal2,aal3,phr`) — matched against the JWT `acr` string (e.g., add `loa:2fa` for Okta or `ngcmfa` to `OIDC_MFA_AMR_VALUES` for Entra ID).
+   - `OIDC_MFA_REQUIRE_ACR` (`1` / `true`, default `false`) — when enabled, requires `acr` to match `OIDC_MFA_ACR_VALUES` rather than accepting `amr` alone.
 3. **Environment Behavior:**
    - **Local / Test (`isDevTokenEnabled(cfg) === true`):** `assertAdminMfa` allows synthetic dev-persona tokens so automated tests and local demos do not require a live IdP.
    - **Hardened Staging / Production (`isDevTokenEnabled(cfg) === false`):** `assertAdminMfa` fails closed with HTTP `401 UNAUTHENTICATED` (`"Multi-factor authentication (MFA) is required for administrative access."`) whenever `who.mfaVerified !== true`.

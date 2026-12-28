@@ -55,6 +55,9 @@ export function CohortAnalyticsTab({
   const [releaseClass, setReleaseClass] = useState<"CLASS_A" | "CLASS_B">("CLASS_B");
   const [loading, setLoading] = useState(false);
   const [activeRelease, setActiveRelease] = useState<ReleaseView | null>(null);
+  const [releasedTrend, setReleasedTrend] = useState<
+    Array<{ releaseId: string; metricName: string; version: number; value: number; unit: string; periodStart: string; periodEnd: string; status: "RELEASED" | "STALE" }>
+  >([]);
   const [lastReleaseId, setLastReleaseId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
     type: "success" | "warning" | "error" | "conflict";
@@ -126,6 +129,22 @@ export function CohortAnalyticsTab({
 
       if (res.status === "RELEASED") {
         setLastReleaseId(res.releaseId);
+        setReleasedTrend((prev) => {
+          const next = prev.filter((item) => item.releaseId !== res.releaseId);
+          return [
+            ...next,
+            {
+              releaseId: res.releaseId,
+              metricName: res.metricName,
+              version: res.version ?? 1,
+              value: res.value ?? 0,
+              unit: res.unit,
+              periodStart: res.periodStart,
+              periodEnd: res.periodEnd,
+              status: "RELEASED" as const
+            }
+          ].sort((a, b) => a.periodStart.localeCompare(b.periodStart));
+        });
         setFeedback({
           type: "success",
           title: "✔ PRIVACY COMPILER RELEASE APPROVED",
@@ -356,31 +375,81 @@ export function CohortAnalyticsTab({
       </div>
 
       {subView === "analytics" && (
-        <AnalyticsOverviewPanel
-          metricDefs={metricDefs}
-          organizations={organizations}
-          selectedMetricId={selectedMetricId}
-          onChangeMetricId={setSelectedMetricId}
-          cohortRef={effectiveCohortRef}
-          onChangeCohortRef={setCohortRef}
-          periodStart={periodStart}
-          onChangePeriodStart={setPeriodStart}
-          periodEnd={periodEnd}
-          onChangePeriodEnd={setPeriodEnd}
-          releaseClass={releaseClass}
-          onChangeReleaseClass={setReleaseClass}
-          activeRelease={activeRelease}
-          lastReleaseId={lastReleaseId}
-          loading={loading}
-          unitLabel={vocab.unit}
-          onCompileRelease={() => handleQuery()}
-          onExportCsv={handleExportCsv}
-          devTokenEnabled={devTokenEnabled}
-          onTestNine={handleTestNine}
-          onTestTen={handleTestTen}
-          onTestOverlap={handleTestOverlap}
-          onTestResidual={handleTestResidual}
-        />
+        <>
+          <AnalyticsOverviewPanel
+            metricDefs={metricDefs}
+            organizations={organizations}
+            selectedMetricId={selectedMetricId}
+            onChangeMetricId={setSelectedMetricId}
+            cohortRef={effectiveCohortRef}
+            onChangeCohortRef={setCohortRef}
+            periodStart={periodStart}
+            onChangePeriodStart={setPeriodStart}
+            periodEnd={periodEnd}
+            onChangePeriodEnd={setPeriodEnd}
+            releaseClass={releaseClass}
+            onChangeReleaseClass={setReleaseClass}
+            activeRelease={activeRelease}
+            lastReleaseId={lastReleaseId}
+            loading={loading}
+            unitLabel={vocab.unit}
+            onCompileRelease={() => handleQuery()}
+            onExportCsv={handleExportCsv}
+            devTokenEnabled={devTokenEnabled}
+            onTestNine={handleTestNine}
+            onTestTen={handleTestTen}
+            onTestOverlap={handleTestOverlap}
+            onTestResidual={handleTestResidual}
+          />
+          {releasedTrend.length > 0 && (
+            <div className="ds-card" style={{ marginTop: "1rem" }} data-testid="released-trend-series-card">
+              <div className="card-header">
+                <div>
+                  <h3 style={{ margin: 0 }}>Released Trend &amp; Series-Break Markers</h3>
+                  <p className="card-desc">Reads approved Plane A released values only. Version changes or superseded periods are flagged as series breaks.</p>
+                </div>
+                <Badge tone="neutral">{releasedTrend.length} released</Badge>
+              </div>
+              <div style={{ overflowX: "auto" }}>
+                <table className="ds-table">
+                  <thead>
+                    <tr>
+                      <th>Period</th>
+                      <th>Metric</th>
+                      <th>Version</th>
+                      <th>Released Value</th>
+                      <th>Continuity</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {releasedTrend.map((pt, idx) => {
+                      const prev = idx > 0 ? releasedTrend[idx - 1] : null;
+                      const hasSeriesBreak = Boolean(
+                        (prev && (prev.version !== pt.version || prev.metricName !== pt.metricName)) ||
+                        pt.status === "STALE"
+                      );
+                      return (
+                        <tr key={pt.releaseId}>
+                          <td>{pt.periodStart.slice(0, 10)} → {pt.periodEnd.slice(0, 10)}</td>
+                          <td>{pt.metricName}</td>
+                          <td>v{pt.version}</td>
+                          <td><strong>{pt.value}</strong> {pt.unit}</td>
+                          <td>
+                            {hasSeriesBreak ? (
+                              <Badge tone="warning">Series Break</Badge>
+                            ) : (
+                              <Badge tone="success">Continuous</Badge>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {subView === "metrics" && (
