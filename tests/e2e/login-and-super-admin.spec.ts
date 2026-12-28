@@ -128,6 +128,7 @@ test.describe("Login Screen, Sign Out, and Hardened Super Admin Console", () => 
     await page.getByRole("button", { name: "Governance & Flags" }).click();
     await expect(page.getByRole("heading", { name: /Governance Packs & Feature Flags/i })).toBeVisible();
     await expect(page.getByText(/preview, not enabled/i).first()).toBeVisible();
+    await page.locator("#ff-tenant").selectOption({ label: tenantName });
     await page.locator("#ff-enabled").selectOption("false");
     await page.getByRole("button", { name: "Submit Flag" }).click();
     await expect(page.getByText(/Set planeBOutcomes = false/i)).toBeVisible({ timeout: 10_000 });

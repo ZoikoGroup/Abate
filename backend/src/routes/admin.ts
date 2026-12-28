@@ -2104,9 +2104,14 @@ export function registerAdminRoutes(app: Express): void {
       assertStepUpRecent(admin);
       const body = FeatureFlagBody.parse(req.body);
       const requestId = String(res.locals.requestId || "");
-      const targetId = `${body.tenantId ?? "global"}:${body.flag}`;
+      // feature_flag keys on (tenant_id, flag), so a row without a tenant cannot be stored
+      const { tenantId } = body;
+      if (!tenantId) throw new AppError("VALIDATION", "Choose a tenant. Platform-wide feature flags are not supported.", requestId, undefined, ["tenantId"]);
+      const targetId = `${tenantId}:${body.flag}`;
 
       const out = await withPlatformAdmin(async (tx) => {
+        const tenant = await tx.q("SELECT id FROM tenant WHERE id = $1", [tenantId]);
+        if (!tenant.rowCount) throw new AppError("NOT_FOUND", "Tenant not found.");
         if (body.enabled) {
           const approvalRequest = await createFourEyesRequest(tx, {
             admin,
