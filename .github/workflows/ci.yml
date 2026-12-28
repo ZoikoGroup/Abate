@@ -388,11 +388,13 @@ jobs:
           GITLEAKS_IMAGE="ghcr.io/gitleaks/gitleaks:v8.21.2"
           docker pull "$GITLEAKS_IMAGE" || { GITLEAKS_IMAGE="zricethezav/gitleaks:v8.21.2"; docker pull "$GITLEAKS_IMAGE"; }
           docker run --rm \
+            -w /repo \
             -v "$PWD:/repo:ro" \
             "$GITLEAKS_IMAGE" detect \
-            --source=/repo \
+            --source=. \
             --no-git \
             --redact \
+            -v \
             --exit-code 1
 
       - name: Validate Docker Compose configs, build container images and record digests

@@ -3,10 +3,11 @@ title = "Zoiko Abate Gitleaks Configuration"
 [extend]
 useDefault = true
 
-[allowlist]
-description = "Allow synthetic test fixtures, local dev compose files, and example secret templates (never real credentials)."
+[[allowlists]]
+description = "Allow synthetic test fixtures, local dev compose/env templates, docs, generated build/evidence artifacts, and installed dependencies (never real credentials)."
 paths = [
   '''^ops/pilot-secrets\.example\.json$''',
+  '''^backend/\.env\.example$''',
   '''^docker-compose\.yml$''',
   '''^infra/docker-compose\.staging\.yml$''',
   '''^\.github/workflows/ci\.yml$''',
@@ -17,5 +18,19 @@ paths = [
   '''^frontend/tests/''',
   '''^docs/''',
   '''^evidence/''',
+  '''^(?:backend|frontend)/dist/''',
+  '''(?:^|/)node_modules/''',
   '''package-lock\.json$'''
+]
+
+[[allowlists]]
+description = "Allow explicit local/test-only fallback constants in config.ts and webhooks-email.ts (refused in staging/production)."
+condition = "AND"
+paths = [
+  '''^backend/src/(?:platform/config|routes/webhooks-email)\.ts$'''
+]
+regexTarget = "match"
+regexes = [
+  '''dev_(?:secret|action_grant|support_auth)_key_abate(?:_foundation)?_do_not_use_in_prod_min_32_chars!''',
+  '''abate-local-email-webhook-secret'''
 ]
