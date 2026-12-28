@@ -24,6 +24,15 @@ export interface HttpActionProviderConfig {
   fetchImpl?: typeof fetch;
 }
 
+/**
+ * Thrown only when the action certainly did not happen (stopped before sending, or refused by the provider). Any
+ * other failure may have reached the provider, so it is recorded as an unknown outcome and never re-sent blindly.
+ */
+export class ActionNotSentError extends AppError {}
+
+// Failures raised while opening the connection, before a byte of the request leaves
+const NOT_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"]);
+
 async function readBoundedJson(res: Response, maxBytes: number, label: string): Promise<any> {
   const contentLength = res.headers?.get?.("content-length");
   if (contentLength) {
@@ -88,17 +97,22 @@ export class HttpActionProvider implements ToolSender {
     options: { idempotencyKey: string; timeoutMs: number }
   ): Promise<{ messageId: string; status: string }> {
     const label = `Action provider endpoint (${this.tool})`;
-    const safeUrl = assertSafeOutboundUrl(this.endpointUrl, {
-      label,
-      allowLocalInDev: this.allowLocalInDev,
-      allowedHosts: this.allowedHosts
-    });
-    if (this.usesDefaultFetch || this.dnsLookup) {
-      await assertSafeOutboundDns(safeUrl, {
+    let safeUrl: URL;
+    try {
+      safeUrl = assertSafeOutboundUrl(this.endpointUrl, {
         label,
         allowLocalInDev: this.allowLocalInDev,
-        dnsLookup: this.dnsLookup
+        allowedHosts: this.allowedHosts
       });
+      if (this.usesDefaultFetch || this.dnsLookup) {
+        await assertSafeOutboundDns(safeUrl, {
+          label,
+          allowLocalInDev: this.allowLocalInDev,
+          dnsLookup: this.dnsLookup
+        });
+      }
+    } catch (err: any) {
+      throw new ActionNotSentError(err instanceof AppError ? err.code : "UNAVAILABLE", String(err?.message ?? err));
     }
 
     const bodyStr = JSON.stringify({
@@ -107,7 +121,7 @@ export class HttpActionProvider implements ToolSender {
       params
     });
     if (Buffer.byteLength(bodyStr, "utf8") > this.maxRequestBytes) {
-      throw new AppError("VALIDATION", `${label} request payload exceeded maximum allowed size (${this.maxRequestBytes} bytes).`);
+      throw new ActionNotSentError("VALIDATION", `${label} request payload exceeded maximum allowed size (${this.maxRequestBytes} bytes).`);
     }
 
     const headers: Record<string, string> = {
@@ -119,21 +133,29 @@ export class HttpActionProvider implements ToolSender {
       headers["Authorization"] = `Bearer ${this.bearerToken}`;
     }
 
-    const res = await this.fetchImpl(safeUrl.toString(), {
-      method: "POST",
-      headers,
-      body: bodyStr,
-      redirect: "error",
-      signal: AbortSignal.timeout(options.timeoutMs)
-    });
+    let res: Response;
+    try {
+      res = await this.fetchImpl(safeUrl.toString(), {
+        method: "POST",
+        headers,
+        body: bodyStr,
+        redirect: "error",
+        signal: AbortSignal.timeout(options.timeoutMs)
+      });
+    } catch (err: any) {
+      if (NOT_CONNECTED.has(err?.cause?.code)) {
+        throw new ActionNotSentError("UNAVAILABLE", `${label} could not be reached (${err.cause.code}).`);
+      }
+      throw err;
+    }
 
     if (res.status >= 300 && res.status < 400) {
       throw new AppError("FORBIDDEN", `${label} attempted an HTTP redirect (${res.status}), which is prohibited.`);
     }
 
     if (!res.ok) {
-      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-        throw new AppError("VALIDATION", `External tool '${this.tool}' rejected request with HTTP ${res.status}.`);
+      if (res.status >= 400 && res.status < 500 && res.status !== 408) {
+        throw new ActionNotSentError("VALIDATION", `External tool '${this.tool}' rejected request with HTTP ${res.status}.`);
       }
       throw new Error(`HTTP_${res.status}: External tool '${this.tool}' returned transient status ${res.status}`);
     }
