@@ -190,7 +190,8 @@ export async function approveOutcomeDefinition(
 ): Promise<OutcomeDefinitionView> {
   const res = await tx.q(
     `SELECT * FROM outcome_definition
-     WHERE outcome_id = $1 AND version = $2 AND tenant_id = $3 AND is_prototype = false`,
+     WHERE outcome_id = $1 AND version = $2 AND tenant_id = $3 AND is_prototype = false
+     FOR UPDATE`,
     [outcomeId, version, tx.tenantId]
   );
   if (!res.rowCount || res.rowCount === 0) {
