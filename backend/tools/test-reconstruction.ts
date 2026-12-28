@@ -667,9 +667,14 @@ async function main() {
         "auth0|user-tenant-a-risk-owner",
         ...Array.from({ length: 15 }, (_, i) => `auth0|user-tenant-a-member-${String(i + 2).padStart(3, "0")}`)
       ];
-      // Ingest 100% outside-schedule work for all 16 seeded principals in Feb 2026 (distinct window)
-      const febStart = "2026-01-15T00:00:00Z";
-      const febEnd = "2026-02-15T00:00:00Z";
+      // Ingest 100% outside-schedule work for all 16 seeded principals inside the seeded
+      // effective_membership window (seedTwoTenants sets valid_from = now - 90 days) and
+      // already ended (periodEnd = now - 2 days, span = 31 days >= 28d Class B floor).
+      const winEndMs = Date.now() - 2 * 24 * 3600 * 1000;
+      const winStartMs = winEndMs - 31 * 24 * 3600 * 1000;
+      const factDayIso = new Date(winEndMs - 5 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+      const febStart = new Date(winStartMs).toISOString();
+      const febEnd = new Date(winEndMs).toISOString();
       const batchKey = `recon-org-batch-${crypto.randomUUID()}`;
       const ingest = await ingestBatch({
         who,
@@ -681,8 +686,8 @@ async function main() {
             recordId: `org-ext-${run}-${idx}`,
             revision: 1,
             subjectRef: sub,
-            startUtc: "2026-01-20T20:00:00Z",
-            endUtc: "2026-01-20T21:00:00Z",
+            startUtc: `${factDayIso}T20:00:00Z`,
+            endUtc: `${factDayIso}T21:00:00Z`,
             workTz: "UTC",
             kind: "WORK" as const
           }))

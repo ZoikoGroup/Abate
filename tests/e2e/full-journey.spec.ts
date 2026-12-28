@@ -120,10 +120,10 @@ test.describe("Start-to-Finish Abate Journey (Steps 1-10 + Sign-Out + Axe)", () 
     await nav.getByRole("button", { name: "Analytics", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Deterministic Cohort Measurement & Privacy Release/i })).toBeVisible();
     await assertAxeClean(page, "analytics");
-    await page.getByRole("button", { name: /1\. Test n = 9 Suppression/i }).click();
-    await expect(page.getByText(/NOT_AVAILABLE|Not available/i).first()).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: /1\. Test n = 9 Floor Violation/i }).click();
+    await expect(page.getByText(/RELEASE SUPPRESSED/i).first()).toBeVisible({ timeout: 10_000 });
     await page.getByRole("button", { name: /2\. Test n = 10 Valid Release/i }).click();
-    await expect(page.getByText(/STATUS: RELEASED/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/PRIVACY COMPILER RELEASE APPROVED/i)).toBeVisible({ timeout: 10_000 });
 
     // 7. Hazard -> Cause -> Control -> Approval -> Implementation -> Verification
     await nav.getByRole("button", { name: "Hazards & Controls", exact: true }).click();
