@@ -372,7 +372,7 @@ export function registerAiActionRoutes(app: Express): void {
       const stateFilter = typeof req.query.state === "string" ? req.query.state.trim().toUpperCase() : "";
       const toolFilter = typeof req.query.tool === "string" ? req.query.tool.trim().toLowerCase() : "";
       const allItems = await withTenant(who.tenantId, async (tx) => {
-        const r = await tx.q("SELECT * FROM action_attempt ORDER BY id DESC LIMIT 500");
+        const r = await tx.q("SELECT * FROM action_attempt ORDER BY created_at DESC, id DESC LIMIT 500");
         return r.rows;
       });
       const filtered = allItems.filter((a: any) => {
@@ -397,6 +397,7 @@ export function registerAiActionRoutes(app: Express): void {
     try {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "action.dispatch", { tenantId: who.tenantId }, who.purpose);
       const out = await reconcileUnknownOutcome(who.tenantId, String(req.params.id), { actor, purpose: who.purpose });
       res.status(200).json(out);
     } catch (err) {

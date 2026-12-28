@@ -12,6 +12,7 @@
 import type { Express, Request, Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
+import { killSwitchScope } from "../domains/ai/kill-switch-scope";
 import { loadConfig, isDevTokenEnabled, isHardenedEnv } from "../platform/config";
 import { sendInviteEmail } from "../platform/mailer";
 import { toErrorResponse, AppError } from "../platform/errors";
@@ -2296,6 +2297,7 @@ export function registerAdminRoutes(app: Express): void {
       const admin = await authenticateSuperAdminRequest(req);
       assertStepUpRecent(admin);
       const body = AdminKillSwitchBody.parse(req.body);
+      const scope = killSwitchScope(body.scope, body.active);
       const requestId = String(res.locals.requestId || "");
 
       const approvalRequest = await withPlatformAdmin(async (tx) =>
@@ -2303,8 +2305,8 @@ export function registerAdminRoutes(app: Express): void {
           admin,
           actionType: "ai.kill_switch.set",
           targetType: "ai_kill_switch",
-          targetId: body.scope,
-          payload: { scope: body.scope, active: body.active, expiresAt: body.expiresAt ?? null },
+          targetId: scope,
+          payload: { scope, active: body.active, expiresAt: body.expiresAt ?? null },
           reason: body.reason,
           requestId
         })

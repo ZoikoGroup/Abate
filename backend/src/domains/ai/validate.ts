@@ -38,6 +38,21 @@ function extractNumbers(text: string): number[] {
   return matches.map(Number);
 }
 
+const UUIDS = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const PERCENTAGES = /(\d+(?:\.\d+)?)\s*(?:%|percent\b|per cent\b)/gi;
+
+// Digits inside an identifier are not figures anyone released
+const figures = (text: string) => text.replace(UUIDS, " ");
+
+/** A percentage must be a released value, or one written in approved guidance. */
+function unreleasedPercentage(text: string, ctx: ContextItem[]): number | undefined {
+  const released = ctx.flatMap(item => [
+    ...(item.kind === "RELEASE" && item.data ? [Number(item.data.value)] : []),
+    ...[...item.text.matchAll(PERCENTAGES)].map(m => Number(m[1]))
+  ]);
+  return [...text.matchAll(PERCENTAGES)].map(m => Number(m[1])).find(n => !released.some(r => Math.abs(r - n) < 0.001));
+}
+
 function numberAllowed(num: number, ctx: ContextItem[]): boolean {
   // Check if number exists in retrieved release data or context items
   for (const item of ctx) {
@@ -48,7 +63,7 @@ function numberAllowed(num: number, ctx: ContextItem[]): boolean {
       if (Math.abs(num - 1) < 0.001 || Math.abs(num - 100) < 0.001) return true; // Standard percent/version numbers
     }
     // Allow numbers appearing verbatim in the item text
-    const inText = extractNumbers(item.text);
+    const inText = extractNumbers(figures(item.text));
     if (inText.some(n => Math.abs(n - num) < 0.001)) {
       return true;
     }
@@ -131,6 +146,16 @@ export function validateOutput(
         details: "Proposal contains prohibited inference regarding individual identity, performance, or health."
       }
     };
+  }
+
+  for (const field of [proposal.title, proposal.uncertainty, ...proposal.claims.map(c => c.text)]) {
+    const n = unreleasedPercentage(field, ctx);
+    if (n !== undefined) {
+      return {
+        ok: false,
+        report: { ok: false, failureCode: "NUMERIC_FIDELITY", details: `${n}% does not match any released value.` }
+      };
+    }
   }
 
   // Numbers are checked in the title and uncertainty as well, not only in claim text.

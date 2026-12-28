@@ -23,7 +23,7 @@ import { seedTwoTenants } from "../src/fixtures/seed";
 import { createDevToken, authenticate, resolveActor } from "../src/domains/tenant/auth";
 import { checkPgHealth, migratorPool, withOps, withTenant } from "../src/platform/db/with-tenant";
 import { seedApprovedKnowledge } from "../src/domains/ai/retrieve";
-import { HttpActionProvider } from "../src/domains/actions/providers/http-action-provider";
+import { HttpActionProvider, ActionNotSentError } from "../src/domains/actions/providers/http-action-provider";
 import { HttpModelProvider } from "../src/domains/ai/providers/http-model-provider";
 import { runAiUseCase, isProhibitedRequest, getMonthlySpendMinor, getAiQuotaStatus } from "../src/domains/ai/run";
 import { callModel, type ModelProvider } from "../src/domains/ai/gateway";
@@ -869,7 +869,7 @@ async function main() {
     toolProviders[toolName] = {
       async send() {
         sends++;
-        if (sends === 1) throw new Error("PROVIDER_REJECTED: invalid channel");
+        if (sends === 1) throw new ActionNotSentError("VALIDATION", "PROVIDER_REJECTED: invalid channel");
         return { messageId: "msg-second-try", status: "DELIVERED" };
       }
     };

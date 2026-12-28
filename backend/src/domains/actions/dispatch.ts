@@ -7,9 +7,10 @@ import { AuthenticatedIdentity, authorize } from "../tenant/auth";
 import { ActionAttemptView, ActionAttemptState, ActionProposalInput, ActionDispatchInput } from "../../contracts/actions";
 import { assertNoKillSwitch } from "../ai/kill-switch";
 import { mintGrant, verifyGrant, paramHashOf } from "./grant";
-import { registerConfiguredHttpActionProviders } from "./providers/http-action-provider";
+import { registerConfiguredHttpActionProviders, ActionNotSentError } from "./providers/http-action-provider";
 
 export interface ToolSender {
+  /** Throw ActionNotSentError only when the effect certainly did not happen; any other error is an unknown outcome. */
   send(
     params: Record<string, any>,
     options: { idempotencyKey: string; timeoutMs: number }
@@ -172,7 +173,15 @@ export async function createActionAttempt(
   }
 ): Promise<ActionAttemptView> {
   const paramHash = paramHashOf(args.params);
-  const baseKey = `effect:${tx.tenantId}:${args.tool}:${args.target}:${args.resourceVersion}:${paramHash}`;
+  // The effect is identified by what was approved (control and its approved version), not by the version number
+  // the client sends: that could be changed to send the same action again, and did not tell two controls apart.
+  const approval = args.approvalRef
+    ? (await tx.q("SELECT * FROM approval WHERE id = $1", [args.approvalRef])).rows.find((a: any) => a.id === args.approvalRef)
+    : undefined;
+  const subject = approval ? `${approval.intervention_id}:v${approval.approved_version}` : `v${args.resourceVersion}`;
+  const baseKey = `effect:${tx.tenantId}:${args.tool}:${args.target}:${subject}:${paramHash}`;
+  // Two identical proposals at once wait here, so the second finds the first one's attempt
+  await tx.q("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [baseKey]);
 
   // Same effect proposed again resolves to the existing attempt (stable provider idempotency key). An attempt
   // that ended FAILED or BLOCKED sent nothing (or the provider confirmed it did not execute), so re-proposing it
@@ -234,7 +243,9 @@ export async function proposeAction(args: {
     await assertToolCatalogEnabled(tx, input.tool);
     const problem = await approvalProblem(tx, input.approvalRef);
     if (problem) throw new AppError("FORBIDDEN", problem);
-    return createActionAttempt(tx, input);
+    const created = await createActionAttempt(tx, input);
+    await auditAction(tx, { actor: args.actor, purpose: args.who.purpose }, "action.propose", created.id, "SUCCESS", [`approval/${input.approvalRef}`]);
+    return created;
   });
 
   const grantToken = mintGrant({
@@ -260,13 +271,48 @@ export interface DispatchResult {
   error?: string;
 }
 
-async function recordOutcome(tenantId: string, attemptId: string, fencingToken: number, state: ActionAttemptState, receipt: unknown): Promise<boolean> {
+/** Who asked for an external effect. Calls from HTTP always carry it. */
+export interface ActionAudit {
+  actor: Actor;
+  purpose: string;
+}
+
+async function auditAction(
+  tx: Tx,
+  audit: ActionAudit | undefined,
+  command: "action.propose" | "action.dispatch" | "action.reconcile",
+  attemptId: string,
+  result: "SUCCESS" | "DENIED" | "FAILED",
+  refs: string[] = []
+): Promise<void> {
+  if (!audit) return;
+  await writeAudit(tx, audit.actor, {
+    purpose: audit.purpose,
+    command,
+    resourceType: "action_attempt",
+    resourceId: attemptId,
+    result,
+    evidenceRefs: [`action_attempt/${attemptId}`, ...refs]
+  });
+}
+
+async function recordOutcome(
+  tenantId: string,
+  attemptId: string,
+  fencingToken: number,
+  state: ActionAttemptState,
+  receipt: unknown,
+  audit?: ActionAudit,
+  command: "action.dispatch" | "action.reconcile" = "action.dispatch"
+): Promise<boolean> {
   return withTenant(tenantId, async (tx) => {
     const res = await tx.q(
       `UPDATE action_attempt SET state = $1, provider_receipt = $2 WHERE id = $3 AND tenant_id = $4 AND fencing_token = $5`,
       [state, JSON.stringify(receipt), attemptId, tenantId, fencingToken]
     );
-    return (res.rowCount ?? 0) > 0;
+    const written = (res.rowCount ?? 0) > 0;
+    if (written) await auditAction(tx, audit, command, attemptId, state === "SUCCEEDED" ? "SUCCESS" : "FAILED", [`outcome/${state}`]);
+    return written;
   });
 }
 
@@ -281,7 +327,7 @@ export async function dispatchAttempt(
   tenantId: string,
   attemptId: string,
   params: Record<string, any>,
-  opts: { workerId?: string; now?: Date } = {}
+  opts: { workerId?: string; now?: Date; audit?: ActionAudit } = {}
 ): Promise<DispatchResult> {
   const workerId = opts.workerId ?? "worker-1";
   const now = opts.now ?? new Date();
@@ -310,12 +356,15 @@ export async function dispatchAttempt(
         `UPDATE action_attempt SET state = $1, provider_receipt = $2 WHERE id = $3 AND tenant_id = $4 AND fencing_token = $5`,
         ["BLOCKED", JSON.stringify({ blocked: problem }), attemptId, tenantId, fencingToken]
       );
+      await auditAction(tx, opts.audit, "action.dispatch", attemptId, "DENIED", ["outcome/BLOCKED"]);
       return { attempt, fencingToken, blocked: problem };
     }
 
     // Throwing here rolls the lease back to PENDING: nothing was sent
     await assertToolCatalogEnabled(tx, attempt.tool);
     await assertNoKillSwitch(tx, [`tool:${attempt.tool}`]);
+    // Committed before anything is sent, so the trail exists even if the process dies during the call
+    await auditAction(tx, opts.audit, "action.dispatch", attemptId, "SUCCESS", ["state/LEASED"]);
     return { attempt, fencingToken, blocked: null as string | null };
   });
 
@@ -325,7 +374,7 @@ export async function dispatchAttempt(
 
   const sender = toolProviders[claimed.attempt.tool];
   if (!sender) {
-    await recordOutcome(tenantId, attemptId, claimed.fencingToken, "FAILED", { error: "TOOL_NOT_INSTALLED" });
+    await recordOutcome(tenantId, attemptId, claimed.fencingToken, "FAILED", { error: "TOOL_NOT_INSTALLED" }, opts.audit);
     throw new AppError("NOT_FOUND", `Tool provider ${claimed.attempt.tool} is not installed or enabled.`);
   }
 
@@ -340,11 +389,11 @@ export async function dispatchAttempt(
     state = "SUCCEEDED";
   } catch (err: any) {
     error = String(err?.message ?? err);
-    state = /ETIMEDOUT|timeout/i.test(error) ? "UNKNOWN_OUTCOME" : "FAILED";
+    state = err instanceof ActionNotSentError ? "FAILED" : "UNKNOWN_OUTCOME";
     receipt = { error };
   }
 
-  if (!(await recordOutcome(tenantId, attemptId, claimed.fencingToken, state, receipt))) {
+  if (!(await recordOutcome(tenantId, attemptId, claimed.fencingToken, state, receipt, opts.audit))) {
     throw new AppError("CONFLICT", "Fencing token mismatch: a newer worker has taken over this action attempt.");
   }
   return { state, fencingToken: claimed.fencingToken, ...(state === "SUCCEEDED" ? { receipt } : { error }) };
@@ -383,7 +432,7 @@ export async function dispatchAction(args: {
     approvalRef: attempt.approval_ref
   });
 
-  return dispatchAttempt(args.who.tenantId, attempt.id, input.params);
+  return dispatchAttempt(args.who.tenantId, attempt.id, input.params, { audit: { actor: args.actor, purpose: args.who.purpose } });
 }
 
 /**
@@ -394,10 +443,10 @@ export async function dispatchAction(args: {
 export async function reconcileUnknownOutcome(
   tenantId: string,
   attemptId: string,
-  auditContext?: { actor: Actor; purpose: string }
+  audit?: ActionAudit
 ): Promise<DispatchResult> {
-  if (auditContext) {
-    requireActionRole(auditContext.actor, "action.dispatch", auditContext.purpose);
+  if (audit) {
+    requireActionRole(audit.actor, "action.dispatch", audit.purpose);
   }
   const attempt = await withTenant(tenantId, async (tx) =>
     (await tx.q("SELECT * FROM action_attempt WHERE id = $1", [attemptId])).rows.find((a: any) => a.id === attemptId)
@@ -411,7 +460,9 @@ export async function reconcileUnknownOutcome(
 
   const fencingToken = Number(attempt.fencing_token);
   const sender = toolProviders[attempt.tool];
+  const held = () => withTenant(tenantId, (tx) => auditAction(tx, audit, "action.reconcile", attemptId, "FAILED", ["outcome/UNKNOWN_OUTCOME"]));
   if (!sender?.lookupReceipt) {
+    await held();
     return {
       state: "UNKNOWN_OUTCOME",
       fencingToken,
@@ -421,6 +472,7 @@ export async function reconcileUnknownOutcome(
 
   const receipt = await sender.lookupReceipt(attempt.effect_key);
   if (!receipt) {
+    await held();
     return {
       state: "UNKNOWN_OUTCOME",
       fencingToken,
@@ -428,34 +480,21 @@ export async function reconcileUnknownOutcome(
     };
   }
 
-  const nextState: ActionAttemptState = receipt.status === "DELIVERED" ? "SUCCEEDED" : "FAILED";
-  const updated = await withTenant(tenantId, async (tx) => {
-    const res = await tx.q(
-      `UPDATE action_attempt SET state = $1, provider_receipt = $2 WHERE id = $3 AND tenant_id = $4 AND fencing_token = $5`,
-      [nextState, JSON.stringify({ ...receipt, reconciled: true }), attemptId, tenantId, fencingToken]
-    );
-    if ((res.rowCount ?? 0) === 0) return false;
-    if (auditContext) {
-      await writeAudit(tx, auditContext.actor, {
-        purpose: auditContext.purpose,
-        command: "action.reconcile",
-        resourceType: "action_attempt",
-        resourceId: attemptId,
-        resourceVersion: fencingToken,
-        result: "SUCCESS",
-        evidenceRefs: [`action_attempt/${attemptId}`, `reconciled_state:${nextState}`]
-      });
+  if (receipt.status === "DELIVERED") {
+    if (!(await recordOutcome(tenantId, attemptId, fencingToken, "SUCCEEDED", {
+      ...receipt,
+      reconciled: true
+    }, audit, "action.reconcile"))) {
+      throw new AppError("CONFLICT", "Fencing token mismatch: a newer worker has taken over this action attempt.");
     }
-    return true;
-  });
-
-  if (!updated) {
-    throw new AppError("CONFLICT", "Fencing token mismatch: a newer worker has taken over this action attempt.");
-  }
-
-  if (nextState === "SUCCEEDED") {
     return { state: "SUCCEEDED", fencingToken, receipt: { ...receipt, reconciled: true } };
   }
 
+  if (!(await recordOutcome(tenantId, attemptId, fencingToken, "FAILED", {
+    ...receipt,
+    reconciled: true
+  }, audit, "action.reconcile"))) {
+    throw new AppError("CONFLICT", "Fencing token mismatch: a newer worker has taken over this action attempt.");
+  }
   return { state: "FAILED", fencingToken, error: "Provider confirmed effect was not executed; safe to re-propose." };
 }

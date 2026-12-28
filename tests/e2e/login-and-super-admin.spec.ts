@@ -143,7 +143,7 @@ test.describe("Login Screen, Sign Out, and Hardened Super Admin Console", () => 
     // 6. Worker & Kill Switches (four-eyes kill switch request with mandatory reason)
     await page.getByRole("button", { name: "Worker & Kill Switches" }).click();
     await expect(page.getByRole("heading", { name: /Platform Operations, Kill Switches/i })).toBeVisible();
-    await page.locator("#ks-scope").selectOption("use_case:DRAFT_CAUSE");
+    await page.locator("#ks-scope").selectOption("use_case:draft_cause");
     await page.locator("#ks-active").selectOption("false");
     await page.getByRole("button", { name: "Request Kill Switch" }).click();
     const ksDialog = page.getByRole("dialog");
