@@ -232,6 +232,7 @@ jobs:
           npm --prefix backend run test-control
           npm --prefix backend run test-ai
           npm --prefix backend run test-planes
+          npm --prefix backend run test-plane-integrity
           npm --prefix backend run test-completion
           npm --prefix backend run test-super-admin
           npm --prefix backend run test-admin-matrix
