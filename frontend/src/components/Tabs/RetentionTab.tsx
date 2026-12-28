@@ -16,6 +16,7 @@ import {
   fetchPolicyResolution,
   fetchTenantSectorProfile,
   submitRightsRequest,
+  fetchLifecycleRightsRequests,
   fetchCorrections,
   acknowledgeCorrectionApi,
   type RetentionState,
@@ -83,20 +84,22 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
   const [policyResolution, setPolicyResolution] = useState<PolicyResolutionResult | null>(null);
   const [rightsPseudonym, setRightsPseudonym] = useState("");
   const [lastRightsReceipt, setLastRightsReceipt] = useState<RightsRequestReceipt | null>(null);
+  const [rightsHistory, setRightsHistory] = useState<Array<{ id: string; status: string; deletedCount: number; heldExceptions: number; requestedAt: string; completedAt: string | null }>>([]);
   const [corrections, setCorrections] = useState<LateCorrectionRecord[]>([]);
   const [ackNotes, setAckNotes] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      const [s, v, c, ent, sec, pol, corrs] = await Promise.all([
+      const [s, v, c, ent, sec, pol, corrs, rights] = await Promise.all([
         fetchRetentionState(token),
         fetchPackVersions(token),
         fetchConnections(token),
         fetchEntitlements(token).catch(() => null),
         fetchTenantSectorProfile(token).catch(() => null),
         fetchPolicyResolution(policyFeature, token).catch(() => null),
-        fetchCorrections(token).catch(() => ({ items: [] }))
+        fetchCorrections(token).catch(() => ({ items: [] })),
+        fetchLifecycleRightsRequests(token).catch(() => [])
       ]);
       setState(s);
       setVersions(v.versions);
@@ -105,6 +108,7 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
       setSectorProfile(sec);
       setPolicyResolution(pol);
       setCorrections(corrs.items);
+      setRightsHistory(Array.isArray(rights) ? rights : []);
     } catch (err: unknown) {
       setFeedback({ kind: "error", title: "Could not load retention state", message: formatRetentionError(err) });
     }
@@ -763,6 +767,40 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
             )}
           </div>
         )}
+
+        <div style={{ marginTop: "1rem" }} data-testid="rights-history-section">
+          <h4 style={{ margin: "0 0 0.5rem 0", fontSize: "0.9rem" }}>Rights Request History ({rightsHistory.length})</h4>
+          {rightsHistory.length === 0 ? (
+            <p className="card-desc">No completed GDPR Art 17 erasure requests recorded yet for this tenant.</p>
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table className="ds-table">
+                <thead>
+                  <tr>
+                    <th>Request ID</th>
+                    <th>Status</th>
+                    <th>Deleted</th>
+                    <th>Held Exceptions</th>
+                    <th>Requested</th>
+                    <th>Completed</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rightsHistory.map((rr) => (
+                    <tr key={rr.id}>
+                      <td><code>{rr.id.slice(0, 8)}</code></td>
+                      <td><Badge tone="success">{rr.status}</Badge></td>
+                      <td>{rr.deletedCount}</td>
+                      <td>{rr.heldExceptions}</td>
+                      <td>{fmt(rr.requestedAt)}</td>
+                      <td>{fmt(rr.completedAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Phase 5 Late Corrections & Supersession Ledger */}

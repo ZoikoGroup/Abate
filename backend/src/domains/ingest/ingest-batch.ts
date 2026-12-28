@@ -13,8 +13,6 @@ import { recordKeyDigest } from "../work/record-key";
 import { loadConfig } from "../../platform/config";
 import { isKillSwitchActive } from "../ai/kill-switch";
 
-const cfg = loadConfig();
-
 const KILL_SWITCH_BY_SOURCE: Record<string, string> = {
   zoikotime: "connector:zoikotime",
   calendarcadence: "connector:calendar_cadence",
@@ -58,8 +56,9 @@ export async function ingestBatch(args: {
     items: args.batch.items
   });
 
-  // Per-tenant HKDF-SHA256 key for HMAC pseudonym & tombstone derivation
-  const tenantSecret = deriveTenantPseudonymKey(cfg.pseudonymSecret, args.who.tenantId);
+  // Per-tenant HKDF-SHA256 key for versioned HMAC pseudonym & tombstone derivation
+  const runtimeCfg = loadConfig();
+  const tenantSecret = deriveTenantPseudonymKey(runtimeCfg.pseudonymSecret, args.who.tenantId, runtimeCfg.pseudonymKeyVersion);
 
   const cmdResult = await runCommand({
     tenantId: args.who.tenantId,
@@ -144,7 +143,7 @@ export async function ingestBatch(args: {
       // Step 3b: Process validated items into work_fact_revision (identity_map & metric_snapshot use their dedicated roles after commit)
       for (const item of ok) {
         const itemHash = computeRequestHash(item);
-        const pseudonym = derivePseudonym(tenantSecret, item.subjectRef);
+        const pseudonym = derivePseudonym(tenantSecret, item.subjectRef, runtimeCfg.pseudonymKeyVersion);
         const factId = crypto.randomUUID();
 
         // A record purged by retention stays purged: re-delivery is a duplicate, never a resurrection
@@ -268,7 +267,7 @@ export async function ingestBatch(args: {
   const body = cmdResult.body as { staleSnapshotsMarked: number };
   await linkIdentities(args.who.tenantId, args.batch.connectionId, ok.map((item) => ({
     subjectRef: item.subjectRef,
-    pseudonym: derivePseudonym(tenantSecret, item.subjectRef)
+    pseudonym: derivePseudonym(tenantSecret, item.subjectRef, runtimeCfg.pseudonymKeyVersion)
   })));
   body.staleSnapshotsMarked = await markCorrectedPeriodsStale(
     args.who.tenantId,

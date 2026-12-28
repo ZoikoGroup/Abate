@@ -539,3 +539,40 @@ export async function emitJobFailedNotification(args: {
     return null;
   }
 }
+
+/**
+ * Phase 4: Approval expiry and re-approval reminder producer.
+ * Carries resource IDs, version, date, and in-app link ONLY (zero PII, zero contributor counts).
+ */
+export async function emitControlApprovalReminder(args: {
+  tenantId: string;
+  controlId: string;
+  version: number;
+  reviewDate: string;
+  reason: "APPROVAL_EXPIRING" | "REAPPROVAL_REQUIRED";
+  fallbackPrincipalId?: string;
+}): Promise<number> {
+  const shortId = args.controlId.slice(0, 8);
+  const safeDate = args.reviewDate.slice(0, 10);
+  const title =
+    args.reason === "REAPPROVAL_REQUIRED"
+      ? "Control re-approval required"
+      : "Control approval approaching review date";
+  const body =
+    args.reason === "REAPPROVAL_REQUIRED"
+      ? `Control ${shortId} (v${args.version}) was modified after approval and requires re-approval.`
+      : `Control ${shortId} (v${args.version}) approval review is due on ${safeDate}.`;
+  return notifyTenantRoles({
+    tenantId: args.tenantId,
+    roles: ["APPROVER", "RISK_OWNER"],
+    fallbackPrincipalIds: args.fallbackPrincipalId ? [args.fallbackPrincipalId] : [],
+    eventType: "APPROVAL_REQUESTED",
+    severity: "WARNING",
+    title,
+    body,
+    resourceType: "control",
+    resourceId: args.controlId,
+    actionPath: `/app/risk-assurance?control=${encodeURIComponent(args.controlId)}`,
+    dedupeKey: `approval-reminder:${args.controlId}:v${args.version}:${args.reason}:${safeDate}`
+  });
+}

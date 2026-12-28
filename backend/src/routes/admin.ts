@@ -47,7 +47,7 @@ import { telemetry } from "../platform/telemetry";
 import { evaluateOperationalAlerts } from "../platform/monitoring";
 import { listAvailableSectors, getSectorMapping, BASELINE_SECTOR_KEY } from "../domains/lifecycle/sector-registry";
 import { SECTOR_KEY_PATTERN } from "../domains/lifecycle/sector-pack";
-import { getHeader, parseLimit, checkPgHealthSafe } from "./helpers";
+import { getHeader, parseLimit, checkPgHealthSafe, escapeCsvCell } from "./helpers";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const toNullableUuid = (val: string | null | undefined): string | null =>
@@ -2429,10 +2429,9 @@ export function registerAdminRoutes(app: Express): void {
       });
 
       if (body.format === "csv") {
-        const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
         const header = "id,occurred_at,operator,approver,role,action,target_type,target_id,reason,request_id,step_up_verified";
         const lines = items.map((r: any) =>
-          [r.id, r.occurred_at, r.operator, r.approver, r.role, r.action, r.target_type, r.target_id, r.reason, r.request_id, r.step_up_verified].map(esc).join(",")
+          [r.id, r.occurred_at, r.operator, r.approver, r.role, r.action, r.target_type, r.target_id, r.reason, r.request_id, r.step_up_verified].map(escapeCsvCell).join(",")
         );
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
         res.status(200).send([header, ...lines].join("\n"));

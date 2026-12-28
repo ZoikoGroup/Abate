@@ -23,7 +23,7 @@ import { materialHash, computeAllowedActions, exportEvidencePackage, worsens, as
 import { getReleaseTx } from "../domains/privacy";
 import { resolvePolicy, recordDecisionEnvelope } from "../domains/lifecycle";
 import { emitControlApprovalRequested, emitControlOverdueNotification } from "../domains/notifications";
-import { getHeader, parseLimit } from "./helpers";
+import { getHeader, parseLimit, escapeCsvCell } from "./helpers";
 
 export function registerControlRoutes(app: Express): void {
   // -------------------------------------------------------------
@@ -328,6 +328,61 @@ export function registerControlRoutes(app: Express): void {
       });
       setPaginationHeaders(res, page);
       res.status(200).json(page.items);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // Phase 4: Hazard Register CSV Export (released Plane A values & review dates only; zero raw workforce fields or contributor counts)
+  app.get("/api/v2/hazards/export.csv", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "hazard.read", { tenantId: who.tenantId }, who.purpose);
+
+      const csv = await withTenant(who.tenantId, async (tx) => {
+        const hazards = (await tx.q(`SELECT * FROM hazard ORDER BY created_at DESC LIMIT 500`)).rows || [];
+        const relRes = await tx.q(`SELECT release_id, status, value, assurance_label FROM released_artifact`);
+        const releasedById = new Map<string, any>();
+        for (const r of relRes.rows || []) {
+          if (String(r.status) === "RELEASED") {
+            releasedById.set(String(r.release_id), r);
+          }
+        }
+        const headers = [
+          "Hazard ID",
+          "Title",
+          "Disposition",
+          "Residual Risk",
+          "Review Date",
+          "Release ID",
+          "Released Value",
+          "Assurance Label",
+          "Version"
+        ];
+        const lines = [headers.join(",")];
+        for (const h of hazards) {
+          const relId = h.release_id ? String(h.release_id) : "";
+          const rel = relId ? releasedById.get(relId) : null;
+          const row = [
+            escapeCsvCell(String(h.id)),
+            escapeCsvCell(String(h.title || "")),
+            escapeCsvCell(String(h.disposition || "")),
+            escapeCsvCell(String(h.residual_risk || "")),
+            escapeCsvCell(toDateOnly(h.review_date) || ""),
+            escapeCsvCell(rel ? relId : ""),
+            rel && rel.value !== null && rel.value !== undefined ? escapeCsvCell(Number(rel.value)) : "",
+            escapeCsvCell(rel ? String(rel.assurance_label || "") : ""),
+            escapeCsvCell(Number(h.version ?? 1))
+          ];
+          lines.push(row.join(","));
+        }
+        return lines.join("\n") + "\n";
+      });
+
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="abate-hazard-register.csv"`);
+      res.status(200).send(csv);
     } catch (err) {
       toErrorResponse(err, res);
     }

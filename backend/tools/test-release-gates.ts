@@ -158,6 +158,68 @@ async function main() {
     }
   });
 
+  await check("Membership-backed org cohort (no customCohortMembers) resolves principal.external_subject on live Postgres", async () => {
+    // A dedicated organization with its own members: the seeded org has already been published by earlier
+    // suites on this database, so a near-identical cohort would (correctly) be refused by the differencing guard.
+    const orgId = crypto.randomUUID();
+    await withTenant(tenantA, async (tx) => {
+      const parentId = String((await tx.q("SELECT id FROM organization WHERE tenant_id = $1 ORDER BY id LIMIT 1", [tenantA])).rows[0].id);
+      await tx.q("INSERT INTO organization (id, tenant_id, parent_id, name) VALUES ($1, $2, $3, $4)", [
+        orgId,
+        tenantA,
+        parentId,
+        `Release gates membership cohort ${run}`
+      ]);
+      for (let i = 0; i < 12; i++) {
+        const principalId = crypto.randomUUID();
+        await tx.q(
+          "INSERT INTO principal (id, tenant_id, external_subject, kind) SELECT $1, $2, $3, kind FROM principal LIMIT 1",
+          [principalId, tenantA, `release-gates|org-member|${run}|${i}`]
+        );
+        await tx.q(
+          "INSERT INTO effective_membership (id, tenant_id, principal_id, organization_id, domain_role, valid_from) VALUES ($1, $2, $3, $4, 'MEMBER', '2020-01-01')",
+          [crypto.randomUUID(), tenantA, principalId, orgId]
+        );
+      }
+    });
+    const principals = await withTenant(tenantA, async (tx) =>
+      (await tx.q(
+        `SELECT DISTINCT p.external_subject
+         FROM effective_membership m
+         JOIN principal p ON p.id = m.principal_id
+         WHERE m.tenant_id = $1 AND m.organization_id = $2`,
+        [tenantA, orgId]
+      )).rows.map((r: any) => String(r.external_subject))
+    );
+    assert.ok(principals.length >= 10, `expected >= 10 seeded org members, got ${principals.length}`);
+    // Use an ended 31-day window inside the cohort's effective_membership valid_from range.
+    const dayMs = 24 * 3600 * 1000;
+    const periodEnd = new Date(Date.now() - 2 * dayMs).toISOString();
+    const periodStart = new Date(Date.now() - 33 * dayMs).toISOString();
+    const factDay = new Date(Date.now() - 7 * dayMs).toISOString().slice(0, 10);
+    await load(principals.map((sub) => shift(sub, factDay, "20:00", "21:00")));
+    const res = await call("POST", "/releases/query", {
+      query: { metricId: "BOUNDARY_INTRUSION_SHARE", cohortRef: `org:${orgId}`, periodStart, periodEnd }
+    });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.status, "RELEASED");
+    assert.strictEqual(res.body.value, 100, "Membership-backed org query must compute 100% from ingested external_subject facts");
+
+    // Verify CSV channel parity: includes Limits & Assurance Label, zero contributor counts
+    const csvRes = await fetch(`${base}/releases/${res.body.releaseId}/export.csv`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.strictEqual(csvRes.status, 200);
+    const csvText = await csvRes.text();
+    assert.ok(csvText.includes("Limits,Assurance Label"), "CSV export must include Limits and Assurance Label columns");
+    assert.ok(!/contributor_count/i.test(csvText), "CSV export must never expose contributor_count");
+  });
+
+  await check("Metric recalculation rejects unknown metric IDs", async () => {
+    const bad = await call("POST", "/metrics/UNKNOWN_METRIC/recalculate", {});
+    assert.strictEqual(bad.status, 400);
+  });
+
   server.close();
   if (failed > 0) {
     console.error(`\n${failed} release gate checks FAILED (${passed} passed).`);

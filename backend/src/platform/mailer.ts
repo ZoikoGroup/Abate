@@ -8,7 +8,7 @@
 
 import crypto from "node:crypto";
 import nodemailer from "nodemailer";
-import { assertSafeOutboundUrl } from "./ssrf";
+import { safePinnedHttpRequest } from "./ssrf";
 
 export type MailStatus = "sent" | "failed" | "disabled" | "logged" | "suppressed";
 
@@ -208,9 +208,9 @@ export class HttpApiEmailProvider implements EmailProvider {
       return { status: "disabled" };
     }
     try {
-      await assertSafeOutboundUrl(apiUrl);
-      const res = await fetch(apiUrl, {
+      const res = await safePinnedHttpRequest(apiUrl, {
         method: "POST",
+        label: "Transactional email API endpoint",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`
@@ -223,13 +223,21 @@ export class HttpApiEmailProvider implements EmailProvider {
           html: msg.html,
           trackOpens: false,
           trackLinks: false
-        })
+        }),
+        timeoutMs: 8000,
+        maxResponseBytes: 64 * 1024
       });
-      if (!res.ok) {
+      if (res.status < 200 || res.status >= 300) {
         const safeError = sanitizeMailerError(`HTTP_${res.status}`);
         return { status: "failed", error: safeError };
       }
-      const data = (await res.json().catch(() => ({}))) as { id?: string; messageId?: string; MessageID?: string };
+      const data = (() => {
+        try {
+          return JSON.parse(res.text || "{}");
+        } catch {
+          return {};
+        }
+      })() as { id?: string; messageId?: string; MessageID?: string };
       const providerMessageId = data.id || data.messageId || data.MessageID || `http-${crypto.randomUUID()}`;
       console.log(
         JSON.stringify({

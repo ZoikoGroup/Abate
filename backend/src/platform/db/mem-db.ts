@@ -1852,6 +1852,17 @@ export class MemoryClient {
       return { rows: [artifact], rowCount: 1, command: "INSERT", oid: 0, fields: [] };
     }
 
+    // Released Artifact Update (e.g. SUPERSEDED during recalculation)
+    if (upper.includes("UPDATE RELEASED_ARTIFACT SET STATUS =")) {
+      const [status, releaseId] = params;
+      const artifact = memDb.releasedArtifacts.get(releaseId);
+      if (artifact && (!this.tenantContext || artifact.tenant_id === this.tenantContext)) {
+        artifact.status = status;
+        return { rows: [artifact], rowCount: 1, command: "UPDATE", oid: 0, fields: [] };
+      }
+      return { rows: [], rowCount: 0, command: "UPDATE", oid: 0, fields: [] };
+    }
+
     // Released Artifact Select (single read path: joins with privacy_release)
     if (upper.includes("FROM RELEASED_ARTIFACT")) {
       if (upper.includes("PERIOD_START <= $3") && upper.includes("PERIOD_END >= $2")) {

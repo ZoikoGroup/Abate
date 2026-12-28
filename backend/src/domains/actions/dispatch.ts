@@ -445,6 +445,9 @@ export async function reconcileUnknownOutcome(
   attemptId: string,
   audit?: ActionAudit
 ): Promise<DispatchResult> {
+  if (audit) {
+    requireActionRole(audit.actor, "action.dispatch", audit.purpose);
+  }
   const attempt = await withTenant(tenantId, async (tx) =>
     (await tx.q("SELECT * FROM action_attempt WHERE id = $1", [attemptId])).rows.find((a: any) => a.id === attemptId)
   );
@@ -478,16 +481,20 @@ export async function reconcileUnknownOutcome(
   }
 
   if (receipt.status === "DELIVERED") {
-    await recordOutcome(tenantId, attemptId, fencingToken, "SUCCEEDED", {
+    if (!(await recordOutcome(tenantId, attemptId, fencingToken, "SUCCEEDED", {
       ...receipt,
       reconciled: true
-    }, audit, "action.reconcile");
+    }, audit, "action.reconcile"))) {
+      throw new AppError("CONFLICT", "Fencing token mismatch: a newer worker has taken over this action attempt.");
+    }
     return { state: "SUCCEEDED", fencingToken, receipt: { ...receipt, reconciled: true } };
   }
 
-  await recordOutcome(tenantId, attemptId, fencingToken, "FAILED", {
+  if (!(await recordOutcome(tenantId, attemptId, fencingToken, "FAILED", {
     ...receipt,
     reconciled: true
-  }, audit, "action.reconcile");
+  }, audit, "action.reconcile"))) {
+    throw new AppError("CONFLICT", "Fencing token mismatch: a newer worker has taken over this action attempt.");
+  }
   return { state: "FAILED", fencingToken, error: "Provider confirmed effect was not executed; safe to re-propose." };
 }

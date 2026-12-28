@@ -316,3 +316,204 @@ export async function listWorkFacts(args: {
   });
 }
 
+/**
+ * Phase 2: Schedules a connector historical backfill as a tracked async_job with progress,
+ * transactional audit_event, and outbox event. Refuses disconnected/revoked connections.
+ */
+export async function startConnectionBackfill(args: {
+  who: AuthenticatedIdentity;
+  actor: Actor;
+  connectionId: string;
+  windowStart: string;
+  windowEnd: string;
+  idempotencyKey?: string;
+}) {
+  authorize(args.actor, "connection.admin");
+  const startMs = Date.parse(args.windowStart);
+  const endMs = Date.parse(args.windowEnd);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs >= endMs) {
+    throw new AppError("VALIDATION", "windowStart must be an ISO-8601 timestamp earlier than windowEnd.");
+  }
+  const maxSpanMs = 365 * 24 * 3600 * 1000;
+  if (endMs - startMs > maxSpanMs) {
+    throw new AppError("VALIDATION", "Backfill window cannot exceed 365 days.");
+  }
+
+  const idempotencyKey = args.idempotencyKey || `backfill:${args.connectionId}:${args.windowStart}:${args.windowEnd}`;
+  const requestHash = computeRequestHash({
+    op: "connection.backfill",
+    connectionId: args.connectionId,
+    windowStart: args.windowStart,
+    windowEnd: args.windowEnd
+  });
+
+  return runCommand({
+    tenantId: args.who.tenantId,
+    operation: "connection.backfill",
+    idempotencyKey,
+    requestHash,
+    actor: args.actor,
+    body: async (tx) => {
+      const connRes = await tx.q(`SELECT * FROM connection WHERE id = $1 FOR NO KEY UPDATE`, [args.connectionId]);
+      if (connRes.rowCount === 0) {
+        throw new AppError("NOT_FOUND", "Not found.");
+      }
+      const conn = connRes.rows[0];
+      if (isTerminalConnectionState(String(conn.state))) {
+        throw new AppError("FORBIDDEN", `Connection is ${conn.state}; backfill cannot be scheduled.`);
+      }
+      const jobId = crypto.randomUUID();
+      const summary = {
+        connectionId: args.connectionId,
+        source: String(conn.source),
+        windowStart: args.windowStart,
+        windowEnd: args.windowEnd,
+        accepted: 0,
+        rejected: 0
+      };
+      await tx.q(
+        `INSERT INTO async_job (id, tenant_id, job_type, state, progress, result_summary, error_code)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [jobId, tx.tenantId, "CONNECTOR_BACKFILL", "QUEUED", 0, JSON.stringify(summary), null]
+      );
+      return {
+        result: {
+          jobId,
+          connectionId: args.connectionId,
+          status: "QUEUED" as const,
+          progress: 0,
+          windowStart: args.windowStart,
+          windowEnd: args.windowEnd
+        },
+        audit: {
+          purpose: args.who.purpose,
+          command: "connection.backfill",
+          resourceType: "connection",
+          resourceId: args.connectionId,
+          resourceVersion: 1,
+          result: "SUCCESS" as const,
+          evidenceRefs: [`connection/${args.connectionId}`, `async_job/${jobId}`]
+        },
+        events: [
+          {
+            aggregate: "connection",
+            aggregateId: args.connectionId,
+            aggregateVersion: 1,
+            eventType: "connection.backfill.requested",
+            schemaVersion: "v1.0",
+            purpose: args.who.purpose,
+            refs: [`connection/${args.connectionId}`, `async_job/${jobId}`]
+          }
+        ]
+      };
+    }
+  });
+}
+
+export async function getConnectionBackfillProgress(args: {
+  who: AuthenticatedIdentity;
+  actor: Actor;
+  connectionId: string;
+  jobId: string;
+}) {
+  authorize(args.actor, "connection.read");
+  return withTenant(args.who.tenantId, async (tx) => {
+    const connRes = await tx.q(`SELECT id FROM connection WHERE id = $1`, [args.connectionId]);
+    if (connRes.rowCount === 0) {
+      throw new AppError("NOT_FOUND", "Not found.");
+    }
+    const jobRes = await tx.q(`SELECT * FROM async_job WHERE id = $1`, [args.jobId]);
+    const row = (jobRes.rows || []).find((r: any) => String(r.id) === args.jobId && String(r.job_type) === "CONNECTOR_BACKFILL");
+    if (!row) {
+      throw new AppError("NOT_FOUND", "Backfill job not found.");
+    }
+    const summary = typeof row.result_summary === "string"
+      ? (() => { try { return JSON.parse(row.result_summary); } catch { return {}; } })()
+      : (row.result_summary || {});
+    if (summary.connectionId && String(summary.connectionId) !== args.connectionId) {
+      throw new AppError("NOT_FOUND", "Backfill job not found.");
+    }
+    return {
+      jobId: String(row.id),
+      connectionId: args.connectionId,
+      state: String(row.state),
+      progress: Number(row.progress ?? 0),
+      summary,
+      errorCode: row.error_code ?? null
+    };
+  });
+}
+
+/**
+ * Phase 2: Rotates a connector's ingest/webhook signing credential.
+ * Never logs or persists raw credentials in audit/outbox; records only the SHA-256 fingerprint.
+ */
+export async function rotateConnectionCredentials(args: {
+  who: AuthenticatedIdentity;
+  actor: Actor;
+  connectionId: string;
+  reason?: string;
+  idempotencyKey?: string;
+}) {
+  authorize(args.actor, "connection.admin");
+  const safeReason = (args.reason || "scheduled_rotation").trim().slice(0, 120);
+  const idempotencyKey = args.idempotencyKey || `rotate:${args.connectionId}:${crypto.randomUUID()}`;
+  const requestHash = computeRequestHash({
+    op: "connection.rotate_credentials",
+    connectionId: args.connectionId,
+    reason: safeReason
+  });
+
+  return runCommand({
+    tenantId: args.who.tenantId,
+    operation: "connection.rotate_credentials",
+    idempotencyKey,
+    requestHash,
+    actor: args.actor,
+    body: async (tx) => {
+      const connRes = await tx.q(`SELECT * FROM connection WHERE id = $1 FOR NO KEY UPDATE`, [args.connectionId]);
+      if (connRes.rowCount === 0) {
+        throw new AppError("NOT_FOUND", "Not found.");
+      }
+      const conn = connRes.rows[0];
+      if (isTerminalConnectionState(String(conn.state))) {
+        throw new AppError("FORBIDDEN", `Connection is ${conn.state}; credentials cannot be rotated.`);
+      }
+      const keyId = `ck_${crypto.randomUUID().slice(0, 12)}`;
+      const newCredential = `abate_conn_${crypto.randomBytes(32).toString("base64url")}`;
+      const keyFingerprint = crypto.createHash("sha256").update(newCredential, "utf8").digest("hex").slice(0, 16);
+      const rotatedAt = new Date().toISOString();
+
+      return {
+        result: {
+          connectionId: args.connectionId,
+          keyId,
+          keyFingerprint,
+          rotatedAt,
+          newCredential
+        },
+        audit: {
+          purpose: args.who.purpose,
+          command: "connection.rotate_credentials",
+          resourceType: "connection",
+          resourceId: args.connectionId,
+          resourceVersion: 1,
+          result: "SUCCESS" as const,
+          evidenceRefs: [`connection/${args.connectionId}`, `key/${keyId}`, `fp/${keyFingerprint}`]
+        },
+        events: [
+          {
+            aggregate: "connection",
+            aggregateId: args.connectionId,
+            aggregateVersion: 1,
+            eventType: "connection.credentials.rotated",
+            schemaVersion: "v1.0",
+            purpose: args.who.purpose,
+            refs: [`connection/${args.connectionId}`, `key/${keyId}`, `fp/${keyFingerprint}`]
+          }
+        ]
+      };
+    }
+  });
+}
+

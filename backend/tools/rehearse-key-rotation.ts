@@ -12,6 +12,7 @@ import { buildConfig, resetConfigCache } from "../src/platform/config";
 import { verifyOidcJwt, resetOidcKeyCache } from "../src/platform/oidc";
 import { mintGrant, verifyGrant, paramHashOf } from "../src/domains/actions";
 import { signConnectorWebhook, verifyConnectorWebhookRequest, clearWebhookReplayCache } from "../src/domains/ingest/webhook-auth";
+import { deriveAllPseudonymsForSubject, deriveLegacyUnversionedPseudonym, derivePseudonym, deriveTenantPseudonymKey, parsePseudonymVersion } from "../src/domains/work/pseudonym";
 import { telemetry } from "../src/platform/telemetry";
 import { GOLDEN_01 } from "../src/fixtures/golden01";
 
@@ -136,9 +137,35 @@ async function main() {
   checks.push({ name: "CONNECTOR_WEBHOOK_SECRET rotation rejects old HMAC and accepts new HMAC", status: "PASS" });
   console.log("  ✔ CONNECTOR_WEBHOOK_SECRET rotation rejects old HMAC and accepts new HMAC");
 
-  // 4. Verify zero secret canary values appear in telemetry or error logs
+  // 4. PSEUDONYM_SECRET Zero-Downtime Dual-Version Rotation (v1 -> v2 + previous v1)
+  const psnOld = "rotation_canary_pseudonym_secret_v1_minimum_32_characters";
+  const psnNew = "rotation_canary_pseudonym_secret_v2_minimum_32_characters";
+  const psnKeyA1 = deriveTenantPseudonymKey(psnOld, GOLDEN_01.tenantA.id, "v1");
+  const psnKeyB1 = deriveTenantPseudonymKey(psnOld, GOLDEN_01.tenantB.id, "v1");
+  const expectedV1 = derivePseudonym(psnKeyA1, "emp-rot-1", "v1");
+  const expectedLegacyV1 = deriveLegacyUnversionedPseudonym(psnKeyA1, "emp-rot-1");
+  const tenantBV1 = derivePseudonym(psnKeyB1, "emp-rot-1", "v1");
+  assert.notStrictEqual(expectedV1, tenantBV1, "Same subject in two tenants must differ");
+  const dualPsns = deriveAllPseudonymsForSubject(
+    {
+      pseudonymSecret: psnNew,
+      pseudonymKeyVersion: "v2",
+      pseudonymSecretPrevious: psnOld,
+      pseudonymKeyVersionPrevious: "v1"
+    },
+    GOLDEN_01.tenantA.id,
+    "emp-rot-1"
+  );
+  assert.strictEqual(dualPsns.length, 3, "Dual-version rotation must yield v2, v1, and pre-change unversioned v1 pseudonyms");
+  assert.strictEqual(parsePseudonymVersion(dualPsns[0])?.version, "v2");
+  assert.strictEqual(dualPsns[1], expectedV1, "Previous v1 pseudonym must remain resolvable during rotation");
+  assert.strictEqual(dualPsns[2], expectedLegacyV1, "Pre-change unversioned v1 pseudonym must remain resolvable during rotation");
+  checks.push({ name: "PSEUDONYM_SECRET dual-version rotation resolves v2 + v1 with tenant isolation", status: "PASS" });
+  console.log("  ✔ PSEUDONYM_SECRET dual-version rotation resolves v2 + v1 with tenant isolation");
+
+  // 5. Verify zero secret canary values appear in telemetry or error logs
   const telemetryDump = JSON.stringify({ records: telemetry.snapshot(), errors: telemetry.errorLog });
-  for (const canary of [secretOld, secretNew, whOld, whNew]) {
+  for (const canary of [secretOld, secretNew, whOld, whNew, psnOld, psnNew]) {
     assert.ok(!telemetryDump.includes(canary), "Secret canary leaked into telemetry or error logs!");
   }
   checks.push({ name: "Zero secret material leaked into telemetry or error logs", status: "PASS" });

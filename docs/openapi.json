@@ -612,10 +612,24 @@
         "tags": [
           "Cohort Privacy & Measurement"
         ],
-        "summary": "List approved metric definitions (e.g. BOUNDARY_INTRUSION_SHARE)",
+        "summary": "List governed metric definitions (DRAFT and immutable APPROVED versions, e.g. BOUNDARY_INTRUSION_SHARE)",
         "responses": {
           "200": {
             "description": "Metric definitions"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Cohort Privacy & Measurement"
+        ],
+        "summary": "Create a new DRAFT metric definition version (cannot lower n>=10 floor or 28-day window)",
+        "responses": {
+          "201": {
+            "description": "Metric definition created in DRAFT state"
+          },
+          "400": {
+            "description": "Validation error or floor/window violation"
           }
         }
       }
@@ -5228,6 +5242,196 @@
           },
           "403": {
             "description": "Role or sector pack restriction"
+          }
+        }
+      }
+    },
+    "/connections/{id}/backfill": {
+      "post": {
+        "tags": [
+          "Ingestion & Ledger (Phase 2)"
+        ],
+        "summary": "Schedule a historical connector backfill as a tracked async job with progress",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Backfill async job queued with initial progress"
+          },
+          "400": {
+            "description": "Invalid backfill window"
+          },
+          "403": {
+            "description": "Connection disconnected or insufficient role"
+          },
+          "404": {
+            "description": "Connection not found"
+          }
+        }
+      }
+    },
+    "/connections/{id}/backfill/{jobId}": {
+      "get": {
+        "tags": [
+          "Ingestion & Ledger (Phase 2)"
+        ],
+        "summary": "Poll progress and safe summary of a connector backfill async job",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Backfill job state and progress percentage"
+          },
+          "404": {
+            "description": "Connection or backfill job not found"
+          }
+        }
+      }
+    },
+    "/connections/{id}/rotate-credentials": {
+      "post": {
+        "tags": [
+          "Ingestion & Ledger (Phase 2)"
+        ],
+        "summary": "Rotate connector signing credential and record SHA-256 fingerprint in audit/outbox (never logs raw secret)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "New credential returned once alongside keyId and SHA-256 fingerprint"
+          },
+          "403": {
+            "description": "Connection disconnected or insufficient role"
+          },
+          "404": {
+            "description": "Connection not found"
+          }
+        }
+      }
+    },
+    "/hazards/export.csv": {
+      "get": {
+        "tags": [
+          "Hazards & Controls (Phase 4)"
+        ],
+        "summary": "Export tenant hazard register CSV with released Plane A values and review dates only (formula-safe)",
+        "responses": {
+          "200": {
+            "description": "text/csv hazard register export"
+          },
+          "403": {
+            "description": "Insufficient role"
+          }
+        }
+      }
+    },
+    "/ai-changes/{id}/export": {
+      "get": {
+        "tags": [
+          "Governed AI Change (Domain S14)"
+        ],
+        "summary": "Export content-hashed Plane B AI Work-Design Change assessment report JSON",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Structured Plane B assessment report with SHA-256 manifestHash"
+          },
+          "403": {
+            "description": "Feature flag disabled or insufficient role"
+          },
+          "404": {
+            "description": "Assessment not found"
+          }
+        }
+      }
+    },
+    "/metrics/definitions/{id}/approve": {
+      "post": {
+        "tags": [
+          "Privacy Compiler & Analytics (Phase 3)"
+        ],
+        "summary": "Approve a DRAFT metric definition (immutable once APPROVED; re-approving returns 409 CONFLICT)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approved immutable metric definition"
+          },
+          "404": {
+            "description": "Metric definition not found"
+          },
+          "409": {
+            "description": "Already APPROVED and immutable"
           }
         }
       }

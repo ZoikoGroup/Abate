@@ -19,7 +19,7 @@ import { authenticate, resolveActor, authorize } from "./domains/tenant/auth";
 import { createOrganization, getOrganization, listOrganizations, getTenant } from "./domains/tenant/commands";
 import { rateLimitMiddleware } from "./platform/rate-limit";
 import { applyCursorPagination, setPaginationHeaders, validateAllowedQueryParams } from "./platform/pagination";
-import { compileRelease, getRelease } from "./domains/privacy";
+import { compileRelease, getRelease, createMetricDefinitionDraft, approveMetricDefinition } from "./domains/privacy";
 import { resolveTenantSectorProfile, setTenantSectorSetting, describeSectorScope, getSectorMapping, isSectorPackEnabledForTenants } from "./domains/lifecycle";
 import { SECTOR_KEY_PATTERN } from "./domains/lifecycle/sector-pack";
 import { telemetry, telemetryMiddleware, classifyRoute } from "./platform/telemetry";
@@ -28,7 +28,7 @@ import { withTenant, isPostgresRequired } from "./platform/db/with-tenant";
 import { collectLiveOperationalState, readLiveWorkerMetrics } from "./worker/live-metrics";
 import { drainOnce } from "./worker/outbox-publisher";
 import { seedTwoTenants } from "./fixtures/seed";
-import { getHeader, parseLimit, parseOptionalIsoTimestamp, checkPgHealthSafe } from "./routes/helpers";
+import { getHeader, parseLimit, parseOptionalIsoTimestamp, checkPgHealthSafe, escapeCsvCell } from "./routes/helpers";
 import { registerAuthRoutes } from "./routes/auth";
 import { registerRegistrationRoutes } from "./routes/registration";
 import { registerIngestRoutes } from "./routes/ingest";
@@ -728,8 +728,9 @@ app.post("/api/v2/releases/query", async (req: Request, res: Response) => {
 
     // Extract query and optional custom cohort members (used by Reconstruction Lab)
     const rawQuery = isWrapped ? bodyObj.query : bodyObj;
+    const runtimeCfg = loadConfig();
     // Caller-supplied cohorts bypass the n>=10 privacy floor, so they are a Reconstruction Lab feature for local/test only
-    const customCohortMembers = (cfg.appEnv === "local" || cfg.appEnv === "test")
+    const customCohortMembers = (runtimeCfg.appEnv === "local" || runtimeCfg.appEnv === "test")
       && Array.isArray(bodyObj.customCohortMembers)
       ? bodyObj.customCohortMembers
       : undefined;
@@ -800,11 +801,10 @@ app.get("/api/v2/releases/:id/export.csv", async (req: Request, res: Response) =
       throw new AppError("NOT_FOUND", "No approved release found to export.");
     }
 
-    const headers = "Release ID,Metric,Version,Value,Unit,Period Start,Period End,Quality,Interpretation\n";
-    const escapeCsv = (str: string) => `"${str.replace(/"/g, '""')}"`;
-    const row = `${release.releaseId},${escapeCsv(release.metricName)},${release.version},${release.value},${release.unit},${release.periodStart},${release.periodEnd},${release.quality},${escapeCsv(release.interpretation || "")}\n`;
+    const headers = "Release ID,Metric,Version,Value,Unit,Period Start,Period End,Quality,Interpretation,Limits,Assurance Label\n";
+    const row = `${escapeCsvCell(release.releaseId)},${escapeCsvCell(release.metricName)},${escapeCsvCell(release.version)},${escapeCsvCell(release.value)},${escapeCsvCell(release.unit)},${escapeCsvCell(release.periodStart)},${escapeCsvCell(release.periodEnd)},${escapeCsvCell(release.quality)},${escapeCsvCell(release.interpretation || "")},${escapeCsvCell(release.limits || "")},${escapeCsvCell(release.assuranceLabel || "")}\n`;
 
-    res.setHeader("Content-Type", "text/csv");
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="release-${release.releaseId.slice(0, 8)}.csv"`);
     res.status(200).send(headers + row);
   } catch (err) {
@@ -814,6 +814,49 @@ app.get("/api/v2/releases/:id/export.csv", async (req: Request, res: Response) =
 
 
 
+// Phase 3: Metric Definition Approval Workflow (DRAFT -> APPROVED, immutable once approved)
+const CreateMetricDefinitionBody = z.object({
+  metricId: z.string().regex(/^[A-Z0-9_]{3,64}$/),
+  name: z.string().min(3).max(120),
+  description: z.string().min(10).max(500),
+  unit: z.string().min(1).max(32),
+  minContributors: z.number().int().min(10).optional(),
+  minWindowDays: z.number().int().min(28).optional()
+}).strict();
+
+app.post("/api/v2/metrics/definitions", async (req: Request, res: Response) => {
+  try {
+    const who = await authenticate(getHeader(req, "authorization"));
+    const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+    authorize(actor, "metric.recalculate", { tenantId: who.tenantId }, who.purpose);
+    const input = CreateMetricDefinitionBody.parse(req.body ?? {});
+    const created = createMetricDefinitionDraft({
+      tenantId: who.tenantId,
+      actorId: actor.principalId,
+      ...input
+    });
+    res.status(201).json(created);
+  } catch (err) {
+    toErrorResponse(err, res);
+  }
+});
+
+app.post("/api/v2/metrics/definitions/:id/approve", async (req: Request, res: Response) => {
+  try {
+    const who = await authenticate(getHeader(req, "authorization"));
+    const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+    authorize(actor, "metric.recalculate", { tenantId: who.tenantId }, who.purpose);
+    const approved = approveMetricDefinition({
+      tenantId: who.tenantId,
+      definitionId: String(req.params.id),
+      approverId: actor.principalId
+    });
+    res.status(200).json(approved);
+  } catch (err) {
+    toErrorResponse(err, res);
+  }
+});
+
 // Trigger metric recomputation after correction (transactional command with audit, outbox, and durable async_job)
 app.post("/api/v2/metrics/:id/recalculate", async (req: Request, res: Response) => {
   try {
@@ -822,6 +865,9 @@ app.post("/api/v2/metrics/:id/recalculate", async (req: Request, res: Response) 
     authorize(actor, "metric.recalculate", { tenantId: who.tenantId }, who.purpose);
 
     const metricId = String(req.params.id);
+    if (metricId !== "BOUNDARY_INTRUSION_SHARE") {
+      throw new AppError("VALIDATION", "The request failed validation on field(s): metricId.", undefined, undefined, ["metricId"]);
+    }
     const idempotencyKey =
       getHeader(req, "idempotency-key") ||
       getHeader(req, "x-idempotency-key");
@@ -839,10 +885,11 @@ app.post("/api/v2/metrics/:id/recalculate", async (req: Request, res: Response) 
       body: async (tx) => {
         const jobId = crypto.randomUUID();
         let recalculatedCount = 0;
-        const staleReleases = (await tx.q("SELECT * FROM privacy_release")).rows
+        const staleReleases = (await tx.q("SELECT * FROM privacy_release FOR UPDATE")).rows
           .filter((r: any) => r.metric_id === metricId && r.status === "STALE");
         for (const r of staleReleases) {
           await tx.q("UPDATE privacy_release SET status = $1 WHERE id = $2", ["SUPERSEDED", r.id]);
+          await tx.q("UPDATE released_artifact SET status = $1 WHERE release_id = $2", ["SUPERSEDED", r.id]);
           recalculatedCount++;
         }
         await tx.q(

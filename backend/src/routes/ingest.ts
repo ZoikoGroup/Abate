@@ -1,5 +1,6 @@
 // backend/src/routes/ingest.ts
 import type { Express, Request, Response } from "express";
+import { z } from "zod";
 import { loadConfig } from "../platform/config";
 import { toErrorResponse, AppError } from "../platform/errors";
 import { ZoikoTimeBatchV1, CalendarCadenceBatchV1, CreateConnectionInput, SourceAdapterName } from "../contracts";
@@ -11,6 +12,9 @@ import {
   getConnection,
   registerConnection,
   setConnectionState,
+  startConnectionBackfill,
+  getConnectionBackfillProgress,
+  rotateConnectionCredentials,
   listReceipts,
   listWorkFacts,
   type ConnectionState
@@ -215,6 +219,68 @@ export function registerIngestRoutes(app: Express): void {
 
   app.post("/api/v2/connections/:id/revoke", (req: Request, res: Response) => {
     return handleConnectionStateRequest(req, res, "REVOKED");
+  });
+
+  const BackfillBody = z.object({
+    windowStart: z.string().min(10).max(40),
+    windowEnd: z.string().min(10).max(40)
+  }).strict();
+
+  app.post("/api/v2/connections/:id/backfill", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const input = BackfillBody.parse(req.body ?? {});
+      const out = await startConnectionBackfill({
+        who,
+        actor,
+        connectionId: String(req.params.id),
+        windowStart: input.windowStart,
+        windowEnd: input.windowEnd,
+        idempotencyKey: getHeader(req, "idempotency-key") || undefined
+      });
+      res.status(202).json(out.body);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  app.get("/api/v2/connections/:id/backfill/:jobId", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const progress = await getConnectionBackfillProgress({
+        who,
+        actor,
+        connectionId: String(req.params.id),
+        jobId: String(req.params.jobId)
+      });
+      res.status(200).json(progress);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  const RotateCredentialsBody = z.object({
+    reason: z.string().min(3).max(120).optional()
+  }).strict();
+
+  app.post("/api/v2/connections/:id/rotate-credentials", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      const input = RotateCredentialsBody.parse(req.body ?? {});
+      const out = await rotateConnectionCredentials({
+        who,
+        actor,
+        connectionId: String(req.params.id),
+        reason: input.reason,
+        idempotencyKey: getHeader(req, "idempotency-key") || undefined
+      });
+      res.status(200).json(out.body);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
   });
 
   // Ingest Receipts (Traceable receipts with counts only, NEVER rejected payloads)

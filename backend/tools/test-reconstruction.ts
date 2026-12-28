@@ -636,6 +636,97 @@ async function main() {
     }
   );
 
+  // --------------------------------------------------------------------------
+  // TEST 10: Membership-Backed Cohort Resolves principal.external_subject
+  // --------------------------------------------------------------------------
+  await runTest(
+    "Membership-Backed Cohort: org:<uuid> without customCohortMembers resolves principal.external_subject and measures ingested work facts",
+    async () => {
+      const who = {
+        tenantId: tenantAId,
+        subject: "auth0|user-tenant-a-risk-owner",
+        purpose: GOLDEN_01.tenantA.defaultPurpose,
+        role: "RISK_OWNER"
+      };
+      const actor = await resolveActor(tenantAId, who.subject);
+      const conn = await registerConnection({
+        who,
+        actor,
+        input: {
+          source: "ZoikoTime",
+          contractId: "00000000-0000-4000-a005-000000000001",
+          expectedCadenceSeconds: 3600
+        },
+        idempotencyKey: `recon-org-conn-${crypto.randomUUID()}`
+      });
+
+      const run = crypto.randomUUID().slice(0, 8);
+      // Seeded org 00000000-0000-4000-a001-000000000001 has 16 principals:
+      // auth0|user-tenant-a-risk-owner and auth0|user-tenant-a-member-002..016
+      const seededSubjects = [
+        "auth0|user-tenant-a-risk-owner",
+        ...Array.from({ length: 15 }, (_, i) => `auth0|user-tenant-a-member-${String(i + 2).padStart(3, "0")}`)
+      ];
+      // Ingest 100% outside-schedule work for all 16 seeded principals inside the seeded
+      // effective_membership window (seedTwoTenants sets valid_from = now - 90 days) and
+      // already ended (periodEnd = now - 2 days, span = 31 days >= 28d Class B floor).
+      const winEndMs = Date.now() - 2 * 24 * 3600 * 1000;
+      const winStartMs = winEndMs - 31 * 24 * 3600 * 1000;
+      const factDayIso = new Date(winEndMs - 5 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+      const febStart = new Date(winStartMs).toISOString();
+      const febEnd = new Date(winEndMs).toISOString();
+      const batchKey = `recon-org-batch-${crypto.randomUUID()}`;
+      const ingest = await ingestBatch({
+        who,
+        actor,
+        batch: {
+          connectionId: conn.body.id,
+          batchId: batchKey,
+          items: seededSubjects.map((sub, idx) => ({
+            recordId: `org-ext-${run}-${idx}`,
+            revision: 1,
+            subjectRef: sub,
+            startUtc: `${factDayIso}T20:00:00Z`,
+            endUtc: `${factDayIso}T21:00:00Z`,
+            workTz: "UTC",
+            kind: "WORK" as const
+          }))
+        },
+        idempotencyKey: batchKey
+      });
+      assert.strictEqual(ingest.body.accepted, 16);
+
+      // Query WITHOUT customCohortMembers (staging/production path)
+      const orgRes = await compileRelease(tenantAId, {
+        metricId: "BOUNDARY_INTRUSION_SHARE",
+        metricVersion: 1,
+        cohortRef: "org:00000000-0000-4000-a001-000000000001",
+        periodStart: febStart,
+        periodEnd: febEnd,
+        releaseClass: "CLASS_B"
+      });
+      assert.strictEqual(orgRes.status, "RELEASED");
+      await withTenant(tenantAId, async (tx) => {
+        const row = (await tx.q("SELECT value FROM released_artifact WHERE release_id = $1", [orgRes.releaseId])).rows[0];
+        assert.strictEqual(
+          Number(row.value),
+          100,
+          "Membership-backed org cohort must resolve principal.external_subject and compute 100% outside-schedule share (not 25% golden fallback)"
+        );
+      });
+
+      // Review 1(b): Prove raw external_subject values NEVER reach logs, disclosure_ledger, or release responses
+      const canarySubject = "auth0|user-tenant-a-member-002";
+      await withReleaseCompiler(tenantAId, async (tx) => {
+        const ledger = (await tx.q("SELECT cohort_members, contributor_set, cohort_set_hash FROM disclosure_ledger WHERE tenant_id = $1", [tenantAId])).rows;
+        const serializedLedger = JSON.stringify(ledger);
+        assert.ok(!serializedLedger.includes(canarySubject), "Raw external_subject MUST NEVER appear in disclosure_ledger");
+        const artifacts = (await tx.q("SELECT * FROM released_artifact WHERE release_id = $1", [orgRes.releaseId])).rows;
+        assert.ok(!JSON.stringify(artifacts).includes(canarySubject), "Raw external_subject MUST NEVER appear in released_artifact");
+      });
+    }
+  );
+
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);
   console.log(`\n\x1b[32m[SUCCESS] All ${passed}/${total} Reconstruction Attack Lab tests PASSED.\x1b[0m\n`);
 }

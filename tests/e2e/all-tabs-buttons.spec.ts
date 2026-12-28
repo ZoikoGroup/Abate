@@ -5,6 +5,7 @@
 import { test, expect, type Page } from "@playwright/test";
 
 const BASE_URL = process.env.PLAYWRIGHT_TEST_BASE_URL || "http://127.0.0.1:5173";
+const TENANT_A_ID = "00000000-0000-4000-a000-00000000000a";
 const TENANT_B_ID = "00000000-0000-4000-b000-00000000000b";
 
 async function openTab(page: Page, tabName: string) {
@@ -418,14 +419,55 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     expect((await refRes).status()).toBe(200);
 
-    // Ensure Plane B flag enabled
+    // Tenant self-enable of Plane B flag must be refused (403) — requires Platform Super Admin four-eyes
     const enableBtn = page.getByRole("button", { name: /Enable Plane B Now|DISABLED/i }).first();
     if (await enableBtn.isVisible()) {
       const flagRes = page.waitForResponse(r => r.url().includes("/api/v2/flags") && r.request().method() === "POST");
       await enableBtn.click();
-      expect((await flagRes).status()).toBe(200);
-      await expect(page.getByText(/Feature Flag 'outcomes_plane_b' ENABLED/i)).toBeVisible();
+      expect((await flagRes).status()).toBe(403);
     }
+
+    // Enable outcomes_plane_b & ai_change_assessment via real Platform Super Admin four-eyes approval
+    const enableFlagViaFourEyes = async (flag: "outcomes_plane_b" | "ai_change_assessment") => {
+      const s1 = await page.request.post("/api/v2/auth/super-admin-token", {
+        data: { operator: "e2e.flag.admin.one", stepUp: true }
+      });
+      expect(s1.status()).toBe(200);
+      const s1Json = await s1.json();
+      const tok1 = s1Json.token as string;
+      const csrf1 = s1Json.csrfToken as string;
+      const reqRes = await page.request.post("/api/v2/admin/feature-flags", {
+        headers: { Authorization: `Bearer ${tok1}`, "x-csrf-token": csrf1 },
+        data: {
+          tenantId: TENANT_A_ID,
+          flag,
+          enabled: true,
+          reason: `E2E four-eyes enable for ${flag}`
+        }
+      });
+      expect(reqRes.status()).toBe(202);
+      const approvalId = (await reqRes.json()).approvalRequest?.id as string;
+      expect(approvalId).toBeTruthy();
+
+      const s2 = await page.request.post("/api/v2/auth/super-admin-token", {
+        data: { operator: "e2e.flag.admin.two", stepUp: true }
+      });
+      expect(s2.status()).toBe(200);
+      const s2Json = await s2.json();
+      const tok2 = s2Json.token as string;
+      const csrf2 = s2Json.csrfToken as string;
+      const appRes = await page.request.post(`/api/v2/admin/approvals/${approvalId}/approve`, {
+        headers: { Authorization: `Bearer ${tok2}`, "x-csrf-token": csrf2 },
+        data: { reason: `Second Super Admin approval for ${flag}` }
+      });
+      expect(appRes.status()).toBe(200);
+    };
+
+    await enableFlagViaFourEyes("outcomes_plane_b");
+    await enableFlagViaFourEyes("ai_change_assessment");
+    const refreshAfterFlags = page.waitForResponse(r => r.url().includes("/api/v2/flags") && r.request().method() === "GET");
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    expect((await refreshAfterFlags).status()).toBe(200);
 
     // 1. Prohibited Claim Injection (real 400 VALIDATION, not 404!)
     const prohRes = page.waitForResponse(r => r.url().includes("/api/v2/outcomes/evaluations") && r.request().method() === "POST");
@@ -438,15 +480,6 @@ test.describe("All Tabs & Buttons Full Real Verification", () => {
     await page.getByRole("button", { name: /Record Evaluation \(Plane B\)/i }).click();
     expect((await evalRes).status()).toBe(201);
     await expect(page.getByText(/PLANE B OUTCOME EVALUATION RECORDED/i)).toBeVisible();
-
-    // AI change writes are behind their own flag, off by default
-    const aiFlagBtn = page.getByRole("button", { name: /Turn on AI change assessment/i });
-    if (await aiFlagBtn.isVisible()) {
-      const aiFlagRes = page.waitForResponse(r => r.url().includes("/api/v2/flags") && r.request().method() === "POST");
-      await aiFlagBtn.click();
-      expect((await aiFlagRes).status()).toBe(200);
-      await expect(page.getByText(/Feature Flag 'ai_change_assessment' ENABLED/i)).toBeVisible();
-    }
 
     // Register AI Profile
     const regAi = page.waitForResponse(r => r.url().endsWith("/api/v2/ai-changes") && r.request().method() === "POST");

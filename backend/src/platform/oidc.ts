@@ -4,7 +4,44 @@ import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import { AppConfig, isDevTokenEnabled, loadConfig } from "./config";
 import { AppError } from "./errors";
-import { assertSafeOutboundUrl } from "./ssrf";
+import { safePinnedHttpRequest, assertSafeOutboundUrl } from "./ssrf";
+
+const NATIVE_FETCH = globalThis.fetch;
+
+async function oidcHttpRequest(
+  url: string,
+  opts: {
+    method: "GET" | "POST";
+    cfg: AppConfig;
+    label: string;
+    headers: Record<string, string>;
+    body?: string;
+    timeoutMs: number;
+  }
+): Promise<{ status: number; text: string }> {
+  // In local/test only, honor a test-mocked globalThis.fetch (while still validating outbound URL).
+  // In staging/production, ALWAYS use IP-pinned safePinnedHttpRequest.
+  if ((opts.cfg.appEnv === "local" || opts.cfg.appEnv === "test") && globalThis.fetch !== NATIVE_FETCH) {
+    assertSafeOutboundUrl(url, { cfg: opts.cfg, allowLocalInDev: true, label: opts.label });
+    const r = await globalThis.fetch(url, {
+      method: opts.method,
+      headers: opts.headers,
+      body: opts.body,
+      redirect: "error"
+    });
+    return { status: r.status, text: await r.text() };
+  }
+  return safePinnedHttpRequest(url, {
+    method: opts.method,
+    cfg: opts.cfg,
+    allowLocalInDev: true,
+    label: opts.label,
+    headers: opts.headers,
+    body: opts.body,
+    timeoutMs: opts.timeoutMs,
+    maxResponseBytes: 256 * 1024
+  });
+}
 
 export const SESSION_COOKIE_NAME = "abate_session";
 export const CSRF_COOKIE_NAME = "abate_csrf";
@@ -52,23 +89,15 @@ export interface SessionCookiePayload {
   authTime?: number | null;
 }
 
-export function hasOidcMfaClaim(claims: Record<string, any>): boolean {
+export function hasOidcMfaClaim(claims: Record<string, any>, cfg: AppConfig = loadConfig()): boolean {
   const amr: string[] = Array.isArray(claims.amr) ? claims.amr.map((x: any) => String(x).toLowerCase()) : [];
   const acr = typeof claims.acr === "string" ? claims.acr.toLowerCase() : "";
-  return (
-    amr.includes("mfa") ||
-    amr.includes("hwk") ||
-    amr.includes("otp") ||
-    amr.includes("totp") ||
-    amr.includes("sms") ||
-    amr.includes("swk") ||
-    amr.includes("webauthn") ||
-    amr.includes("fido") ||
-    acr.includes("mfa") ||
-    acr.includes("aal2") ||
-    acr.includes("aal3") ||
-    acr.includes("phr")
-  );
+  const amrMatch = cfg.oidcMfaAmrValues.some((v) => amr.includes(v));
+  const acrMatch = Boolean(acr) && cfg.oidcMfaAcrValues.some((v) => acr.includes(v));
+  if (cfg.oidcMfaRequireAcr) {
+    return acrMatch;
+  }
+  return amrMatch || acrMatch;
 }
 
 export function createSessionCookieToken(
@@ -230,26 +259,28 @@ function parseJwksDocument(rawJson: string): Record<string, any>[] {
 }
 
 async function fetchJwksKeys(jwksUri: string, forceRefresh = false, cfg: AppConfig = loadConfig()): Promise<Record<string, any>[]> {
-  try {
-    assertSafeOutboundUrl(jwksUri, { cfg, allowLocalInDev: true, label: "OIDC JWKS URI" });
-  } catch (err: any) {
-    throw new AppError("UNAUTHENTICATED", err?.message || "Invalid OIDC JWKS URI configuration.");
-  }
-
   const cached = jwksCache.get(jwksUri);
   if (!forceRefresh && cached && Date.now() - cached.fetchedAt < JWKS_CACHE_TTL_MS) {
     return cached.keys;
   }
 
-  const res = await fetch(jwksUri, {
-    headers: { accept: "application/json" },
-    signal: AbortSignal.timeout(5000)
-  });
-  if (!res.ok) {
+  let res: { status: number; text: string };
+  try {
+    res = await oidcHttpRequest(jwksUri, {
+      method: "GET",
+      cfg,
+      label: "OIDC JWKS URI",
+      headers: { accept: "application/json" },
+      timeoutMs: 5000
+    });
+  } catch (err: any) {
+    throw new AppError("UNAUTHENTICATED", err?.message || "Invalid OIDC JWKS URI configuration.");
+  }
+
+  if (res.status < 200 || res.status >= 300) {
     throw new AppError("UNAUTHENTICATED", "Failed to retrieve OIDC JWKS keys from identity provider.");
   }
-  const text = await res.text();
-  const keys = parseJwksDocument(text);
+  const keys = parseJwksDocument(res.text);
   jwksCache.set(jwksUri, { fetchedAt: Date.now(), keys });
   return keys;
 }
@@ -359,8 +390,6 @@ export async function exchangeOidcAuthorizationCodeDetailed(params: {
     throw new AppError("VALIDATION", "OIDC token endpoint and client ID are not configured on this server.");
   }
 
-  assertSafeOutboundUrl(cfg.oidcTokenEndpoint, { cfg, allowLocalInDev: true, label: "OIDC token endpoint" });
-
   const form = new URLSearchParams({
     grant_type: "authorization_code",
     client_id: cfg.oidcClientId,
@@ -369,23 +398,25 @@ export async function exchangeOidcAuthorizationCodeDetailed(params: {
     redirect_uri: params.redirectUri
   });
 
-  const res = await fetch(cfg.oidcTokenEndpoint, {
+  const res = await oidcHttpRequest(cfg.oidcTokenEndpoint, {
     method: "POST",
+    cfg,
+    label: "OIDC token endpoint",
     headers: {
       "content-type": "application/x-www-form-urlencoded",
       accept: "application/json"
     },
     body: form.toString(),
-    signal: AbortSignal.timeout(8000)
+    timeoutMs: 8000
   });
 
-  if (!res.ok) {
+  if (res.status < 200 || res.status >= 300) {
     throw new AppError("UNAUTHENTICATED", "OIDC authorization code exchange failed.");
   }
 
   let data: any;
   try {
-    data = await res.json();
+    data = JSON.parse(res.text);
   } catch {
     throw new AppError("UNAUTHENTICATED", "OIDC token endpoint returned invalid JSON.");
   }

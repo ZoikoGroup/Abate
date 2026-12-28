@@ -355,8 +355,10 @@ export async function runAiUseCase(
     }
   }
 
-  // 4. Retrieve only authorized released evidence and approved knowledge
-  const items = await retrieveContext(actor, input.contextRefs, tx);
+  // 4. Retrieve only authorized released evidence and approved knowledge.
+  // Plane A assurance use cases (explain_release, draft_cause, draft_control) may never ingest Plane B outcome releases.
+  const expectedPlane = ["explain_release", "draft_cause", "draft_control"].includes(uc.key) ? "A" : undefined;
+  const items = await retrieveContext(actor, input.contextRefs, tx, expectedPlane);
 
   // 5. Call model through provider gateway abstraction (enforce maxInputTokens bound)
   const prompt = buildPrompt(uc, items, input.question || "");

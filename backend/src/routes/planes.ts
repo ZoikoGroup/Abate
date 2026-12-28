@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import type { Express, Request, Response } from "express";
 import { toErrorResponse, AppError } from "../platform/errors";
-import { runCommand, computeRequestHash } from "../platform/command";
+import { runCommand, computeRequestHash, writeAudit } from "../platform/command";
 import {
   CreateOutcomeDefinitionInput,
   EvaluateOutcomeInput,
@@ -68,8 +68,26 @@ export function registerPlanesRoutes(app: Express): void {
       if (input.tenantId && input.tenantId !== who.tenantId) {
         throw new AppError("FORBIDDEN", "Feature flags can only be changed for the authenticated tenant.");
       }
+      // Plane B outcomes and AI Work-Design Change activation require Platform Super Admin four-eyes approval
+      // (/api/v2/admin/feature-flags). Tenant admins may disable flags for their own tenant but cannot self-enable them.
+      if (input.enabled && (input.flag === "outcomes_plane_b" || input.flag === "ai_change_assessment")) {
+        throw new AppError(
+          "FORBIDDEN",
+          `Enabling '${input.flag}' requires platform Super Admin authority with four-eyes approval.`
+        );
+      }
       const out = await withTenant(who.tenantId, async (tx) => {
-        return await setFeatureFlag(tx, input.flag, input.enabled, actor.principalId, who.tenantId);
+        const updated = await setFeatureFlag(tx, input.flag, input.enabled, actor.principalId, who.tenantId);
+        await writeAudit(tx, actor, {
+          purpose: who.purpose,
+          command: "flags.set",
+          resourceType: "feature_flag",
+          resourceId: input.flag,
+          resourceVersion: 1,
+          result: "SUCCESS",
+          evidenceRefs: [`flag/${input.flag}`, `enabled:${Boolean(input.enabled)}`]
+        });
+        return updated;
       });
       res.status(200).json(out);
     } catch (err) {
@@ -448,6 +466,40 @@ export function registerPlanesRoutes(app: Express): void {
         }
       });
       res.status(201).json(out);
+    } catch (err) {
+      toErrorResponse(err, res);
+    }
+  });
+
+  // Phase 7: Structured AI Work-Design Change Assessment Report Export (Plane B only, content-hashed)
+  app.get("/api/v2/ai-changes/:id/export", async (req: Request, res: Response) => {
+    try {
+      const who = await authenticate(getHeader(req, "authorization"));
+      const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
+      authorize(actor, "ai_change.read", { tenantId: who.tenantId }, who.purpose);
+      const assessmentId = String(req.params.id);
+
+      const report = await withTenant(who.tenantId, async (tx) => {
+        await requireFeatureFlag(tx, who.tenantId, "ai_change_assessment");
+        const assessment = await getAssessment(tx, who.tenantId, assessmentId);
+        const exportedAt = new Date().toISOString();
+        const body = {
+          schema: "abate.ai-change-assessment-report.v1",
+          plane: "B",
+          tenantId: who.tenantId,
+          assessmentId: assessment.id,
+          profileId: assessment.profileId,
+          stage: assessment.stage,
+          version: assessment.version,
+          comparisonBasis: (assessment as any).comparisonBasis ?? (assessment as any).comparison_basis ?? "BEFORE_AFTER_RELEASED_COHORT",
+          confounders: (assessment as any).confounders ?? [],
+          openObligations: (assessment as any).openObligations ?? [],
+          exportedAt
+        };
+        const manifestHash = crypto.createHash("sha256").update(JSON.stringify(body), "utf8").digest("hex");
+        return { ...body, manifestHash };
+      });
+      res.status(200).json(report);
     } catch (err) {
       toErrorResponse(err, res);
     }

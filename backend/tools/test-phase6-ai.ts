@@ -24,6 +24,7 @@ import { createDevToken, authenticate, resolveActor } from "../src/domains/tenan
 import { checkPgHealth, migratorPool, withOps, withTenant } from "../src/platform/db/with-tenant";
 import { seedApprovedKnowledge } from "../src/domains/ai/retrieve";
 import { HttpActionProvider, ActionNotSentError } from "../src/domains/actions/providers/http-action-provider";
+import { HttpModelProvider } from "../src/domains/ai/providers/http-model-provider";
 import { runAiUseCase, isProhibitedRequest, getMonthlySpendMinor, getAiQuotaStatus } from "../src/domains/ai/run";
 import { callModel, type ModelProvider } from "../src/domains/ai/gateway";
 import { validateOutput } from "../src/domains/ai/validate";
@@ -968,6 +969,68 @@ async function main() {
       blocked = true;
     }
     assert.strictEqual(blocked, true, "HttpActionProvider must refuse metadata SSRF endpoint");
+  });
+
+  // Test 20: HttpModelProvider enforces DNS-rebinding, redirect refusal, and response size cap
+  await runTest("Test 20: HttpModelProvider enforces DNS-rebinding, redirect refusal, and bounded response size", async () => {
+    const dnsRebindProvider = new HttpModelProvider({
+      name: "rebind-model",
+      region: "eu-west-2",
+      endpointUrl: "https://models.example.com/v1/chat/completions",
+      apiKey: "test-key",
+      dnsLookup: async () => [{ address: "169.254.169.254" }],
+      fetchImpl: (async () => new Response("{}", { status: 200 })) as typeof fetch
+    });
+    await assert.rejects(
+      () => dnsRebindProvider.generate({
+        model: "m1",
+        system: "sys",
+        messages: [{ role: "user", content: "hi" }],
+        maxOutputTokens: 128,
+        signal: new AbortController().signal
+      }),
+      isCode("FORBIDDEN"),
+      "HttpModelProvider must block DNS rebinding to metadata/private IP"
+    );
+
+    const redirectProvider = new HttpModelProvider({
+      name: "redirect-model",
+      region: "eu-west-2",
+      endpointUrl: "https://models.example.com/v1/chat/completions",
+      apiKey: "test-key",
+      fetchImpl: (async () => new Response("", { status: 302, headers: { location: "http://127.0.0.1/" } })) as typeof fetch
+    });
+    await assert.rejects(
+      () => redirectProvider.generate({
+        model: "m1",
+        system: "sys",
+        messages: [{ role: "user", content: "hi" }],
+        maxOutputTokens: 128,
+        signal: new AbortController().signal
+      }),
+      isCode("FORBIDDEN"),
+      "HttpModelProvider must refuse HTTP 3xx redirects"
+    );
+
+    const oversizedProvider = new HttpModelProvider({
+      name: "oversized-model",
+      region: "eu-west-2",
+      endpointUrl: "https://models.example.com/v1/chat/completions",
+      apiKey: "test-key",
+      maxResponseBytes: 64,
+      fetchImpl: (async () => new Response(JSON.stringify({ text: "x".repeat(200) }), { status: 200 })) as typeof fetch
+    });
+    await assert.rejects(
+      () => oversizedProvider.generate({
+        model: "m1",
+        system: "sys",
+        messages: [{ role: "user", content: "hi" }],
+        maxOutputTokens: 128,
+        signal: new AbortController().signal
+      }),
+      isCode("UNAVAILABLE"),
+      "HttpModelProvider must reject oversized responses"
+    );
   });
 
   assert.strictEqual(passed, total, `Reported passed (${passed}) must equal total (${total})`);

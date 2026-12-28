@@ -4,7 +4,7 @@
 // and enabled explicitly via ACTION_PROVIDER_MODE=live when outbound endpoints are approved.
 
 import { AppError } from "../../../platform/errors";
-import { assertSafeOutboundDns, assertSafeOutboundUrl } from "../../../platform/ssrf";
+import { assertSafeOutboundDns, assertSafeOutboundUrl, safePinnedHttpRequest } from "../../../platform/ssrf";
 import { isHardenedEnv, loadConfig } from "../../../platform/config";
 import type { ToolSender } from "../dispatch";
 
@@ -133,34 +133,72 @@ export class HttpActionProvider implements ToolSender {
       headers["Authorization"] = `Bearer ${this.bearerToken}`;
     }
 
-    let res: Response;
-    try {
-      res = await this.fetchImpl(safeUrl.toString(), {
-        method: "POST",
-        headers,
-        body: bodyStr,
-        redirect: "error",
-        signal: AbortSignal.timeout(options.timeoutMs)
-      });
-    } catch (err: any) {
-      if (NOT_CONNECTED.has(err?.cause?.code)) {
-        throw new ActionNotSentError("UNAVAILABLE", `${label} could not be reached (${err.cause.code}).`);
+    let data: any;
+    if (this.usesDefaultFetch) {
+      let pinned;
+      try {
+        pinned = await safePinnedHttpRequest(this.endpointUrl, {
+          method: "POST",
+          headers,
+          body: bodyStr,
+          label,
+          allowLocalInDev: this.allowLocalInDev,
+          allowedHosts: this.allowedHosts,
+          dnsLookup: this.dnsLookup,
+          timeoutMs: options.timeoutMs,
+          maxResponseBytes: this.maxResponseBytes
+        });
+      } catch (err: any) {
+        const netCode = err?.code ?? err?.cause?.code;
+        if (NOT_CONNECTED.has(netCode)) {
+          throw new ActionNotSentError("UNAVAILABLE", `${label} could not be reached (${netCode}).`);
+        }
+        throw err;
       }
-      throw err;
-    }
-
-    if (res.status >= 300 && res.status < 400) {
-      throw new AppError("FORBIDDEN", `${label} attempted an HTTP redirect (${res.status}), which is prohibited.`);
-    }
-
-    if (!res.ok) {
-      if (res.status >= 400 && res.status < 500 && res.status !== 408) {
-        throw new ActionNotSentError("VALIDATION", `External tool '${this.tool}' rejected request with HTTP ${res.status}.`);
+      if (pinned.status < 200 || pinned.status >= 300) {
+        if (pinned.status >= 400 && pinned.status < 500 && pinned.status !== 408 && pinned.status !== 429) {
+          throw new ActionNotSentError("VALIDATION", `External tool '${this.tool}' rejected request with HTTP ${pinned.status}.`);
+        }
+        throw new Error(`HTTP_${pinned.status}: External tool '${this.tool}' returned transient status ${pinned.status}`);
       }
-      throw new Error(`HTTP_${res.status}: External tool '${this.tool}' returned transient status ${res.status}`);
-    }
+      data = (() => {
+        try {
+          return pinned.text.trim() ? JSON.parse(pinned.text) : {};
+        } catch {
+          return {};
+        }
+      })();
+    } else {
+      let res: Response;
+      try {
+        res = await this.fetchImpl(safeUrl.toString(), {
+          method: "POST",
+          headers,
+          body: bodyStr,
+          redirect: "error",
+          signal: AbortSignal.timeout(options.timeoutMs)
+        });
+      } catch (err: any) {
+        const netCode = err?.cause?.code ?? err?.code;
+        if (NOT_CONNECTED.has(netCode)) {
+          throw new ActionNotSentError("UNAVAILABLE", `${label} could not be reached (${netCode}).`);
+        }
+        throw err;
+      }
 
-    const data = await readBoundedJson(res, this.maxResponseBytes, label);
+      if (res.status >= 300 && res.status < 400) {
+        throw new AppError("FORBIDDEN", `${label} attempted an HTTP redirect (${res.status}), which is prohibited.`);
+      }
+
+      if (!res.ok) {
+        if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+          throw new ActionNotSentError("VALIDATION", `External tool '${this.tool}' rejected request with HTTP ${res.status}.`);
+        }
+        throw new Error(`HTTP_${res.status}: External tool '${this.tool}' returned transient status ${res.status}`);
+      }
+
+      data = await readBoundedJson(res, this.maxResponseBytes, label);
+    }
 
     const messageId =
       typeof data?.messageId === "string" && data.messageId
@@ -209,22 +247,45 @@ export class HttpActionProvider implements ToolSender {
     }
 
     try {
-      const res = await this.fetchImpl(lookupUrl.toString(), {
-        method: "GET",
-        headers,
-        redirect: "error",
-        signal: AbortSignal.timeout(5000)
-      });
-      if (res.status >= 300 && res.status < 400) {
-        return null;
+      let status = 0;
+      let data: any = {};
+      if (this.usesDefaultFetch) {
+        const pinned = await safePinnedHttpRequest(lookupUrl.toString(), {
+          method: "GET",
+          headers,
+          label,
+          allowLocalInDev: this.allowLocalInDev,
+          allowedHosts: this.allowedHosts,
+          dnsLookup: this.dnsLookup,
+          timeoutMs: 5000,
+          maxResponseBytes: this.maxResponseBytes
+        });
+        status = pinned.status;
+        if (status === 404) return { messageId: "", status: "NOT_FOUND" };
+        if (status < 200 || status >= 300) return null;
+        try {
+          data = pinned.text.trim() ? JSON.parse(pinned.text) : {};
+        } catch {
+          data = {};
+        }
+      } else {
+        const res = await this.fetchImpl(lookupUrl.toString(), {
+          method: "GET",
+          headers,
+          redirect: "error",
+          signal: AbortSignal.timeout(5000)
+        });
+        if (res.status >= 300 && res.status < 400) {
+          return null;
+        }
+        if (res.status === 404) {
+          return { messageId: "", status: "NOT_FOUND" };
+        }
+        if (!res.ok) {
+          return null;
+        }
+        data = await readBoundedJson(res, this.maxResponseBytes, label);
       }
-      if (res.status === 404) {
-        return { messageId: "", status: "NOT_FOUND" };
-      }
-      if (!res.ok) {
-        return null;
-      }
-      const data: any = await readBoundedJson(res, this.maxResponseBytes, label);
       if (data?.status === "NOT_FOUND" || data?.found === false) {
         return { messageId: "", status: "NOT_FOUND" };
       }
