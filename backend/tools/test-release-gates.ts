@@ -172,9 +172,14 @@ async function main() {
       )).rows.map((r: any) => String(r.external_subject))
     );
     assert.ok(principals.length >= 10, `expected >= 10 seeded org members, got ${principals.length}`);
-    await load(principals.map((sub) => shift(sub, "2025-08-05", "20:00", "21:00")));
+    // Use an ended 31-day window inside seedTwoTenants()'s 90-day effective_membership valid_from range.
+    const dayMs = 24 * 3600 * 1000;
+    const periodEnd = new Date(Date.now() - 2 * dayMs).toISOString();
+    const periodStart = new Date(Date.now() - 33 * dayMs).toISOString();
+    const factDay = new Date(Date.now() - 7 * dayMs).toISOString().slice(0, 10);
+    await load(principals.map((sub) => shift(sub, factDay, "20:00", "21:00")));
     const res = await call("POST", "/releases/query", {
-      query: { metricId: "BOUNDARY_INTRUSION_SHARE", cohortRef: `org:${orgId}`, ...window("08") }
+      query: { metricId: "BOUNDARY_INTRUSION_SHARE", cohortRef: `org:${orgId}`, periodStart, periodEnd }
     });
     assert.strictEqual(res.status, 200);
     assert.strictEqual(res.body.status, "RELEASED");

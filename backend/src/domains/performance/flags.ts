@@ -100,7 +100,8 @@ export async function listFeatureFlags(
 ): Promise<FeatureFlagView[]> {
   const res = await tx.q(
     `SELECT flag, enabled, tenant_id, changed_by, changed_at FROM feature_flag
-     WHERE tenant_id = $1 OR tenant_id IS NULL`,
+     WHERE tenant_id = $1 OR tenant_id IS NULL
+     ORDER BY tenant_id NULLS FIRST`,
     [tenantId]
   );
   const rows = res.rows || [];
