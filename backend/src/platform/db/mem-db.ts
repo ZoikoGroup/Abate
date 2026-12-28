@@ -2619,9 +2619,10 @@ export class MemoryClient {
 
     // AI Run monthly spend (budget): params = [tenantId, useCaseKey, monthStartIso]
     if (upper.includes("FROM AI_RUN") && upper.includes("SUM(COST_MINOR)")) {
-      const [, ucKey, monthStart] = params;
+      const byUseCase = upper.includes("USE_CASE_KEY = $2");
+      const [ucKey, monthStart] = byUseCase ? [params[1], params[2]] : [null, params[1]];
       const spent = Array.from(memDb.aiRuns.values())
-        .filter(r => r.tenant_id === this.tenantContext && r.use_case_key === ucKey && r.created_at >= monthStart)
+        .filter(r => r.tenant_id === this.tenantContext && (!byUseCase || r.use_case_key === ucKey) && r.created_at >= monthStart)
         .reduce((acc, r) => acc + Number(r.cost_minor || 0), 0);
       return { rows: [{ spent }], rowCount: 1, command: "SELECT", oid: 0, fields: [] };
     }

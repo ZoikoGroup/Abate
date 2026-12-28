@@ -1547,11 +1547,12 @@ export function SuperAdminConsole({
                   <label htmlFor="ks-scope" className="context-label">Scope</label>
                   <select id="ks-scope" className="select-control" style={{ width: "100%" }} value={ksScope} onChange={(e) => setKsScope(e.target.value)}>
                     <option value="all_ai">all_ai (Global AI Off)</option>
-                    <option value="use_case:EXPLAIN_RELEASE">use_case:EXPLAIN_RELEASE</option>
-                    <option value="use_case:DRAFT_CAUSE">use_case:DRAFT_CAUSE</option>
-                    <option value="use_case:DRAFT_CONTROL">use_case:DRAFT_CONTROL</option>
-                    <option value="provider:default">provider:default</option>
-                    <option value="tool:calendar_adjust">tool:calendar_adjust</option>
+                    <option value="use_case:explain_release">use_case:explain_release</option>
+                    <option value="use_case:draft_cause">use_case:draft_cause</option>
+                    <option value="use_case:draft_control">use_case:draft_control</option>
+                    <option value="use_case:ai_change_suggest">use_case:ai_change_suggest</option>
+                    <option value="tool:ticket_notification">tool:ticket_notification</option>
+                    <option value="tool:calendar_window">tool:calendar_window</option>
                   </select>
                 </div>
                 <div>
