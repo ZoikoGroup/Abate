@@ -12,6 +12,8 @@ import { describeSectorScope } from "../domains/lifecycle";
 import { KillSwitchInput } from "../contracts";
 import { authenticate, resolveActor } from "../domains/tenant/auth";
 import { getKillSwitches, setKillSwitch, DEFAULT_AI_USE_CASES, ESTIMATED_AI_RUN_COST_MINOR } from "../domains/ai";
+import { activeScopes as scopesInEffect } from "../domains/ai/kill-switch";
+import { killSwitchScope } from "../domains/ai/kill-switch-scope";
 import { telemetry } from "../platform/telemetry";
 import { buildSloReport } from "../platform/slo";
 import { SupportTokenRequestBody } from "../contracts/support";
@@ -140,8 +142,7 @@ export function registerOpsRoutes(app: Express): void {
       const resetAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 
       const data = await withOps(async (tx) => {
-        const switches = await getKillSwitches(tx);
-        const activeScopes = new Set(switches.filter((s) => s.active).map((s) => s.scope));
+        const activeScopes = scopesInEffect(await getKillSwitches(tx));
         const allAiDisabled = activeScopes.has("all_ai");
         const activeTenantsRes = await tx.q("SELECT id FROM ops_active_tenants");
         let tenantIds: string[] = activeTenantsRes.rows.map((r: any) => String(r.id));
@@ -178,7 +179,7 @@ export function registerOpsRoutes(app: Express): void {
                 useCaseKey: ucKey,
                 version: ucDef?.version ?? 1,
                 modelRef: ucDef?.modelRef ?? "configured-cap",
-                enabled: !allAiDisabled && !activeScopes.has(`use_case:${ucKey}`) && !activeScopes.has(`use_case:${ucKey.toUpperCase()}`),
+                enabled: !allAiDisabled && !activeScopes.has(`use_case:${ucKey}`),
                 monthlyBudgetMinor: ucCap,
                 // Spend lives in tenant ai_run rows, which the ops plane never reads: report it as
                 // unknown instead of a misleading 0 spent / full budget remaining.
@@ -190,7 +191,7 @@ export function registerOpsRoutes(app: Express): void {
                 maxRunsPerWindowEst: Math.floor(ucCap / estCost),
                 windowStart,
                 resetAt,
-                killSwitchActive: allAiDisabled || activeScopes.has(`use_case:${ucKey}`) || activeScopes.has(`use_case:${ucKey.toUpperCase()}`)
+                killSwitchActive: allAiDisabled || activeScopes.has(`use_case:${ucKey}`)
               };
             })
           };
@@ -221,16 +222,17 @@ export function registerOpsRoutes(app: Express): void {
       const support = await authenticateSupport(getHeader(req, "authorization"));
       const input = OpsKillSwitchInput.parse(req.body);
       const reason = input.reason.trim();
+      const scope = killSwitchScope(input.scope, input.active);
       const updated = await withPlatformAdmin(async (tx) => {
-        const record = await setKillSwitch(tx, input.scope, input.active, support.operator, reason);
+        const record = await setKillSwitch(tx, scope, input.active, support.operator, reason);
         await recordPlatformAudit(tx, {
           operator: support.operator,
           role: support.role,
           action: input.active ? "ops.kill_switch.activate" : "ops.kill_switch.deactivate",
           targetType: "ai_kill_switch",
-          targetId: input.scope,
+          targetId: scope,
           reason,
-          details: { scope: input.scope, active: input.active, authMethod: support.authMethod },
+          details: { scope, active: input.active, authMethod: support.authMethod },
           requestId: String(res.locals.requestId || "") || null
         });
         return record;

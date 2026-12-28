@@ -26,7 +26,8 @@ export async function acceptAiRun(
   envelopeId?: string;
 }> {
   const res = await tx.q(
-    "SELECT * FROM ai_run WHERE id = $1 AND tenant_id = $2",
+    // Locked, so a second accept or discard waits and then sees the new status
+    "SELECT * FROM ai_run WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
     [runId, tx.tenantId]
   );
   if (!res.rowCount || res.rowCount === 0) {
@@ -129,7 +130,8 @@ export async function discardAiRun(
   runId: string
 ): Promise<{ runId: string; status: "DISCARDED" }> {
   const res = await tx.q(
-    "SELECT * FROM ai_run WHERE id = $1 AND tenant_id = $2",
+    // Locked, so a second accept or discard waits and then sees the new status
+    "SELECT * FROM ai_run WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
     [runId, tx.tenantId]
   );
   if (!res.rowCount || res.rowCount === 0) {

@@ -4,11 +4,11 @@ import { Tx } from "../../platform/db/with-tenant";
 import { AppError } from "../../platform/errors";
 import { Actor } from "../../platform/command";
 import { ContextRef, AiRunView } from "../../contracts/ai";
-import { UseCaseConfig, ESTIMATED_AI_RUN_COST_MINOR, callModel } from "./gateway";
+import { UseCaseConfig, ESTIMATED_AI_RUN_COST_MINOR, callModel, secondsUntilNextMonthUtc } from "./gateway";
 import { retrieveContext } from "./retrieve";
 import { buildPrompt } from "./prompt";
 import { validateOutput } from "./validate";
-import { assertNoKillSwitch, getKillSwitches } from "./kill-switch";
+import { assertNoKillSwitch, getKillSwitches, activeScopes as scopesInEffect } from "./kill-switch";
 import { setAiBudgetUtilizationRatio } from "../../platform/monitoring";
 
 export const DEFAULT_AI_USE_CASES: Record<string, UseCaseConfig> = {
@@ -236,15 +236,23 @@ export async function lockBudget(tx: Tx, useCaseKey: string): Promise<void> {
   }
 }
 
-/** Spend so far this calendar month (UTC) for one use case in the current tenant, across every run status. */
-export async function getMonthlySpendMinor(tx: Tx, useCaseKey: string, now: Date = new Date()): Promise<number> {
+/** Spend so far this calendar month (UTC) in the current tenant, for one use case or all, across every run status. */
+export async function getMonthlySpendMinor(tx: Tx, useCaseKey: string | null, now: Date = new Date()): Promise<number> {
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
-  const res = await tx.q(
-    "SELECT COALESCE(SUM(cost_minor), 0) AS spent FROM ai_run WHERE tenant_id = $1 AND use_case_key = $2 AND created_at >= $3",
-    [tx.tenantId, useCaseKey, monthStart]
-  );
+  const res = useCaseKey
+    ? await tx.q(
+        "SELECT COALESCE(SUM(cost_minor), 0) AS spent FROM ai_run WHERE tenant_id = $1 AND use_case_key = $2 AND created_at >= $3",
+        [tx.tenantId, useCaseKey, monthStart]
+      )
+    : await tx.q("SELECT COALESCE(SUM(cost_minor), 0) AS spent FROM ai_run WHERE tenant_id = $1 AND created_at >= $2", [tx.tenantId, monthStart]);
   // bigint SUM comes back as a string from Postgres
   return Number(res.rows[0]?.spent ?? 0);
+}
+
+/** The monthly cap the platform set for this tenant across all use cases, or null when none is set. */
+async function getTenantBudgetCapMinor(tx: Tx): Promise<number | null> {
+  const res = await tx.q("SELECT monthly_budget_minor FROM tenant_ai_quota_config WHERE tenant_id = $1", [tx.tenantId]);
+  return res.rows[0] ? Number(res.rows[0].monthly_budget_minor) : null;
 }
 
 export interface AiQuotaUseCaseStatus {
@@ -275,15 +283,16 @@ export async function getAiQuotaStatus(
 }> {
   const windowStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
   const resetAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
-  const switches = await getKillSwitches(tx);
-  const activeScopes = new Set(switches.filter(s => s.active).map(s => s.scope));
+  const activeScopes = scopesInEffect(await getKillSwitches(tx));
   const allAiDisabled = activeScopes.has("all_ai");
+  const cap = await getTenantBudgetCapMinor(tx);
+  const capRemaining = cap === null ? Infinity : Math.max(0, cap - await getMonthlySpendMinor(tx, null, now));
 
   const useCases: AiQuotaUseCaseStatus[] = [];
   for (const key of Object.keys(DEFAULT_AI_USE_CASES)) {
     const uc = await loadUseCase(tx, key);
     const spentMinor = await getMonthlySpendMinor(tx, uc.key, now);
-    const remainingMinor = Math.max(0, uc.monthlyBudgetMinor - spentMinor);
+    const remainingMinor = Math.min(capRemaining, Math.max(0, uc.monthlyBudgetMinor - spentMinor));
     const killSwitchActive =
       allAiDisabled ||
       activeScopes.has(`use_case:${uc.key}`) ||
@@ -361,6 +370,19 @@ export async function runAiUseCase(
   }
   // 5b. Strict budget: serialise this tenant's runs of this use case until commit so concurrent calls cannot all read
   // the same "remaining budget" and overshoot it. Must precede any write in this transaction.
+  // A tenant-wide cap is shared by every use case, so it has its own lock, always taken first.
+  const cap = await getTenantBudgetCapMinor(tx);
+  if (cap !== null) {
+    await lockBudget(tx, "*");
+    if (await getMonthlySpendMinor(tx, null) + ESTIMATED_AI_RUN_COST_MINOR > cap) {
+      throw new AppError(
+        "RATE_LIMITED",
+        "Monthly AI budget for this organization is used up. Continue with the manual control workflow.",
+        undefined,
+        secondsUntilNextMonthUtc()
+      );
+    }
+  }
   await lockBudget(tx, uc.key);
   const spentMinor = await getMonthlySpendMinor(tx, uc.key);
   if (uc.monthlyBudgetMinor > 0) {

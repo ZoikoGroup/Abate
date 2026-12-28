@@ -77,6 +77,8 @@ export class HttpModelProvider implements ModelProvider {
         method: "POST",
         headers,
         body: JSON.stringify(payload),
+        // A redirect would carry the evidence to a host outside the approved region
+        redirect: "error",
         signal: req.signal
       });
     } catch (err: any) {
