@@ -1108,12 +1108,17 @@ export class MemoryClient {
 
     // Dead-Letter Event Select
     if (upper.includes("FROM DEAD_LETTER_EVENT")) {
+      // Only the WHERE clause filters; ORDER BY may name the same column
+      const filters = upper.split("ORDER BY")[0]!;
       let rows = memDb.deadLetterEvents.filter(d => {
-        if (upper.includes("REPLAYED_AT IS NULL") && d.replayed_at) return false;
+        if (filters.includes("REPLAYED_AT IS NULL") && d.replayed_at) return false;
         return this.workerMode || d.tenant_id === this.tenantContext;
       });
       if ((upper.includes("WHERE ID = $1") || upper.includes("WHERE (ID = $1") || upper.includes("ID = $1 OR OUTBOX_ID = $1") || upper.includes("WHERE OUTBOX_ID = $1")) && params[0]) {
         rows = rows.filter(d => d.id === params[0] || d.outbox_id === params[0]);
+      }
+      if (upper.includes("ORDER BY (REPLAYED_AT IS NULL) DESC")) {
+        rows.sort((a, b) => Number(Boolean(a.replayed_at)) - Number(Boolean(b.replayed_at)));
       }
       return { rows, rowCount: rows.length, command: "SELECT", oid: 0, fields: [] };
     }

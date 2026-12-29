@@ -5,6 +5,7 @@
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { dossierUnchanged } from "../src/platform/dossier";
 
 type ReleaseDecision = "GO" | "CONDITIONAL_GO" | "NO_GO";
 const VALID_DECISIONS: ReleaseDecision[] = ["GO", "CONDITIONAL_GO", "NO_GO"];
@@ -113,6 +114,12 @@ function main() {
   const commitSha = dossier.commitSha;
   if (!dossierHash || !commitSha) {
     console.error("ERROR: Dossier missing cryptographic dossierHash or commitSha. Rebuild dossier first.");
+    process.exit(1);
+  }
+
+  // The stored hash is only what the build claimed; the signer signs the content in front of them
+  if (!dossierUnchanged(dossier)) {
+    console.error("ERROR: Dossier content does not match its dossierHash (edited after it was built). Rebuild dossier first.");
     process.exit(1);
   }
 
