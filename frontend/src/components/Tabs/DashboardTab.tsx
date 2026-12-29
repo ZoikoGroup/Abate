@@ -319,7 +319,7 @@ export function DashboardTab({
             <StateView state={{ kind: "empty", reason: "No recent audit events recorded for this tenant yet." }} />
           ) : (
             <div className="table-responsive">
-              <table className="data-table">
+              <table className="ds-table">
                 <thead>
                   <tr>
                     <th scope="col">Timestamp</th>

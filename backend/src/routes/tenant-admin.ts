@@ -1277,8 +1277,20 @@ export function registerTenantAdminRoutes(app: Express): void {
       authorizeTenantAdmin(actor, "tenant.users.read", who.role, who.purpose, who.mfaVerified);
 
       const items = await withTenant(who.tenantId, async (tx) => {
-        const r = await tx.q(`SELECT * FROM rights_request ORDER BY requested_at DESC LIMIT 100`);
-        return r.rows;
+        const r = await tx.q(
+          `SELECT id, status, deleted_count, held_exceptions, requested_at, completed_at
+           FROM rights_request
+           ORDER BY requested_at DESC
+           LIMIT 100`
+        );
+        return (r.rows || []).map((row: any) => ({
+          id: String(row.id),
+          status: String(row.status),
+          deletedCount: Number(row.deleted_count ?? 0),
+          heldExceptions: Number(row.held_exceptions ?? 0),
+          requestedAt: row.requested_at,
+          completedAt: row.completed_at ?? null
+        }));
       });
       res.status(200).json({ tenantId: who.tenantId, items });
     } catch (err) {

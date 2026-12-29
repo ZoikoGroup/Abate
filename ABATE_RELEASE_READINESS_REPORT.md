@@ -1,11 +1,11 @@
 # ABATE — Phase 8 / B8 Release Readiness Report
 
-- **Date:** 2026-12-22
-- **Git Branch & Commit SHA:** `Aditya` @ `c81740d`
+- **Date:** 2026-12-29
+- **Git Branch & Commit SHA:** `Aditya` @ `4850ac0` (+ local Wave 2 & hardening)
 - **Release Dossier:** [release-dossier.json](file:///c:/Users/aparaziitha%20nitta/Abate/evidence/release-dossier.json) & [frontend/public/release-dossier.json](file:///c:/Users/aparaziitha%20nitta/Abate/frontend/public/release-dossier.json)
 - **Dossier Status:** `READY FOR REVIEW` *(NOT signed — automated agents must never sign human release decisions)*
-- **Dossier SHA-256 Hash:** `798826d86bf894315635b67959681d4c5c4b215bfb30423277c05502eb363112`
-- **SBOM:** [sbom.json](file:///c:/Users/aparaziitha%20nitta/Abate/evidence/sbom.json) (bound to commit `c81740d9`)
+- **Dossier SHA-256 Hash:** `cc8924b69552b2ca696c5e4fda63ce7900da521bfe1c5f6b7b7083297b08b167`
+- **SBOM:** [sbom.json](file:///c:/Users/aparaziitha%20nitta/Abate/evidence/sbom.json) (bound to commit `4850ac00`)
 
 ---
 

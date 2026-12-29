@@ -163,8 +163,8 @@ export function DemoDataManagementPanel({
         )}
 
         {tenantSummary.length > 0 && (
-          <div className="table-responsive" style={{ marginTop: "1rem" }}>
-            <table className="data-table">
+          <div className="ds-table-wrap" style={{ marginTop: "1rem" }}>
+            <table className="ds-table">
               <thead>
                 <tr>
                   <th scope="col">Seeded Tenant</th>

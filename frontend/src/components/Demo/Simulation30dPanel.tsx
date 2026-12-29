@@ -274,8 +274,8 @@ export function Simulation30dPanel() {
           </div>
         )}
 
-        <div className="table-responsive" style={{ marginTop: "1rem" }}>
-          <table className="data-table">
+        <div className="ds-table-wrap" style={{ marginTop: "1rem" }}>
+          <table className="ds-table">
             <thead>
               <tr>
                 <th scope="col">Day Range</th>

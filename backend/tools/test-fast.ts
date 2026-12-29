@@ -1351,6 +1351,52 @@ async function runTests() {
     assert.ok(String(rotBody.newCredential).startsWith("abate_conn_"));
     assert.strictEqual(String(rotBody.keyFingerprint).length, 16);
 
+    // 3b. Idempotent replay NEVER returns the plaintext one-time credential
+    const rotReplay = await rotateConnectionCredentials({
+      who: whoA,
+      actor: actorA,
+      connectionId: connA,
+      reason: "quarterly_rotation",
+      idempotencyKey: "rot-test-1"
+    });
+    assert.strictEqual((rotReplay.body as any).newCredential, "[REDACTED_ONE_TIME_SECRET]");
+    assert.strictEqual((rotReplay.body as any).keyFingerprint, rotBody.keyFingerprint);
+
+    // 3c. Backfill refuses PAUSED connections
+    const { setConnectionState } = await import("../src/domains/ingest/connections.js");
+    await setConnectionState({ who: whoA, actor: actorA, connectionId: connA, newState: "PAUSED", idempotencyKey: "pause-bf-test-1" });
+    await assert.rejects(
+      () => startConnectionBackfill({
+        who: whoA,
+        actor: actorA,
+        connectionId: connA,
+        windowStart: "2026-01-01T00:00:00Z",
+        windowEnd: "2026-01-31T00:00:00Z",
+        idempotencyKey: "bf-paused-test-1"
+      }),
+      (e: any) => e?.code === "FORBIDDEN"
+    );
+    await setConnectionState({ who: whoA, actor: actorA, connectionId: connA, newState: "RESUMED", idempotencyKey: "resume-bf-test-1" });
+
+    // 3d. Feature flag precedence: tenant override beats platform default, missing returns false, lookup error fails closed
+    const { isFeatureFlagEnabled } = await import("../src/domains/performance/flags.js");
+    const overrideTx = {
+      tenantId: tenantA,
+      q: async () => ({ rowCount: 1, rows: [{ enabled: false }] })
+    } as any;
+    assert.strictEqual(await isFeatureFlagEnabled(overrideTx, tenantA, "outcomes_plane_b"), false);
+    const missingTx = {
+      tenantId: tenantA,
+      q: async () => ({ rowCount: 0, rows: [] })
+    } as any;
+    assert.strictEqual(await isFeatureFlagEnabled(missingTx, tenantA, "outcomes_plane_b"), false);
+    assert.strictEqual(await isFeatureFlagEnabled(missingTx, tenantA, "unknown_flag_xyz"), false);
+    const failingTx = {
+      tenantId: tenantA,
+      q: async () => { throw new Error("db unavailable"); }
+    } as any;
+    await assert.rejects(() => isFeatureFlagEnabled(failingTx, tenantA, "outcomes_plane_b"), /db unavailable/);
+
     // 4. Approval expiry reminder carries IDs & link only (zero PII / contributor counts)
     resetMemoryNotifications();
     const sent = await emitControlApprovalReminder({

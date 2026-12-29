@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { api, ApiError, PRESET_TENANTS, type TenantInfo, type Organization } from "../../api/client";
 import { StateView } from "../StateView";
+import { Badge, PageHeader } from "../ui";
 
 interface IsolationTabProps {
   currentTenant: typeof PRESET_TENANTS[0];
@@ -85,16 +86,12 @@ export function IsolationTab({
   return (
     <div className="tab-pane ds-stack">
       {!token && <StateView state={{ kind: "unauthorized" }} />}
-      <div className="card">
-        <div className="card-header">
-          <div>
-            <h1>Tenant Isolation Lab</h1>
-            <p className="card-desc">
-              Verify database-enforced tenant boundaries using transaction-local context and forced Row-Level Security.
-            </p>
-          </div>
-          <span className="ds-badge ds-badge--aubergine">Forced RLS</span>
-        </div>
+      <PageHeader
+        title="Tenant Isolation Lab"
+        description="Verify database-enforced tenant boundaries using transaction-local context and forced Row-Level Security."
+        badge={<Badge tone="aubergine">Forced RLS</Badge>}
+      />
+      <div className="ds-card">
 
         <div className="grid-2col">
           <div className="info-block">
@@ -125,7 +122,7 @@ export function IsolationTab({
             <h4>Constitutional Boundary Rules</h4>
             <ul className="subrule-list">
               <li>
-                <strong>Fail-Closed Policy:</strong> If <code>app.tenant_id</code> is missing or empty, comparison yields NULL $\to$ 0 rows accessible.
+                <strong>Fail-Closed Policy:</strong> If <code>app.tenant_id</code> is missing or empty, comparison yields NULL → 0 rows accessible.
               </li>
               <li>
                 <strong>No Existence Leakage:</strong> A foreign tenant ID and a nonexistent ID return the identical <code>404 NOT_FOUND</code> error.
@@ -141,7 +138,7 @@ export function IsolationTab({
         </div>
       </div>
 
-      <div className="card">
+      <div className="ds-card">
         <div className="card-header">
           <h3>Interactive Boundary Attack Simulator</h3>
           <span className="badge badge-coral">ADVERSARIAL PROOF</span>

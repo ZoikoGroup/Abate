@@ -845,7 +845,7 @@ app.post("/api/v2/metrics/definitions/:id/approve", async (req: Request, res: Re
   try {
     const who = await authenticate(getHeader(req, "authorization"));
     const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
-    authorize(actor, "metric.recalculate", { tenantId: who.tenantId }, who.purpose);
+    authorize(actor, "metric.approve", { tenantId: who.tenantId }, who.purpose);
     const approved = approveMetricDefinition({
       tenantId: who.tenantId,
       definitionId: String(req.params.id),

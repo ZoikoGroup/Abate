@@ -111,7 +111,7 @@ export function TenantExportsPanel({ token, tenantKey, displayTimezone = null }:
   if (!token) return null;
 
   return (
-    <div className="card" id="ret-exports">
+    <div className="ds-card" id="ret-exports">
       <div className="card-header">
         <div>
           <h3>Tenant Data Export Jobs</h3>

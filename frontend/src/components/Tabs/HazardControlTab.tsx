@@ -922,7 +922,7 @@ export function HazardControlTab({
       )}
 
       {/* Plane A Chain Progress Tracker */}
-      <div className="card" style={{ marginBottom: "1.5rem", background: "#FAF8F5" }}>
+      <div className="ds-card" style={{ marginBottom: "1.5rem", background: "var(--ds-ivory-100, #F6F8FB)" }}>
         <div style={{ fontSize: "0.75rem", fontWeight: 700, letterSpacing: "0.08em", color: "var(--muted-text)", textTransform: "uppercase", marginBottom: "0.75rem" }}>
           PLANE A CHAIN OF ACCOUNTABILITY
         </div>
@@ -959,7 +959,7 @@ export function HazardControlTab({
 
       {/* Sector pack work-item surge panel (rendered only when a sector pack is active for the tenant) */}
       {sectorPackActive && (
-      <div className="card" style={{ marginBottom: "1.5rem", borderLeft: "4px solid var(--aubergine)" }}>
+      <div className="ds-card" style={{ marginBottom: "1.5rem", borderLeft: "4px solid var(--ds-accent, var(--aubergine))" }}>
         <div className="card-header" style={{ marginBottom: "0.75rem" }}>
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.25rem", flexWrap: "wrap" }}>
@@ -1115,7 +1115,7 @@ export function HazardControlTab({
           )}
 
           {/* Hazard Disposition Selector */}
-          <div className="card">
+          <div className="ds-card">
             <div className="card-header">
               <div>
                 <h3>Hazard Disposition &amp; Closure</h3>

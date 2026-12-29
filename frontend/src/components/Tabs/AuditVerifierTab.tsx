@@ -504,7 +504,7 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
 
   return (
     <div className="tab-pane ds-stack">
-      <div className="card">
+      <div className="ds-card">
         <PageHeader
           headingLevel="h2"
           title="Cryptographic Evidence Verifier & Merkle Tree Explorer"
@@ -554,7 +554,7 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
               </button>
             </div>
             <div className="table-responsive">
-              <table className="data-table">
+              <table className="ds-table">
                 <thead>
                   <tr>
                     <th>Package ID</th>
@@ -691,7 +691,7 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
             <div>
               <h4>Evidence Items &amp; Leaves ({report.itemResults.length})</h4>
               <div className="table-responsive">
-                <table className="data-table">
+                <table className="ds-table">
                   <thead>
                     <tr>
                       <th>#</th>

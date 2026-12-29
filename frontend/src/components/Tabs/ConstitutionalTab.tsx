@@ -18,7 +18,7 @@ export function ConstitutionalTab({ health, info }: ConstitutionalTabProps) {
       {!health && (
         <StateView state={{ kind: "loading" }} />
       )}
-      <div className="card hero-banner">
+      <div className="ds-card hero-banner">
         <h2>Zoiko Abate Core Mission & Architecture Baseline</h2>
         <p className="lead">
           Sector-neutral organizational work-design and psychosocial-risk infrastructure for regulated knowledge-work teams (UK Legal Sector Pack active today).
@@ -36,7 +36,7 @@ export function ConstitutionalTab({ health, info }: ConstitutionalTabProps) {
       </div>
 
       <div className="grid-2col">
-        <div className="card">
+        <div className="ds-card">
           <div className="card-header">
             <h3>Non-Negotiable Constitutional Boundaries</h3>
             <span className="badge badge-success">ENFORCED</span>
@@ -64,7 +64,7 @@ export function ConstitutionalTab({ health, info }: ConstitutionalTabProps) {
           </ul>
         </div>
 
-        <div className="card">
+        <div className="ds-card">
           <div className="card-header">
             <h3>The Two Value Planes</h3>
             <span className="badge badge-aubergine">NEVER MIX</span>
@@ -87,7 +87,7 @@ export function ConstitutionalTab({ health, info }: ConstitutionalTabProps) {
         </div>
       </div>
 
-      <div className="card">
+      <div className="ds-card">
         <div className="card-header">
           <h3>The Twelve Core Domains (S01 &ndash; S12)</h3>
           <a
@@ -139,7 +139,7 @@ export function ConstitutionalTab({ health, info }: ConstitutionalTabProps) {
         </div>
       </div>
 
-      <div className="card" style={{ marginTop: "1.25rem" }}>
+      <div className="ds-card" style={{ marginTop: "1.25rem" }}>
         <div className="card-header">
           <h3>Why Abate Exists &amp; Plain-English Phase Guide (Phases 0&ndash;8)</h3>
           <span className="badge badge-aubergine">SYSTEM OVERVIEW</span>

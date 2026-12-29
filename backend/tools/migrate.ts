@@ -11,7 +11,7 @@ const upToArg = process.argv.find(a => a.startsWith("--up-to="));
 const upToPrefix = upToArg ? upToArg.split("=")[1] : null;
 const files = fs
   .readdirSync(migrationsDir)
-  .filter(f => f.endsWith(".sql"))
+  .filter(f => /^\d{4}_.+\.sql$/.test(f))
   .sort()
   .filter(f => !upToPrefix || f.slice(0, upToPrefix.length) <= upToPrefix);
 
