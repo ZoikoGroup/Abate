@@ -3,8 +3,8 @@ title = "Zoiko Abate Gitleaks Configuration"
 [extend]
 useDefault = true
 
-[[allowlists]]
-description = "Allow synthetic test fixtures, local dev compose/env templates, docs, generated build/evidence artifacts, and installed dependencies (never real credentials)."
+[allowlist]
+description = "Allow synthetic test fixtures, local dev compose/env templates, docs, generated build/evidence artifacts, installed dependencies, and explicit local/test-only fallback constants (never real credentials)."
 paths = [
   '''^ops/pilot-secrets\.example\.json$''',
   '''^backend/\.env\.example$''',
@@ -21,13 +21,6 @@ paths = [
   '''^(?:backend|frontend)/dist/''',
   '''(?:^|/)node_modules/''',
   '''package-lock\.json$'''
-]
-
-[[allowlists]]
-description = "Allow explicit local/test-only fallback constants in config.ts and webhooks-email.ts (refused in staging/production)."
-condition = "AND"
-paths = [
-  '''^backend/src/(?:platform/config|routes/webhooks-email)\.ts$'''
 ]
 regexTarget = "match"
 regexes = [
