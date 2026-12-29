@@ -392,6 +392,7 @@ jobs:
             -w /repo \
             -v "$PWD:/repo:ro" \
             "$GITLEAKS_IMAGE" detect \
+            --config=.gitleaks.toml \
             --source=. \
             --no-git \
             --redact \
