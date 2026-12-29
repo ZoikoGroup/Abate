@@ -242,6 +242,10 @@ async function executeScheduledJobHandler(
   switch (jobKey) {
     case "retention_sweep": {
       const res = await runScheduledRetentionPass();
+      // The other tenants have been swept; the run still counts as failed so it is alerted and retried
+      if (res.failedTenants.length > 0) {
+        throw new Error(`Retention sweep failed for ${res.failedTenants.length} tenant(s).`);
+      }
       return { tenantsEvaluated: res.tenantsEvaluated, runsExecuted: res.runsExecuted, totalPurged: res.totalPurged };
     }
     case "outbox_prune": {

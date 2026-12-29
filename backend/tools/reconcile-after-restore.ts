@@ -287,6 +287,8 @@ export interface LiveRestoreReconcileSummary {
   unknownOutcomePendingManualReview: number;
   evidenceObjectsVerified: number;
   evidenceObjectFailures: string[];
+  identityLinksRemoved: number;
+  logReadFailures: string[];
   passed: boolean;
 }
 
@@ -360,38 +362,61 @@ export async function reconcileLiveRestoredPostgres(
   const store = opts.objectStore ?? getObjectStore(cfg);
   const shouldVerifyObjects = opts.verifyObjectStore ?? store.mode === "s3";
 
-  // Automatically load external tombstone logs persisted by retention.ts (tombstones/<tenantId>/<runId>.json)
-  // when caller did not explicitly pass externalTombstones (e.g. CLI --live recovery rehearsal).
-  const loadedExternalTombstones: LiveTombstoneRow[] = [...(opts.externalTombstones || [])];
-  if (!opts.externalTombstones && typeof store.list === "function") {
-    for (const tId of tenantIds) {
+  // Deletion logs written outside the database by retention and erasure. A log that cannot be read may
+  // name records this restore has brought back, so every read failure fails the reconciliation.
+  const logReadFailures: string[] = [];
+  const readLogs = async (prefix: string, schema: string): Promise<any[]> => {
+    if (typeof store.list !== "function") {
+      logReadFailures.push(`${prefix}: this object store cannot list objects`);
+      return [];
+    }
+    let keys: string[];
+    try {
+      keys = await store.list(prefix);
+    } catch (err: any) {
+      logReadFailures.push(`${prefix}: ${err?.message || "list failed"}`);
+      return [];
+    }
+    const logs: any[] = [];
+    for (const key of keys) {
       try {
-        const keys = await store.list(`tombstones/${tId}/`);
-        for (const key of keys) {
-          const raw = await store.get(key);
-          if (!raw) continue;
-          const parsed = JSON.parse(raw);
-          if (parsed?.schema !== "abate.tombstone-log.v1" || !Array.isArray(parsed.entries)) continue;
-          for (const entry of parsed.entries) {
-            if (!entry?.recordRef || !entry?.recordDigest || !entry?.recordKeyDigest) continue;
-            loadedExternalTombstones.push({
-              id: crypto.randomUUID(),
-              tenant_id: String(parsed.tenantId || tId),
-              run_id: parsed.runId ?? null,
-              data_category: String(parsed.dataCategory || "WORK_FACT"),
-              record_ref: String(entry.recordRef),
-              record_digest: String(entry.recordDigest),
-              record_key_digest: String(entry.recordKeyDigest),
-              deleted_at: String(parsed.verifiedAt || new Date().toISOString()),
-              verified_at: String(parsed.verifiedAt || new Date().toISOString())
-            });
-          }
+        const parsed = JSON.parse((await store.get(key)) ?? "");
+        if (parsed?.schema !== schema) throw new Error(`not an ${schema} record`);
+        logs.push(parsed);
+      } catch (err: any) {
+        logReadFailures.push(`${key}: ${err?.message || "unreadable"}`);
+      }
+    }
+    return logs;
+  };
+
+  // Tombstone logs are loaded only when the caller did not pass externalTombstones itself
+  const loadedExternalTombstones: LiveTombstoneRow[] = [...(opts.externalTombstones || [])];
+  if (!opts.externalTombstones) {
+    for (const tId of tenantIds) {
+      for (const parsed of await readLogs(`tombstones/${tId}/`, "abate.tombstone-log.v1")) {
+        for (const entry of Array.isArray(parsed.entries) ? parsed.entries : []) {
+          if (!entry?.recordRef || !entry?.recordDigest || !entry?.recordKeyDigest) continue;
+          loadedExternalTombstones.push({
+            id: crypto.randomUUID(),
+            tenant_id: String(parsed.tenantId || tId),
+            run_id: parsed.runId ?? null,
+            data_category: String(parsed.dataCategory || "WORK_FACT"),
+            record_ref: String(entry.recordRef),
+            record_digest: String(entry.recordDigest),
+            record_key_digest: String(entry.recordKeyDigest),
+            deleted_at: String(parsed.verifiedAt || new Date().toISOString()),
+            verified_at: String(parsed.verifiedAt || new Date().toISOString())
+          });
         }
-      } catch {
-        // Object store unavailable or non-JSON key; continue safely
       }
     }
   }
+  const erasures = new Map<string, any[]>();
+  for (const tId of tenantIds) {
+    erasures.set(tId, await readLogs(`erasures/${tId}/`, "abate.erasure-log.v1"));
+  }
+  let identityLinksRemoved = 0;
 
   try {
 
@@ -455,6 +480,16 @@ export async function reconcileLiveRestoredPostgres(
       await client.query("BEGIN");
       try {
         await client.query("SELECT set_config('app.tenant_id', $1, true)", [tId]);
+
+        // Re-apply erasures: remove the employee ID links that existed when each one completed
+        for (const erasure of erasures.get(tId) ?? []) {
+          const removed = await client.query(
+            `DELETE FROM identity_map
+             WHERE tenant_id = $1 AND subject_pseudonym = ANY($2) AND created_at <= $3`,
+            [tId, erasure.subjectPseudonyms, erasure.completedAt]
+          );
+          identityLinksRemoved += removed.rowCount ?? 0;
+        }
 
         // 3a. Reset stale PROCESSING outbox rows so worker resumes safely without stuck locks
         const staleReset = await client.query(
@@ -537,7 +572,7 @@ export async function reconcileLiveRestoredPostgres(
     client.release();
   }
 
-  const passed = policyPackMismatches.length === 0 && evidenceObjectFailures.length === 0;
+  const passed = policyPackMismatches.length === 0 && evidenceObjectFailures.length === 0 && logReadFailures.length === 0;
   return {
     tenantsReconciled: tenantIds.length,
     tombstonesApplied,
@@ -552,6 +587,8 @@ export async function reconcileLiveRestoredPostgres(
     unknownOutcomePendingManualReview,
     evidenceObjectsVerified,
     evidenceObjectFailures,
+    identityLinksRemoved,
+    logReadFailures,
     passed
   };
 }
@@ -566,11 +603,15 @@ if (process.argv[1] && process.argv[1].endsWith("reconcile-after-restore.ts")) {
       console.error("\x1b[31m[FAILED]\x1b[0m Set RESTORE_TARGET_DB_URL or DATABASE_URL_MIGRATOR for --live mode.");
       process.exit(1);
     }
+    if (loadConfig().objectStoreMode === "memory") {
+      console.warn("\x1b[33m[WARNING]\x1b[0m OBJECT_STORE_MODE is memory, so no deletion logs can be read. Set OBJECT_STORE_MODE=s3 to re-apply deletions.");
+    }
     const pool = new Pool({ connectionString: url });
     reconcileLiveRestoredPostgres(pool)
       .then((sum) => {
         console.log(`  ✔ Tenants reconciled under FORCE RLS: ${sum.tenantsReconciled}`);
         console.log(`  ✔ External tombstones applied: ${sum.tombstonesApplied} (resurrected facts purged: ${sum.resurrectedPurged})`);
+        console.log(`  ✔ Erasures re-applied: ${sum.identityLinksRemoved} employee ID link(s) removed`);
         console.log(`  ✔ Policy packs verified: ${sum.policyPacksVerified} (mismatches: ${sum.policyPackMismatches.length})`);
         console.log(`  ✔ Outbox reconciled: stale leases reset=${sum.outboxStaleLeasesReset}, pending=${sum.outboxPendingCount}, dead_letter=${sum.outboxDeadLetterCount}`);
         console.log(`  ✔ UNKNOWN_OUTCOME actions: found=${sum.unknownOutcomeFound}, reconciled=${sum.unknownOutcomeReconciled}, pendingManualReview=${sum.unknownOutcomePendingManualReview}`);
@@ -582,7 +623,8 @@ if (process.argv[1] && process.argv[1].endsWith("reconcile-after-restore.ts")) {
         if (!sum.passed) {
           console.error("\x1b[31m[FAILED]\x1b[0m Live restore reconciliation detected integrity mismatches:", {
             policyPackMismatches: sum.policyPackMismatches,
-            evidenceObjectFailures: sum.evidenceObjectFailures
+            evidenceObjectFailures: sum.evidenceObjectFailures,
+            logReadFailures: sum.logReadFailures
           });
           process.exit(1);
         }
@@ -601,7 +643,8 @@ if (process.argv[1] && process.argv[1].endsWith("reconcile-after-restore.ts")) {
     runRecoveryRehearsal()
       .then((res) => {
         res.checks.forEach(c => console.log(`  \x1b[32m✔\x1b[0m ${c}`));
-        console.log(`\x1b[32m[SUCCESS] Recovery rehearsal complete: 0 resurrected records, RTO ${res.rtoMs}ms, RPO ${res.rpoMinutes}m.\x1b[0m`);
+        console.log(`\x1b[32m[SUCCESS] In-memory rehearsal of the reconcile logic passed on made-up records.\x1b[0m`);
+        console.log("It touched no database. To reconcile a restored database, run again with --live.");
         process.exit(0);
       })
       .catch((err) => {

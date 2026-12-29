@@ -515,21 +515,30 @@ export async function finalizePurge(work: PurgePostCommit | null): Promise<void>
     });
   }
 
+  await writeRecoveryLog(`tombstones/${work.tenantId}/${work.runId}.json`, {
+    schema: "abate.tombstone-log.v1",
+    tenantId: work.tenantId,
+    runId: work.runId,
+    dataCategory: work.category,
+    verifiedAt: work.verifiedAt,
+    entries: work.entries
+  });
+}
+
+/**
+ * Writes a deletion record outside the database, so that a restore from an older backup can apply the
+ * deletion again (tools/reconcile-after-restore.ts). The deletion is already committed, so a failure here
+ * cannot undo it; it is logged for an operator.
+ */
+export async function writeRecoveryLog(key: string, record: Record<string, unknown>): Promise<void> {
   try {
-    const store = getObjectStore(cfg);
-    const tombstoneLog = {
-      schema: "abate.tombstone-log.v1",
-      tenantId: work.tenantId,
-      runId: work.runId,
-      dataCategory: work.category,
-      verifiedAt: work.verifiedAt,
-      entries: work.entries
-    };
-    const key = `tombstones/${work.tenantId}/${work.runId}.json`;
-    const body = canonicalJson(tombstoneLog);
-    await putVerified(store, key, body, sha256Hex(body));
-  } catch {
-    // External tombstone log write is best-effort when object store is offline in unit runs
+    const body = canonicalJson(record);
+    await putVerified(getObjectStore(cfg), key, body, sha256Hex(body));
+  } catch (err: any) {
+    console.error(
+      `[Retention] deletion recovery log ${key} was not written; a restore would not re-apply this deletion:`,
+      err?.code || err?.message || "unknown"
+    );
   }
 }
 

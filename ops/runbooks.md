@@ -17,7 +17,8 @@
 2. **Steps**:
    - Record **declaration timestamp** (`T_declare`).
    - Restore PostgreSQL base backup + WAL archive to target recovery timestamp into an isolated environment.
-   - Reconcile external tombstone logs (`tombstones/<tenantId>/*.json` in object storage) and run `npx tsx backend/tools/reconcile-after-restore.ts` / `measure-pg-restore.ts` to guarantee `0` resurrected records.
+   - Re-apply deletions made after the recovery point, from the logs in object storage (`tombstones/<tenantId>/` and `erasures/<tenantId>/`): run `RESTORE_TARGET_DB_URL=<restored db, abate_migrator> OBJECT_STORE_MODE=s3 npx tsx backend/tools/reconcile-after-restore.ts --live` with the object store and tenant-lookup settings of that environment. Traffic stays off until it reports `[SUCCESS]`.
+   - Without `--live` the tool only rehearses on made-up records and touches no database. `measure-pg-restore.ts` times a backup and restore into a scratch database; it does not reconcile the one you just restored.
    - Reconcile `UNKNOWN_OUTCOME` action attempts against provider receipts before any re-dispatch (`reconcileUnknownOutcomeActions`).
    - Verify `npm --prefix backend run db:audit -- --require-live` and `npm --prefix backend run verify-pg-smoke`.
    - Record **traffic-approved timestamp** (`T_approve`) and last recoverable change timestamp (`T_rpo`).

@@ -16,6 +16,7 @@ export interface RetentionExecutorSummary {
   totalPurged: number;
   totalHeld: number;
   totalBlocked: number;
+  failedTenants: string[];
 }
 
 /**
@@ -57,8 +58,9 @@ export async function runScheduledRetentionPass(opts: {
   let totalPurged = 0;
   let totalHeld = 0;
   let totalBlocked = 0;
+  const failedTenants: string[] = [];
 
-  for (const tenantId of targetTenants) {
+  const runForTenant = async (tenantId: string): Promise<void> => {
     const adminInfo = await withTenant(tenantId, async (tx) => {
       const classes = (await tx.q(`SELECT id FROM retention_class WHERE data_category = 'WORK_FACT' AND status = 'ACTIVE' LIMIT 1`)).rows;
       if (classes.length === 0) return null;
@@ -75,7 +77,7 @@ export async function runScheduledRetentionPass(opts: {
       };
     });
 
-    if (!adminInfo) continue;
+    if (!adminInfo) return;
 
     const actor: Actor = {
       tenantId,
@@ -105,6 +107,16 @@ export async function runScheduledRetentionPass(opts: {
     totalPurged += expPurge.purged;
     totalHeld += expPurge.held;
     if (res.body.status === "BLOCKED") totalBlocked++;
+  };
+
+  // One tenant's failure must not leave every tenant after it unenforced
+  for (const tenantId of targetTenants) {
+    try {
+      await runForTenant(tenantId);
+    } catch (err: any) {
+      failedTenants.push(tenantId);
+      console.error(`[Retention] sweep failed for tenant ${tenantId}:`, err?.code || err?.message || "unknown");
+    }
   }
 
   return {
@@ -113,6 +125,7 @@ export async function runScheduledRetentionPass(opts: {
     runsExecuted,
     totalPurged,
     totalHeld,
-    totalBlocked
+    totalBlocked,
+    failedTenants
   };
 }
