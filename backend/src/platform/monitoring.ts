@@ -1,6 +1,7 @@
 // backend/src/platform/monitoring.ts
 // Prometheus metrics exposition and SLO/dependency alert evaluation (B8-safe: zero tenant IDs or PII).
 import { AppConfig, isHardenedEnv } from "./config";
+import type { SloStatus } from "./slo";
 
 export interface PrivacyReleaseCounters {
   releasedTotal: number;
@@ -135,14 +136,14 @@ export interface SloReportLike {
     requests: number;
     p95Ms: number | null;
     targetP95Ms: number;
-    status: "MET" | "BREACH" | "NO_DATA" | string;
+    status: SloStatus;
   }>;
   availability: {
     requests: number;
     serverErrors: number;
     ratio: number | null;
     target: number;
-    status: "MET" | "BREACH" | "NO_DATA" | string;
+    status: SloStatus;
   };
 }
 
@@ -154,6 +155,7 @@ export interface WorkerMetricsLike {
   totalFailures: number;
   totalDeadLetters: number;
   outboxPrunedTotal?: number;
+  failedScheduledJobs?: number;
 }
 
 export interface DependencyHealthLike {
@@ -210,7 +212,7 @@ export function evaluateOperationalAlerts(params: {
   alerts.push({
     id: "AbateAvailabilitySloBreach",
     severity: "critical",
-    state: hasAvailSamples && sloReport.availability.status === "BREACH" ? "FIRING" : "OK",
+    state: hasAvailSamples && sloReport.availability.status === "BREACHED" ? "FIRING" : "OK",
     oncallRoute: "oncall-platform-sre",
     summary: `API 5xx availability ratio (${(availRatio * 100).toFixed(3)}%) vs target ${(sloReport.availability.target * 100).toFixed(2)}%`,
     value: availRatio,
@@ -218,7 +220,7 @@ export function evaluateOperationalAlerts(params: {
     runbookHint: "Inspect GET /api/v2/ops/errors and structured error fingerprints."
   });
 
-  const breachedRoutes = sloReport.latency.filter(l => l.requests > 0 && l.status === "BREACH");
+  const breachedRoutes = sloReport.latency.filter(l => l.requests > 0 && l.status === "BREACHED");
   alerts.push({
     id: "AbateRouteLatencySloBreach",
     severity: breachedRoutes.some(r => r.routeClass === "RELEASED_ANALYTICS") ? "critical" : "warning",
@@ -277,6 +279,32 @@ export function evaluateOperationalAlerts(params: {
   });
 
   const dbRequired = deps.databaseRequired || hardened;
+  // A stopped worker with an empty queue raises no lag alert, yet no scheduled job runs. Liveness comes
+  // from PostgreSQL, so it is only known while the database answers (its outage has its own alert).
+  const workerDown = dbRequired && deps.databaseOk && workerMetrics.state === "STOPPED";
+  alerts.push({
+    id: "AbateWorkerStopped",
+    severity: "critical",
+    state: workerDown ? "FIRING" : "OK",
+    oncallRoute: "oncall-outbox-worker",
+    summary: "No worker daemon has completed a scheduled job recently.",
+    value: workerDown ? 0 : 1,
+    threshold: 1,
+    runbookHint: "Check the worker process and GET /api/v2/ops/jobs; retention and freshness jobs are not running."
+  });
+
+  const failedJobs = workerMetrics.failedScheduledJobs ?? 0;
+  alerts.push({
+    id: "AbateScheduledJobFailed",
+    severity: "warning",
+    state: failedJobs > 0 ? "FIRING" : "OK",
+    oncallRoute: "oncall-outbox-worker",
+    summary: "The last run of one or more scheduled jobs failed.",
+    value: failedJobs,
+    threshold: 0,
+    runbookHint: "Inspect GET /api/v2/ops/jobs (safe errorCode and requestId only)."
+  });
+
   alerts.push({
     id: "AbateDatabaseUnavailable",
     severity: "critical",
@@ -422,6 +450,12 @@ export function renderPrometheusMetrics(params: {
     "# HELP abate_worker_dead_letters_total Outbox events moved to dead-letter state",
     "# TYPE abate_worker_dead_letters_total counter",
     `abate_worker_dead_letters_total ${workerMetrics.totalDeadLetters}`,
+    "# HELP abate_worker_up Whether a worker daemon has completed a scheduled job recently (1=yes, 0=no)",
+    "# TYPE abate_worker_up gauge",
+    `abate_worker_up ${workerMetrics.state === "STOPPED" ? 0 : 1}`,
+    "# HELP abate_scheduled_jobs_failed Scheduled jobs whose last run failed",
+    "# TYPE abate_scheduled_jobs_failed gauge",
+    `abate_scheduled_jobs_failed ${workerMetrics.failedScheduledJobs ?? 0}`,
     "# HELP abate_worker_outbox_pruned_total Aged published outbox events pruned by maintenance",
     "# TYPE abate_worker_outbox_pruned_total counter",
     `abate_worker_outbox_pruned_total ${workerMetrics.outboxPrunedTotal ?? 0}`,

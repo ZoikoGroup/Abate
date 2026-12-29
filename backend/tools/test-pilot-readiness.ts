@@ -488,8 +488,8 @@ async function run() {
       const firingReport = evaluateOperationalAlerts({
         cfg: loadConfig(),
         sloReport: {
-          latency: [{ routeClass: "READ", requests: 10, p95Ms: 1800, targetP95Ms: 500, status: "BREACH" }],
-          availability: { requests: 10, serverErrors: 2, ratio: 0.8, target: 0.999, status: "BREACH" }
+          latency: [{ routeClass: "READ", requests: 10, p95Ms: 1800, targetP95Ms: 500, status: "BREACHED" as const }],
+          availability: { requests: 10, serverErrors: 2, ratio: 0.8, target: 0.999, status: "BREACHED" as const }
         },
         workerMetrics: { state: "RUNNING", queueDepth: 12, queueLagMs: 75_000, totalProcessed: 5, totalFailures: 2, totalDeadLetters: 1 },
         deps: { databaseOk: false, databaseRequired: true, objectStoreOk: false, objectStoreMode: "s3" }
@@ -558,7 +558,7 @@ async function run() {
 
         const quietDeps = { databaseOk: true, databaseRequired: false, objectStoreOk: true, objectStoreMode: "memory" };
         const quietWorker = { state: "RUNNING", queueDepth: 0, queueLagMs: 0, totalProcessed: 0, totalFailures: 0, totalDeadLetters: 0 };
-        const quietSlo = { latency: [], availability: { requests: 10, serverErrors: 0, ratio: 1, target: 0.999, status: "MET" } };
+        const quietSlo = { latency: [], availability: { requests: 10, serverErrors: 0, ratio: 1, target: 0.999, status: "MET" as const } };
         const quiet = evaluateOperationalAlerts({ cfg: loadConfig(), sloReport: quietSlo, workerMetrics: quietWorker, deps: quietDeps });
         // The report reads the live clock, so these old events are outside its window as well
         assert.strictEqual(quiet.alerts.find((a) => a.id === "AbatePackResolutionFailure")?.state, "OK");

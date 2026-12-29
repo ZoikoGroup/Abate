@@ -533,7 +533,7 @@ async function runTests() {
     try {
       const baseSlo = {
         latency: [],
-        availability: { requests: 100, serverErrors: 0, ratio: 1, target: 0.999, status: "MET" }
+        availability: { requests: 100, serverErrors: 0, ratio: 1, target: 0.999, status: "MET" as const }
       };
       const baseDeps = { databaseOk: true, databaseRequired: false, objectStoreOk: true, objectStoreMode: "memory" };
 

@@ -773,6 +773,9 @@ async function main() {
       async get(k) {
         return storeMap.get(k) ?? null;
       },
+      async list(prefix) {
+        return [...storeMap.keys()].filter((k) => k.startsWith(prefix));
+      },
       async health() {
         return { ok: true, detail: "parity-test-store" };
       }

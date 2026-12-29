@@ -377,8 +377,12 @@ export async function replayDeadLetterEvent(
   }
 
   return withWorker(async (tx) => {
+    // FOR UPDATE: a concurrent replay waits, then sees replayed_at set. An event can dead-letter more than
+    // once, so a lookup by outbox id takes the entry still waiting for replay.
     const found = await tx.q(
-      `SELECT id, outbox_id, replayed_at FROM dead_letter_event WHERE id = $1 OR outbox_id = $1`,
+      `SELECT id, outbox_id, replayed_at FROM dead_letter_event WHERE id = $1 OR outbox_id = $1
+       ORDER BY (replayed_at IS NULL) DESC, failed_at DESC
+       FOR UPDATE`,
       [id]
     );
     if (!found.rows.length) {

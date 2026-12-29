@@ -501,7 +501,7 @@ async function main() {
 
       const sloStub = {
         latency: [],
-        availability: { requests: 100, serverErrors: 0, ratio: 1, target: 0.999, status: "MET" }
+        availability: { requests: 100, serverErrors: 0, ratio: 1, target: 0.999, status: "MET" as const }
       };
       const workerStub = {
         state: "RUNNING",

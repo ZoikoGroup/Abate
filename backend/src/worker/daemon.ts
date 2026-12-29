@@ -36,6 +36,7 @@ export interface WorkerMetrics {
   retentionPurgedTotal?: number;
   lastOutboxPruneAt?: string | null;
   outboxPrunedTotal?: number;
+  failedScheduledJobs?: number;
 }
 
 export interface WorkerOptions {

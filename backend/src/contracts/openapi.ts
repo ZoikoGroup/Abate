@@ -1533,7 +1533,8 @@ export const openApiSpec = {
         summary: "Retrieve synthesized Platform Release Evidence Dossier JSON",
         security: [],
         responses: {
-          "200": { description: "Release dossier JSON (status, testSuites, openFindingsBySeverity, signOff)" }
+          "200": { description: "Release dossier JSON (status, testSuites, openFindingsBySeverity, signOff)" },
+          "404": { description: "No dossier, or its content no longer matches its dossierHash" }
         }
       }
     },
@@ -1543,7 +1544,8 @@ export const openApiSpec = {
         summary: "Alias for /release/dossier",
         security: [],
         responses: {
-          "200": { description: "Release dossier JSON" }
+          "200": { description: "Release dossier JSON" },
+          "404": { description: "No dossier, or its content no longer matches its dossierHash" }
         }
       }
     },

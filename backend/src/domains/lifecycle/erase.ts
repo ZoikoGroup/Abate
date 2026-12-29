@@ -6,7 +6,7 @@ import { loadConfig } from "../../platform/config";
 import { AuthenticatedIdentity } from "../tenant/auth";
 import { RightsRequestInput, RightsRequestInputSchema } from "../../contracts/governance";
 import { holdCovers, HoldRow } from "./policy";
-import { purgeWithTombstones, finalizePurge, requireRetentionAdmin, lockLifecycle, type PurgePostCommit } from "./retention";
+import { purgeWithTombstones, finalizePurge, requireRetentionAdmin, lockLifecycle, writeRecoveryLog, type PurgePostCommit } from "./retention";
 import { deriveAllPseudonymsForSubject, deriveTenantPseudonymKey, parsePseudonymVersion } from "../work/pseudonym";
 import { withIdentity } from "../../platform/db/with-tenant";
 
@@ -119,6 +119,17 @@ export async function requestErasure(args: {
     }
   });
   await finalizePurge(postCommit);
+
+  // The identity links removed below leave no trace in the database, so a restore needs this to remove
+  // them again. Pseudonyms only: the employee ID is never written.
+  const receipt = out.body as ErasureReceipt;
+  await writeRecoveryLog(`erasures/${args.who.tenantId}/${receipt.requestId}.json`, {
+    schema: "abate.erasure-log.v1",
+    tenantId: args.who.tenantId,
+    requestId: receipt.requestId,
+    completedAt: receipt.completedAt,
+    subjectPseudonyms: targetPseudonyms
+  });
 
   // identity_map is deliberately isolated from the application role because it holds the raw
   // subject reference. Once the erasure transaction has committed, remove every link for this

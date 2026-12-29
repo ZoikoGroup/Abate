@@ -15,6 +15,7 @@ import { getKillSwitches, setKillSwitch, DEFAULT_AI_USE_CASES, ESTIMATED_AI_RUN_
 import { activeScopes as scopesInEffect } from "../domains/ai/kill-switch";
 import { killSwitchScope } from "../domains/ai/kill-switch-scope";
 import { telemetry } from "../platform/telemetry";
+import { dossierUnchanged } from "../platform/dossier";
 import { buildSloReport } from "../platform/slo";
 import { SupportTokenRequestBody } from "../contracts/support";
 import {
@@ -291,8 +292,8 @@ export function registerOpsRoutes(app: Express): void {
       const sloManifest = readTextFile("ops/slo-manifest.v1.yaml");
       const openSignoffs = readTextFile("docs/governance/open-signoffs.md");
 
-      // Fail closed: a missing or unreadable dossier proves nothing, so it must never read as zero P0 defects.
-      const dossierP0 = dossier?.defects?.p0FailedSuites;
+      // Fail closed: a missing, unreadable or edited dossier proves nothing, so it must never read as zero P0 defects.
+      const dossierP0 = dossierUnchanged(dossier) ? dossier.defects?.p0FailedSuites : undefined;
       const dossierAvailable = typeof dossierP0 === "number" && Number.isFinite(dossierP0);
       const p0FailingTests: number | null = dossierAvailable ? Number(dossierP0) : null;
       const correctnessStatus = !dossierAvailable ? "UNVERIFIED" : p0FailingTests === 0 ? "PASSED" : "FAILED";
@@ -309,7 +310,10 @@ export function registerOpsRoutes(app: Express): void {
         incidentReport?.passed === true &&
         Boolean(sloManifest) &&
         !sloManifest.includes("PENDING_MEASURED_EVIDENCE");
-      const openSignoffCount = (openSignoffs.match(/_______________________|PENDING_REVIEW|PENDING/g) || []).length;
+      // No register means the open sign-offs cannot be counted, which is not the same as none open
+      const openSignoffCount = openSignoffs
+        ? (openSignoffs.match(/_______________________|PENDING_REVIEW|PENDING/g) || []).length
+        : null;
       const signoffExpiryMs = typeof signoff?.expiresAt === "string" ? Date.parse(signoff.expiresAt) : NaN;
       const dossierRatified = Boolean(
         dossier?.status === "RATIFIED" &&
@@ -356,7 +360,7 @@ export function registerOpsRoutes(app: Express): void {
             status: correctnessStatus,
             details: dossierAvailable
               ? `Dossier checks passed: ${dossier?.totalChecksPassed ?? "unverified"} (commit ${dossier?.commitSha ?? "unknown"})`
-              : "Release dossier (evidence/release-dossier.json) is missing or unreadable; run build-dossier"
+              : "Release dossier (evidence/release-dossier.json) is missing, unreadable or edited after it was built; run build-dossier"
           },
           { name: "Privacy & Security Gate", status: correctnessStatus, details: "Forced RLS, single read path, OIDC/JWKS, and adversarial labs verified" },
           { name: "Minimization Gate", status: correctnessStatus, details: "Decoy minimization & telemetry scrubbing verified with 0 leaks" },
@@ -380,7 +384,9 @@ export function registerOpsRoutes(app: Express): void {
             status: dossierRatified && openSignoffCount === 0 ? "PASSED" : "PENDING_REVIEW",
             details: dossierRatified && openSignoffCount === 0
               ? `Ratified by ${dossier?.signOff?.signedBy ?? "named authority"}`
-              : `Awaiting ${openSignoffCount} open human governance sign-off(s) in docs/governance/open-signoffs.md and human sign-dossier execution`
+              : openSignoffCount === null
+                ? "docs/governance/open-signoffs.md is missing; open sign-offs cannot be counted"
+                : `Awaiting ${openSignoffCount} open human governance sign-off(s) in docs/governance/open-signoffs.md and human sign-dossier execution`
           }
         ],
         evaluatedAt: new Date().toISOString()
@@ -411,16 +417,12 @@ export function registerOpsRoutes(app: Express): void {
           return res.status(200).json(dossierCache.data);
         }
         const data = JSON.parse(await fs.promises.readFile(p, "utf8"));
+        if (!dossierUnchanged(data)) break;
         dossierCache = { path: p, mtimeMs, data };
         return res.status(200).json(data);
       }
 
-      return res.status(200).json({
-        status: "READY FOR REVIEW",
-        decision: { outcome: "READY FOR REVIEW" },
-        schemaVersion: "abate.release-dossier.v1",
-        defects: { P0: 0, P1: 0, P2: 0, P3: 0 }
-      });
+      throw new AppError("NOT_FOUND", "No verifiable release dossier is published.");
     } catch (err) {
       toErrorResponse(err, res);
     }
@@ -531,6 +533,16 @@ export function registerOpsRoutes(app: Express): void {
       const support = await authenticateSupport(getHeader(req, "authorization"));
       const body = DeadLetterReplayBody.parse(req.body);
       const result = await replayDeadLetterEvent(String(req.params.id), support.operator, body.reason);
+      // The worker role cannot write the platform audit log, so this follows the committed replay
+      await withPlatformAdmin((tx) => recordPlatformAudit(tx, {
+        operator: support.operator,
+        role: support.role,
+        action: "ops.dead_letter.replay",
+        targetType: "dead_letter_event",
+        targetId: result.deadLetterId,
+        reason: result.reason,
+        details: { outboxId: result.outboxId }
+      }));
       res.status(200).json(result);
     } catch (err) {
       toErrorResponse(err, res);

@@ -44,7 +44,8 @@ export async function readLiveWorkerMetrics(pgOk: boolean): Promise<WorkerMetric
                 COALESCE(
                   MAX(last_run_at) > now() - (2 * MIN(interval_seconds) FILTER (WHERE enabled) + 60) * interval '1 second',
                   false
-                ) AS alive
+                ) AS alive,
+                count(*) FILTER (WHERE enabled AND last_status = 'FAILED')::int AS failed
          FROM scheduled_job`
       );
       return {
@@ -52,7 +53,8 @@ export async function readLiveWorkerMetrics(pgOk: boolean): Promise<WorkerMetric
         queueLagMs: Math.max(0, Number(pendingRes.rows[0]?.lag_ms || 0)),
         totalDeadLetters: Number(dlqRes.rows[0]?.cnt || 0),
         lastRunAt: jobRes.rows[0]?.last_run_at ? new Date(jobRes.rows[0].last_run_at).toISOString() : null,
-        alive: jobRes.rows[0]?.alive === true
+        alive: jobRes.rows[0]?.alive === true,
+        failedScheduledJobs: Number(jobRes.rows[0]?.failed || 0)
       };
     });
     const { alive, lastRunAt, ...queue } = live;
