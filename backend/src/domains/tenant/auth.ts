@@ -292,6 +292,7 @@ export const PERMISSION_REGISTRY: Record<string, PermissionRule> = {
   "hazard.disposition": { allowedRoles: PLANE_A_CLOSURE_ROLES },
   "outbox.drain": { allowedRoles: CORE_GOVERNANCE_ROLES },
   "metric.recalculate": { allowedRoles: CORE_GOVERNANCE_ROLES },
+  "metric.approve": { allowedRoles: APPROVAL_ROLES },
   "release.read": { allowedRoles: READ_ROLES },
   "release.query": { allowedRoles: READ_ROLES },
   "flags.manage": { allowedRoles: ADMIN_ROLES },

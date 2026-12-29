@@ -191,10 +191,10 @@ export function AccessRequestQueuePanel({
 
   return (
     <div style={{ display: "grid", gap: "1rem" }}>
-      <div className="card">
+      <div className="ds-card">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginBottom: "0.75rem" }}>
           <div>
-            <h2 style={{ margin: 0, color: "#2B1B38" }}>Pilot Access Request Queue</h2>
+            <h2 style={{ margin: 0, color: "var(--ds-ink-900, #0F172A)" }}>Pilot Access Request Queue</h2>
             <p style={{ margin: "0.25rem 0 0", fontSize: "0.875rem", color: "#475569" }}>
               Approval-based intake. Approving a verified request atomically provisions the tenant, root org, onboarding checklist, and first EMPLOYER_ADMIN invite without adding any platform admin as a tenant member.
             </p>
@@ -240,8 +240,8 @@ export function AccessRequestQueuePanel({
         )}
 
         <StateView state={viewState}>
-          <div style={{ overflowX: "auto" }}>
-            <table className="data-table">
+          <div className="ds-table-wrap">
+            <table className="ds-table">
               <thead>
                 <tr>
                   <th>Organisation</th>
@@ -302,9 +302,9 @@ export function AccessRequestQueuePanel({
       </div>
 
       {selected && (
-        <div className="card" role="region" aria-label="Selected Access Request Detail">
+        <div className="ds-card" role="region" aria-label="Selected Access Request Detail">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h3 style={{ margin: 0, color: "#2B1B38" }}>Access Request Detail — {selected.organisationName}</h3>
+            <h3 style={{ margin: 0, color: "var(--ds-ink-900, #0F172A)" }}>Access Request Detail — {selected.organisationName}</h3>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelected(null)}>Close</button>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem 1rem", marginTop: "0.75rem", fontSize: "0.875rem" }}>
@@ -322,10 +322,10 @@ export function AccessRequestQueuePanel({
         </div>
       )}
 
-      <div className="card" role="region" aria-labelledby="public-inquiries-heading">
+      <div className="ds-card" role="region" aria-labelledby="public-inquiries-heading">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginBottom: "0.85rem" }}>
           <div>
-            <h3 id="public-inquiries-heading" style={{ margin: 0, color: "#2B1B38" }}>
+            <h3 id="public-inquiries-heading" style={{ margin: 0, color: "var(--ds-ink-900, #0F172A)" }}>
               Public Governance, Security &amp; Consultation Inquiries
             </h3>
             <p style={{ margin: "0.2rem 0 0", fontSize: "0.84rem", color: "#475569" }}>
@@ -354,8 +354,8 @@ export function AccessRequestQueuePanel({
         {inquiries.length === 0 ? (
           <StateView state={{ kind: "empty", reason: "No public inquiries match this filter." }} />
         ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table className="data-table">
+          <div className="ds-table-wrap">
+            <table className="ds-table">
               <thead>
                 <tr>
                   <th>Category &amp; Source</th>

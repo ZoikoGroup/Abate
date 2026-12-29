@@ -106,6 +106,7 @@ export async function runCommand<T>(args: {
   actor: Actor;
   expectedVersion?: number;
   poolRole?: "app" | "performance";
+  sanitizeForIdempotency?: (result: T) => unknown;
   body: (tx: Tx) => Promise<{ result: T; audit: AuditInput; events: OutboxInput[] }>;
 }): Promise<{ status: number; body: T }> {
   const runner = args.poolRole === "performance" ? withPerformance : withTenant;
@@ -153,11 +154,12 @@ export async function runCommand<T>(args: {
       await writeOutbox(tx, e);
     }
 
-    // 4. Persist the response for future retries
+    // 4. Persist the response for future retries (redacting one-time secrets if requested)
+    const persistedBody = args.sanitizeForIdempotency ? args.sanitizeForIdempotency(out.result) : out.result;
     await tx.q(
       `UPDATE idempotency_record SET status = 'DONE', response_status = 200, response_body = $4
        WHERE tenant_id = $1 AND operation = $2 AND idempotency_key = $3`,
-      [args.tenantId, args.operation, args.idempotencyKey, JSON.stringify(out.result)]
+      [args.tenantId, args.operation, args.idempotencyKey, JSON.stringify(persistedBody)]
     );
 
     return { status: 200, body: out.result };

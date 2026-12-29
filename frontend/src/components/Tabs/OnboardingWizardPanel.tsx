@@ -271,10 +271,10 @@ export function OnboardingWizardPanel({ token, mode, onSignOut }: OnboardingWiza
   if (mode === "account") {
     return (
       <StateView state={viewState}>
-        <div className="card" style={{ display: "grid", gap: "0.9rem" }}>
+        <div className="ds-card" style={{ display: "grid", gap: "0.9rem" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
             <div>
-              <h3 style={{ margin: 0, color: "#2B1B38" }}>Account &amp; Active Sessions</h3>
+              <h3 style={{ margin: 0, color: "var(--ds-ink-900, #0F172A)" }}>Account &amp; Active Sessions</h3>
               <p style={{ margin: "0.25rem 0 0", fontSize: "0.875rem", color: "#475569" }}>
                 Signed in as <code className="monospace">{accountInfo?.subject}</code>
               </p>
@@ -298,7 +298,7 @@ export function OnboardingWizardPanel({ token, mode, onSignOut }: OnboardingWiza
             </div>
           ) : (
             <div style={{ overflowX: "auto" }}>
-              <table className="data-table">
+              <table className="ds-table">
                 <thead>
                   <tr>
                     <th>Session ID</th>
@@ -343,9 +343,9 @@ export function OnboardingWizardPanel({ token, mode, onSignOut }: OnboardingWiza
   if (mode === "offboarding") {
     return (
       <StateView state={viewState}>
-        <div className="card" style={{ display: "grid", gap: "1rem" }}>
+        <div className="ds-card" style={{ display: "grid", gap: "1rem" }}>
           <div>
-            <h3 style={{ margin: 0, color: "#2B1B38" }}>Tenant Offboarding Request</h3>
+            <h3 style={{ margin: 0, color: "var(--ds-ink-900, #0F172A)" }}>Tenant Offboarding Request</h3>
             <p style={{ margin: "0.25rem 0 0", fontSize: "0.875rem", color: "#475569" }}>
               Offboarding strictly respects active legal holds, retention classes, and cryptographic deletion tombstones. Active legal holds block destructive purge until released.
             </p>
@@ -382,7 +382,7 @@ export function OnboardingWizardPanel({ token, mode, onSignOut }: OnboardingWiza
 
           {offboardingItems.length > 0 && (
             <div style={{ overflowX: "auto" }}>
-              <table className="data-table">
+              <table className="ds-table">
                 <thead>
                   <tr>
                     <th>Request ID</th>
@@ -418,11 +418,11 @@ export function OnboardingWizardPanel({ token, mode, onSignOut }: OnboardingWiza
   return (
     <StateView state={viewState}>
       <div style={{ display: "grid", gap: "1rem" }}>
-        <div className="card" style={{ display: "grid", gap: "0.85rem" }}>
+        <div className="ds-card" style={{ display: "grid", gap: "0.85rem" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
             <div>
               <span className="badge badge-aubergine">GUIDED TENANT ONBOARDING</span>
-              <h3 style={{ margin: "0.35rem 0 0.2rem", color: "#2B1B38" }}>
+              <h3 style={{ margin: "0.35rem 0 0.2rem", color: "var(--ds-ink-900, #0F172A)" }}>
                 Pilot Readiness &amp; 8-Step Onboarding Wizard
               </h3>
               <p style={{ margin: 0, fontSize: "0.875rem", color: "#475569" }}>
@@ -456,8 +456,8 @@ export function OnboardingWizardPanel({ token, mode, onSignOut }: OnboardingWiza
                       textAlign: "left",
                       padding: "0.5rem 0.6rem",
                       borderRadius: 6,
-                      border: isCurrent ? "2px solid #2B1B38" : "1px solid #CBD5E1",
-                      background: done ? "#ECFDF5" : isCurrent ? "#F5F2F8" : "#FFFFFF",
+                      border: isCurrent ? "2px solid var(--ds-coral-600, #2563EB)" : "1px solid var(--ds-ivory-300, #CBD5E1)",
+                      background: done ? "#ECFDF5" : isCurrent ? "var(--ds-aubergine-50, #EFF6FF)" : "#FFFFFF",
                       color: "#1E293B",
                       fontSize: "0.78rem",
                       cursor: "pointer"
@@ -474,8 +474,8 @@ export function OnboardingWizardPanel({ token, mode, onSignOut }: OnboardingWiza
           </ol>
 
           {/* Active Step Detail Card */}
-          <div style={{ padding: "1rem", border: "1px solid #D8D2DF", borderRadius: 6, background: "#FAF9FC", display: "grid", gap: "0.75rem" }}>
-            <h4 style={{ margin: 0, color: "#2B1B38" }}>{currentStepDef.title}</h4>
+          <div style={{ padding: "1rem", border: "1px solid var(--ds-ivory-200, #E2E8F0)", borderRadius: 6, background: "var(--ds-ivory-100, #F6F8FB)", display: "grid", gap: "0.75rem" }}>
+            <h4 style={{ margin: 0, color: "var(--ds-ink-900, #0F172A)" }}>{currentStepDef.title}</h4>
             <p style={{ margin: 0, fontSize: "0.9rem", color: "#2F343A" }}>{currentStepDef.desc}</p>
 
             {currentStepDef.key === "connect_source" && (
@@ -492,7 +492,7 @@ export function OnboardingWizardPanel({ token, mode, onSignOut }: OnboardingWiza
 
             {currentStepDef.key === "retention_placeholders" && (
               <div style={{ display: "grid", gap: "0.6rem" }}>
-                <div role="note" style={{ background: "#F5F2F8", borderLeft: "4px solid #2B1B38", padding: "0.65rem 0.9rem", borderRadius: 4, fontSize: "0.83rem", color: "#2F343A" }}>
+                <div role="note" style={{ background: "var(--ds-aubergine-50, #EFF6FF)", borderLeft: "4px solid var(--ds-coral-600, #2563EB)", padding: "0.65rem 0.9rem", borderRadius: 4, fontSize: "0.83rem", color: "var(--ds-ink-800, #1E293B)" }}>
                   {legalNotice || "Draft pending legal review (G-07): acknowledging a placeholder satisfies the pilot workflow test gate only and does not constitute agreement to final legal terms."}
                 </div>
                 {legalDocs.map((doc) => {
@@ -501,7 +501,7 @@ export function OnboardingWizardPanel({ token, mode, onSignOut }: OnboardingWiza
                   return (
                     <div key={doc.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", padding: "0.65rem 0.85rem", border: "1px solid #CBD5E1", borderRadius: 6, background: "#FFFFFF", flexWrap: "wrap" }}>
                       <div>
-                        <div style={{ fontWeight: 600, fontSize: "0.88rem", color: "#2B1B38" }}>
+                        <div style={{ fontWeight: 600, fontSize: "0.88rem", color: "var(--ds-ink-900, #0F172A)" }}>
                           {doc.title} <span className="badge badge-aubergine">{statusLabel}</span>
                         </div>
                         <div style={{ fontSize: "0.8rem", color: "#475569" }}>{doc.summary}</div>

@@ -84,18 +84,18 @@ function AccessibleModal({ open, title, onClose, children }: DialogShellProps) {
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={handleKeyDown}
-        className="card"
+        className="ds-card"
         style={{
           width: "100%",
           maxWidth: 540,
           margin: 0,
           background: "#FFFFFF",
-          border: "2px solid #2B1B38",
-          boxShadow: "0 18px 40px rgba(0, 0, 0, 0.25)"
+          border: "1px solid var(--ds-ivory-200, #E2E8F0)",
+          boxShadow: "var(--ds-shadow-elevated, 0 18px 40px rgba(15, 23, 42, 0.2))"
         }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.75rem" }}>
-          <h2 id={titleId} style={{ margin: 0, fontSize: "1.15rem", color: "#2B1B38" }}>
+          <h2 id={titleId} style={{ margin: 0, fontSize: "1.15rem", color: "var(--ds-ink-900, #0F172A)" }}>
             {title}
           </h2>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} aria-label="Close dialog">
@@ -153,11 +153,11 @@ export function ConfirmWithReasonDialog({
       <div
         role="note"
         style={{
-          background: destructive ? "#FFF2F0" : "#F5F2F8",
-          borderLeft: `4px solid ${destructive ? "#A83828" : "#2B1B38"}`,
+          background: destructive ? "#FFF2F0" : "var(--ds-aubergine-50, #EFF6FF)",
+          borderLeft: `4px solid ${destructive ? "#A83828" : "var(--ds-coral-600, #2563EB)"}`,
           padding: "0.75rem 1rem",
           marginBottom: "1rem",
-          color: "#1F2429"
+          color: "var(--ds-ink-800, #1E293B)"
         }}
       >
         <strong>Impact:</strong> {impactText}
@@ -327,7 +327,7 @@ export function FourEyesApprovalDialog({
       title={mode === "APPROVE" ? "Four-Eyes Approval Confirmation" : "Reject Four-Eyes Request"}
       onClose={onCancel}
     >
-      <div style={{ background: "#F5F2F8", padding: "0.75rem 1rem", borderRadius: 6, marginBottom: "0.75rem" }}>
+      <div style={{ background: "var(--ds-ivory-100, #F6F8FB)", border: "1px solid var(--ds-ivory-200, #E2E8F0)", padding: "0.75rem 1rem", borderRadius: 6, marginBottom: "0.75rem" }}>
         <div><strong>Action:</strong> <code>{approval.actionType}</code></div>
         <div><strong>Target:</strong> {approval.targetType} / <code>{approval.targetId}</code></div>
         <div><strong>Requested by:</strong> <code>{approval.requestedBy}</code></div>

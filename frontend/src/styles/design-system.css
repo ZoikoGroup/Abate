@@ -1,42 +1,43 @@
 /* frontend/src/styles/design-system.css
- * Zoiko Abate — Stage 2 Design System Tokens & Reusable Primitives
- * Palette: Deep Aubergine navigation, Warm Ivory canvas, White content cards,
- * Coral active indicators/actions (WCAG 2.1 AA contrast-checked).
+ * Zoiko Abate — Enterprise SaaS Design System Tokens & Reusable Primitives
+ * Palette: Deep Navy sidebar (#111C30), Soft Neutral canvas (#F6F8FB), White content cards,
+ * Professional Blue primary accent (#2563EB) (WCAG 2.1 AA contrast-checked).
  * Zero external CDN imports (CSP-clean) and full prefers-reduced-motion support.
  */
 
 :root {
-  /* Extended Color Tokens */
-  --ds-aubergine-950: #1C1226;
-  --ds-aubergine-900: #2B1B38;
-  --ds-aubergine-800: #3A254B;
-  --ds-aubergine-700: #4E3463;
-  --ds-aubergine-100: #EFEAF4;
-  --ds-aubergine-50: #F7F4FA;
+  /* Extended Color Tokens (Navy / Neutral / Blue enterprise palette) */
+  --ds-aubergine-950: #0C1424;
+  --ds-aubergine-900: #111C30;
+  --ds-aubergine-800: #1A2842;
+  --ds-aubergine-700: #263959;
+  --ds-aubergine-100: #E2E8F0;
+  --ds-aubergine-50: #EFF6FF;
 
-  --ds-ivory-50: #FBF9F6;
-  --ds-ivory-100: #F6F4EF;
-  --ds-ivory-200: #E3DED4;
-  --ds-ivory-300: #E3DED4;
+  --ds-ivory-50: #FFFFFF;
+  --ds-ivory-100: #F6F8FB;
+  --ds-ivory-200: #E2E8F0;
+  --ds-ivory-300: #CBD5E1;
 
-  --ds-coral-marker: #E26D5A; /* Active-item bar and large accents ONLY; text on coral is #2B1B38 */
-  --ds-coral-600: #9A3323;    /* Contrast-safe text/link accent on white/ivory (>= 6.2:1) */
-  --ds-coral-700: #872A1C;
-  --ds-coral-50: #FDF1EE;
-  --ds-on-coral: #2B1B38;
+  --ds-coral-marker: #3B82F6; /* Active-item bar and accent indicator on dark navy sidebar */
+  --ds-coral-600: #2563EB;    /* Primary SaaS blue action accent */
+  --ds-coral-700: #1D4ED8;
+  --ds-coral-50: #EFF6FF;
+  --ds-on-coral: #FFFFFF;
 
   --ds-white: #FFFFFF;
-  --ds-ink-900: #2B1B38;
-  --ds-ink-800: #2F343A;
-  --ds-ink-600: #4D545B;      /* Contrast-safe muted text on white/ivory (>= 7.2:1) */
-  --ds-ink-400: #8D9A96;      /* Sage: borders and decoration ONLY, never text on light backgrounds */
-  --ds-sidebar-muted: #C4BACF;
+  --ds-ink-900: #0F172A;
+  --ds-ink-800: #1E293B;
+  --ds-ink-600: #475569;      /* Contrast-safe muted text on white/#F6F8FB (>= 7.0:1) */
+  --ds-ink-400: #94A3B8;      /* Borders and decoration ONLY, never body text on light surfaces */
+  --ds-sidebar-muted: #9EB0C9;
 
-  --ds-info: #1D4E89;
-  --ds-info-bg: #EBF3FB;
-  --ds-info-border: #BBD4F0;
+  --ds-info: #1D4ED8;
+  --ds-info-bg: #EFF6FF;
+  --ds-info-border: #BFDBFE;
 
-  /* Typography Scale (H1 28/1.2, H2 20, H3 16/600, body 14/1.5, small 12) */
+  /* Typography Scale (Inter-compatible system stack; zero external CDN imports) */
+  --ds-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --ds-text-xs: 0.75rem;      /* 12px */
   --ds-text-sm: 0.875rem;     /* 14px */
   --ds-text-base: 0.875rem;   /* 14px */
@@ -44,7 +45,7 @@
   --ds-text-xl: 1.25rem;      /* 20px (H2) */
   --ds-text-2xl: 1.75rem;     /* 28px (H1) */
 
-  /* Spacing Scale (4, 8, 12, 16, 20, 24, 32px) */
+  /* Spacing Scale (8px grid with 4px micro step) */
   --ds-space-1: 0.25rem;      /* 4px */
   --ds-space-2: 0.5rem;       /* 8px */
   --ds-space-3: 0.75rem;      /* 12px */
@@ -54,15 +55,15 @@
   --ds-space-8: 2rem;         /* 32px (page padding) */
   --ds-space-10: 2.5rem;      /* 40px */
 
-  /* Radii & Flat 1px Elevation */
+  /* Radii & Subtle Enterprise Elevation */
   --ds-radius-sm: 8px;        /* Controls */
-  --ds-radius-md: 12px;       /* Cards */
-  --ds-radius-lg: 12px;       /* Modals / Cards */
+  --ds-radius-md: 10px;       /* Inner panels */
+  --ds-radius-lg: 12px;       /* Cards & Modals */
   --ds-radius-pill: 9999px;
 
-  --ds-shadow-card: none;
-  --ds-shadow-elevated: 0 4px 16px rgba(28, 18, 38, 0.12);
-  --ds-shadow-focus: 0 0 0 3px #2B1B38;
+  --ds-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --ds-shadow-elevated: 0 8px 24px rgba(15, 23, 42, 0.12);
+  --ds-shadow-focus: 0 0 0 3px rgba(37, 99, 235, 0.35);
 
   /* Transitions */
   --ds-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -79,38 +80,42 @@
 body {
   background: var(--ds-ivory-100);
   color: var(--ds-ink-800);
+  font-family: var(--ds-font-sans);
   font-size: var(--ds-text-base);
   line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 
 h1 {
   font-size: var(--ds-text-2xl);
   line-height: 1.2;
   font-weight: 700;
-  color: var(--ds-aubergine-900);
+  letter-spacing: -0.02em;
+  color: var(--ds-ink-900);
 }
 
 h2 {
   font-size: var(--ds-text-xl);
   line-height: 1.3;
   font-weight: 600;
-  color: var(--ds-aubergine-900);
+  letter-spacing: -0.015em;
+  color: var(--ds-ink-900);
 }
 
 h3 {
   font-size: var(--ds-text-lg);
   line-height: 1.35;
   font-weight: 600;
-  color: var(--ds-aubergine-900);
+  color: var(--ds-ink-900);
 }
 
 .app-main {
   flex: 1;
   min-width: 0;
-  max-width: 1160px;
+  max-width: 1240px;
   width: 100%;
   margin: 0 auto;
-  padding: var(--ds-space-8);
+  padding: 28px 32px;
   background: var(--ds-ivory-100);
 }
 
@@ -134,12 +139,12 @@ h3 {
   background: var(--ds-ivory-100);
 }
 
-/* Deep Aubergine Enterprise Left Sidebar (248px expanded, 72px rail) */
+/* Deep Navy Enterprise Left Sidebar (260px expanded, 72px rail) */
 .app-sidebar {
-  width: 248px;
+  width: 260px;
   flex-shrink: 0;
   background: var(--ds-aubergine-900);
-  color: var(--ds-ivory-100);
+  color: #E2E8F0;
   border-right: 1px solid var(--ds-aubergine-950);
   display: flex;
   flex-direction: column;
@@ -151,7 +156,7 @@ h3 {
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
-  scrollbar-color: rgba(246, 244, 239, 0.25) transparent;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
 }
 
 .app-sidebar.collapsed {
@@ -494,8 +499,8 @@ h3 {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  min-height: 60px;
-  padding: 8px 24px;
+  min-height: 64px;
+  padding: 8px 28px;
   flex-wrap: wrap;
 }
 

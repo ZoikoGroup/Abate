@@ -1,10 +1,10 @@
 {
   "schemaVersion": "abate.sbom.v1",
-  "generatedAt": "2026-12-22T05:02:31.175Z",
-  "commit": "c81740d9b4b5662af146805fe60fc396965f7784",
+  "generatedAt": "2026-12-29T09:22:23.084Z",
+  "commit": "4850ac00a098303008b252c2e3a8da3ef3718672",
   "lockfileSha256": {
-    "backend": "d610d0069b414389917af60a621ade7eebb14c868574ad66bf4faefe3c2af847",
-    "frontend": "9957dce16a8cc7fa3d1718814e26503ca00bc6dd90e4467b395227cd9f8a09db",
+    "backend": "714b6ce625b7517cd3fe5335edc06ffcd8cf3e2220fa239e5ac1879ad0a5be88",
+    "frontend": "0295497669d06ee0bb7987b184f6860f9cf54799372dbb5582a12addae08174d",
     "tests": "773a43e9147fbc29b80831be631fca9e1078b44a6b0d14013748d454c50aaaf1"
   },
   "components": {
@@ -21,7 +21,7 @@
     "backendDevDependencies": {
       "@types/compression": "^1.8.1",
       "@types/cors": "^2.8.17",
-      "@types/express": "^5.0.0",
+      "@types/express": "^4.17.25",
       "@types/jsonwebtoken": "^9.0.7",
       "@types/node": "^22.13.1",
       "@types/nodemailer": "^8.0.2",
@@ -30,6 +30,7 @@
       "typescript": "^5.7.3"
     },
     "frontendDependencies": {
+      "@fontsource/inter": "5.3.2",
       "react": "^19.3.1",
       "react-dom": "^19.3.1"
     },

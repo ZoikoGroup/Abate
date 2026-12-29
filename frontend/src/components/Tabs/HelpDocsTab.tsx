@@ -178,7 +178,7 @@ export function HelpDocsTab() {
         title="Help & API Reference"
         description="Plain-English glossary, collection boundaries, and self-hosted OpenAPI 3.1 contract."
       />
-      <section className="card" aria-labelledby="help-glossary-heading">
+      <section className="ds-card" aria-labelledby="help-glossary-heading">
         <div className="card-header">
           <div>
             <h3 id="help-glossary-heading">Glossary of Core Concepts</h3>
@@ -209,7 +209,7 @@ export function HelpDocsTab() {
         </dl>
       </section>
 
-      <section className="card" aria-labelledby="help-never-collect-heading">
+      <section className="ds-card" aria-labelledby="help-never-collect-heading">
         <div className="card-header">
           <div>
             <h3 id="help-never-collect-heading">What We Never Collect</h3>
@@ -221,7 +221,7 @@ export function HelpDocsTab() {
         </div>
 
         <div className="table-responsive" tabIndex={0} role="region" aria-label="Categories of data never collected">
-          <table className="data-table">
+          <table className="ds-table">
             <caption className="sr-only">Categories of data Zoiko Abate never collects</caption>
             <thead>
               <tr>
@@ -243,7 +243,7 @@ export function HelpDocsTab() {
         </div>
       </section>
 
-      <section className="card" aria-labelledby="help-api-ref-heading">
+      <section className="ds-card" aria-labelledby="help-api-ref-heading">
         <div className="card-header">
           <div>
             <h3 id="help-api-ref-heading">API Reference (OpenAPI {spec?.openapi || "3.1"})</h3>
@@ -287,7 +287,7 @@ export function HelpDocsTab() {
 
         <StateView state={apiViewState}>
           <div className="table-responsive" tabIndex={0} role="region" aria-label="OpenAPI Operations Table">
-            <table className="data-table">
+            <table className="ds-table">
               <caption className="sr-only">Zoiko Abate API Reference</caption>
               <thead>
                 <tr>

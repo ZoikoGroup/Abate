@@ -9,6 +9,7 @@ import { NotificationCenter } from "./NotificationCenter";
 import { DemoToolsDrawer } from "./Demo/DemoToolsDrawer";
 import {
   ChevronDownIcon,
+  HelpCircleIcon,
   LogOutIcon,
   PlayCircleIcon,
   ShieldCheckIcon,
@@ -25,6 +26,7 @@ interface NavbarProps {
   loading: boolean;
   onOpenDemo?: () => void;
   onOpenSuperAdmin?: () => void;
+  onOpenHelp?: () => void;
   devTokenEnabled?: boolean;
   authenticatedSubject?: string | null;
   onSignOut?: () => void;
@@ -51,6 +53,7 @@ export function Navbar({
   loading,
   onOpenDemo,
   onOpenSuperAdmin,
+  onOpenHelp,
   devTokenEnabled = true,
   authenticatedSubject = null,
   onSignOut,
@@ -218,6 +221,18 @@ export function Navbar({
             displayTimezone={displayTimezone}
             onNavigatePath={onNavigatePath}
           />
+
+          {onOpenHelp && (
+            <button
+              type="button"
+              className="ds-btn ds-btn--secondary ds-btn--sm"
+              onClick={onOpenHelp}
+              aria-label="Help & API Documentation"
+              title="Help & API Documentation"
+            >
+              <HelpCircleIcon size={15} />
+            </button>
+          )}
 
           <span className="ds-badge ds-badge--aubergine" title="Current Role">
             {formattedRole}

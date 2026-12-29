@@ -809,7 +809,7 @@ export const LiveDemoConsole: React.FC<LiveDemoConsoleProps> = ({ onClose, initi
         role="note"
         style={{
           background: "#FEF3C7",
-          color: "#2B1B38",
+          color: "var(--ds-ink-900, #0F172A)",
           borderBottom: "1px solid #D97706",
           padding: "0.45rem 1.25rem",
           fontSize: "0.84rem",
@@ -904,7 +904,7 @@ export const LiveDemoConsole: React.FC<LiveDemoConsoleProps> = ({ onClose, initi
         role="tablist"
         aria-label="Demo Console Views"
         className="ds-subtabs"
-        style={{ padding: "0.5rem 1.25rem", background: "var(--ds-ivory-50, #FAF8F5)", borderBottom: "1px solid var(--ds-border, #E2E8F0)" }}
+        style={{ padding: "0.5rem 1.25rem", background: "var(--ds-ivory-50, #FFFFFF)", borderBottom: "1px solid var(--ds-ivory-200, #E2E8F0)" }}
       >
         <button
           type="button"

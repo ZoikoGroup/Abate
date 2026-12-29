@@ -78,7 +78,7 @@ export function PublicInquiryQueuePanel({ adminToken }: PublicInquiryQueuePanelP
   };
 
   return (
-    <section className="card" aria-labelledby="public-inquiries-heading">
+    <section className="ds-card" aria-labelledby="public-inquiries-heading">
       <div className="card-header">
         <div>
           <h2 id="public-inquiries-heading">Public Inquiries Queue</h2>
@@ -117,8 +117,8 @@ export function PublicInquiryQueuePanel({ adminToken }: PublicInquiryQueuePanelP
           No public inquiries match the selected status.
         </p>
       ) : (
-        <div style={{ overflowX: "auto", marginTop: "0.75rem" }}>
-          <table className="data-table" style={{ width: "100%" }}>
+        <div className="ds-table-wrap" style={{ marginTop: "0.75rem" }}>
+          <table className="ds-table" style={{ width: "100%" }}>
             <thead>
               <tr>
                 <th>Received</th>

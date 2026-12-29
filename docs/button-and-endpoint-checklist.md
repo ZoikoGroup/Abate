@@ -1,10 +1,10 @@
 # Abate Button, Demo Step & Endpoint Verification Checklist
 
-> **Verification Date:** 2026-12-21
-> **Verified Against:** Migrations `0001`–`0107` (`11` non-superuser runtime roles including `abate_public_intake`), Token/Session Cleanup (`0107`), Notification Producers (`0100`), Async Tenant Exports (`0101`), Registration & Guided Onboarding (`0096`), Four-Tier Admin & Auth Lifecycle (`0094`–`0095`), Phases 0–8, and URL Path Architecture (`ZAB-WEB-URL-001 v1.0`)
+> **Verification Date:** 2026-12-29
+> **Verified Against:** Migrations `0001`–`0110` (`11` non-superuser runtime roles including `abate_public_intake`), Token/Session Cleanup (`0107`), Notification Producers (`0100`), Async Tenant Exports (`0101`), Registration & Guided Onboarding (`0096`), Four-Tier Admin & Auth Lifecycle (`0094`–`0095`), Phases 0–8, and URL Path Architecture (`ZAB-WEB-URL-001 v1.0`)
 > **Status:** Feature-complete for the pilot scope on synthetic data, verification pending (`G3`, `G5`, `G7`, `G8`, `G9`, `G10`; live-PG CI verification required on push)
 > **Playwright & Axe Suite (GitHub Actions CI on Live PostgreSQL 16.2, non-superuser runtime roles):** `69` specs (`61` prior baseline + `2` Axe tab gates + `6` `screens-coverage.spec.ts` tests covering all 58 screens)
-> **OpenAPI Registry:** `193` paths matching frontend client call sites (`0` drift)
+> **OpenAPI Registry:** `199` paths matching `195` frontend client call sites (`0` drift; daily check `docs/endpoint-checks/2026-12-29.md` `24/24 PASS`)
 
 ---
 

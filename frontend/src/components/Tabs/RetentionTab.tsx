@@ -264,7 +264,7 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
   });
 
   if (!token) {
-    return <div className="tab-pane"><div className="card"><p className="empty-text">Authenticating…</p></div></div>;
+    return <div className="tab-pane"><div className="ds-card"><p className="empty-text">Authenticating…</p></div></div>;
   }
 
   const coverage = state?.coverage;
@@ -345,7 +345,7 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
 
       {!state && !feedback && <StateView state={{ kind: "loading" }} />}
 
-      <div className="card">
+      <div className="ds-card">
         <div className="card-header">
           <div>
             <h3 id="ret-jurisdiction">Jurisdiction Pack in Effect</h3>
@@ -390,8 +390,8 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
         )}
 
         {versions.length > 0 && (
-          <div className="table-responsive">
-            <table className="data-table">
+          <div className="ds-table-wrap">
+            <table className="ds-table">
               <thead><tr><th>Pack</th><th>Status</th><th>Effective from</th><th>Effective to</th><th>Reviewer</th></tr></thead>
               <tbody>
                 {versions.map(v => (
@@ -409,7 +409,7 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
         )}
       </div>
 
-      <div className="card">
+      <div className="ds-card">
         <div className="card-header">
           <div>
             <h3 id="ret-schedule">Retention Schedule (Tenant-Configured)</h3>
@@ -435,8 +435,8 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
         <button type="button" className="btn btn-primary" disabled={busy || !basis.trim()} onClick={handleSetClass}>Save retention class</button>
 
         {state && state.classes.length > 0 && (
-          <div className="table-responsive">
-            <table className="data-table">
+          <div className="ds-table-wrap">
+            <table className="ds-table">
               <thead><tr><th>Version</th><th>Days</th><th>Status</th><th>Validated against</th><th>Basis</th><th>Set</th></tr></thead>
               <tbody>
                 {state.classes.map(c => (
@@ -455,7 +455,7 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
         )}
       </div>
 
-      <div className="card">
+      <div className="ds-card">
         <div className="card-header">
           <div>
             <h3 id="ret-holds">Legal Holds</h3>
@@ -562,7 +562,7 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
         )}
       </div>
 
-      <div className="card">
+      <div className="ds-card">
         <div className="card-header">
           <div>
             <h3 id="ret-runs">Retention Run &amp; Verified Tombstones</h3>
@@ -594,8 +594,8 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
         )}
 
         {state && state.runs.length > 0 ? (
-          <div className="table-responsive">
-            <table className="data-table">
+          <div className="ds-table-wrap">
+            <table className="ds-table">
               <thead><tr><th>Completed</th><th>Status</th><th>Class</th><th>Cutoff</th><th>Eligible</th><th>Purged</th><th>Held</th><th>Verified</th></tr></thead>
               <tbody>
                 {state.runs.map(r => (
@@ -618,8 +618,8 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
         )}
 
         {state && state.tombstones.recent.length > 0 && (
-          <div className="table-responsive">
-            <table className="data-table">
+          <div className="ds-table-wrap">
+            <table className="ds-table">
               <thead><tr><th>Record digest (SHA-256)</th><th>Deleted</th><th>Verified</th></tr></thead>
               <tbody>
                 {state.tombstones.recent.map(t => (
@@ -636,7 +636,7 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
       </div>
 
       {/* Section 7.2 Screen #10: Policy, Sector Packs & Dual-Gate Entitlements */}
-      <div className="card" data-testid="policy-sector-entitlements-card">
+      <div className="ds-card" data-testid="policy-sector-entitlements-card">
         <div className="card-header">
           <div>
             <h3>Policy, Sector Packs &amp; Dual-Gate Entitlements</h3>
@@ -722,7 +722,7 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
       </div>
 
       {/* Section 7.2 Screen #9: Subject Rights Request (GDPR Art 17 Erasure) */}
-      <div className="card" data-testid="rights-request-card">
+      <div className="ds-card" data-testid="rights-request-card">
         <div className="card-header">
           <div>
             <h3 id="ret-rights">Subject Rights Request (GDPR Art 17 Erasure)</h3>
@@ -804,7 +804,7 @@ export function RetentionTab({ currentTenant, token, tenantName }: RetentionTabP
       </div>
 
       {/* Phase 5 Late Corrections & Supersession Ledger */}
-      <div className="card" data-testid="late-corrections-card">
+      <div className="ds-card" data-testid="late-corrections-card">
         <div className="card-header">
           <div>
             <h3 id="ret-corrections">Late Corrections &amp; Evidence Supersession</h3>

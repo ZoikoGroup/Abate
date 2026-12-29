@@ -359,7 +359,7 @@ export async function startConnectionBackfill(args: {
         throw new AppError("NOT_FOUND", "Not found.");
       }
       const conn = connRes.rows[0];
-      if (isTerminalConnectionState(String(conn.state))) {
+      if (isTerminalConnectionState(String(conn.state)) || String(conn.state) === "PAUSED" || String(conn.state) === "SUSPENDED") {
         throw new AppError("FORBIDDEN", `Connection is ${conn.state}; backfill cannot be scheduled.`);
       }
       const jobId = crypto.randomUUID();
@@ -470,6 +470,10 @@ export async function rotateConnectionCredentials(args: {
     idempotencyKey,
     requestHash,
     actor: args.actor,
+    sanitizeForIdempotency: (res: Record<string, unknown>) => ({
+      ...res,
+      newCredential: "[REDACTED_ONE_TIME_SECRET]"
+    }),
     body: async (tx) => {
       const connRes = await tx.q(`SELECT * FROM connection WHERE id = $1 FOR NO KEY UPDATE`, [args.connectionId]);
       if (connRes.rowCount === 0) {

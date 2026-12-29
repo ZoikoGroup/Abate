@@ -262,7 +262,7 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
         </div>
       )}
 
-      <div className="card">
+      <div className="ds-card">
         <div className="card-header">
           <div>
             <h3>Tenant: Diagnostic Receipt for Support</h3>
@@ -281,7 +281,7 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
         )}
       </div>
 
-      <div className="card">
+      <div className="ds-card">
         <div className="card-header">
           <div>
             <h3>Support Console: SLOs (B8 Targets)</h3>
@@ -322,8 +322,8 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
 
         {report && (
           <>
-            <div className="table-responsive">
-              <table className="data-table">
+            <div className="ds-table-wrap">
+              <table className="ds-table">
                 <thead><tr><th>Class</th><th>p95</th><th>Target</th><th>Requests</th><th>Status</th></tr></thead>
                 <tbody>
                   {report.latency.map(l => (
@@ -348,8 +348,8 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
             <p className="text-sm">{report.scope}</p>
 
             {report.slowestRoutes.length > 0 && (
-              <div className="table-responsive">
-                <table className="data-table">
+              <div className="ds-table-wrap">
+                <table className="ds-table">
                   <thead><tr><th>Slowest routes (template)</th><th>Class</th><th>p95</th><th>Requests</th></tr></thead>
                   <tbody>
                     {report.slowestRoutes.map(r => (
@@ -369,7 +369,7 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
       </div>
 
       {supportToken && (
-        <div className="card">
+        <div className="ds-card">
           <div className="card-header">
             <div>
               <h3>Module 1: Worker Daemon &amp; Async Outbox Queue (/api/v2/ops/jobs)</h3>
@@ -480,8 +480,8 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
           )}
 
           {opsJobs?.items && opsJobs.items.length > 0 && (
-            <div className="table-responsive">
-              <table className="data-table">
+            <div className="ds-table-wrap">
+              <table className="ds-table">
                 <thead>
                   <tr>
                     <th>Job ID</th>
@@ -571,7 +571,7 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
       )}
 
       {supportToken && (
-        <div className="card">
+        <div className="ds-card">
           <div className="card-header">
             <div>
               <h3>Five Independent Kill Switches</h3>
@@ -630,8 +630,8 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
             </div>
           )}
 
-          <div className="table-responsive">
-            <table className="data-table">
+          <div className="ds-table-wrap">
+            <table className="ds-table">
               <thead>
                 <tr>
                   <th>Scope</th>
@@ -692,8 +692,8 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
           {opsAiQuotas.length > 0 && (
             <div style={{ marginTop: "1.25rem" }}>
               <h4 style={{ marginBottom: "0.5rem" }}>Per-Tenant AI Quota &amp; Kill-Switch Override Visibility</h4>
-              <div className="table-responsive">
-                <table className="data-table">
+              <div className="ds-table-wrap">
+                <table className="ds-table">
                   <thead>
                     <tr>
                       <th>Tenant</th>
@@ -730,7 +730,7 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
       )}
 
       {supportToken && (
-        <div className="card">
+        <div className="ds-card">
           <div className="card-header">
             <div>
               <h3>Live Connector Lag, Operational Alerts &amp; Release Readiness (B8)</h3>
@@ -771,7 +771,7 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
       )}
 
       {supportToken && (
-        <div className="card">
+        <div className="ds-card">
           <div className="card-header">
             <div>
               <h3>Disaster Recovery &amp; Deletion-Resurrection Lab (Playbook B8 §8.5)</h3>
@@ -784,8 +784,8 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
               <span className="badge badge-success">Target: RTO &le; 4h &bull; RPO &le; 15m</span>
             </div>
           </div>
-          <div className="table-responsive">
-            <table className="data-table">
+          <div className="ds-table-wrap">
+            <table className="ds-table">
               <thead>
                 <tr>
                   <th>Rehearsal Verification Check</th>
@@ -838,7 +838,7 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
       )}
 
       {supportToken && (
-        <div className="card">
+        <div className="ds-card">
           <div className="card-header">
             <div>
               <h3>SLO Capacity &amp; Concurrency Benchmark (Reference Profile: Peak 150)</h3>
@@ -848,8 +848,8 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
             </div>
             <span className="badge badge-secondary">Simulation (Baseline Reference)</span>
           </div>
-          <div className="table-responsive">
-            <table className="data-table">
+          <div className="ds-table-wrap">
+            <table className="ds-table">
               <thead>
                 <tr>
                   <th>Route / Workload Class</th>
@@ -913,7 +913,7 @@ export function OperationsTab({ currentTenant, token, devTokenEnabled = true }: 
         />
       )}
       {!supportToken && (
-        <div className="card">
+        <div className="ds-card">
           <StateView state={{ kind: "unauthorized" }} />
         </div>
       )}

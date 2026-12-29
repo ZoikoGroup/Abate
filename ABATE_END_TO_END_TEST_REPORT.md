@@ -1,7 +1,7 @@
 # ABATE — End-to-End Test & Verification Report
 
-- **Execution Date:** 2026-12-22
-- **Git Branch & Commit SHA:** `Aditya` @ `c81740d`
+- **Execution Date:** 2026-12-29
+- **Git Branch & Commit SHA:** `Aditya` @ `4850ac0` (+ local Wave 2 & hardening)
 - **Local Runtime Environment:** Windows, Node.js `v24.15.0`, npm `11.12.1`, Chromium (Playwright `1.52.0`), `@axe-core/playwright` `4.10.2`.
 - **Database Mode Note:** Local PostgreSQL (`127.0.0.1:5432`) and Docker Desktop daemon were offline on this workstation; backend suites and Playwright E2E ran against the embedded transactional parity store (`mem-db.ts`, `ABATE_REQUIRE_PG=0`). Live PostgreSQL 16.2 RLS/grant/PITR verification runs in `.github/workflows/ci.yml` on CI.
 

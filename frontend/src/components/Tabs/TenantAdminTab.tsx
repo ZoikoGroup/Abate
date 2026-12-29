@@ -514,7 +514,7 @@ export function TenantAdminTab({
 
   return (
     <div className="tab-pane">
-      <div className="card">
+      <div className="ds-card">
         <PageHeader
           headingLevel="h2"
           title={`Tenant Admin Console — ${currentTenant.name}`}
@@ -666,10 +666,11 @@ export function TenantAdminTab({
                 </form>
               )}
 
-              <table className="data-table">
-                <thead>
-                  <tr><th>Person</th><th>Can sign in?</th><th>Can approve?</th><th>Role</th><th>Actions</th></tr>
-                </thead>
+              <div className="ds-table-wrap">
+                <table className="ds-table">
+                  <thead>
+                    <tr><th>Person</th><th>Can sign in?</th><th>Can approve?</th><th>Role</th><th>Actions</th></tr>
+                  </thead>
                 <tbody>
                   {users.map((u) => {
                     const { provider } = splitSubject(u.externalSubject);
@@ -810,6 +811,7 @@ export function TenantAdminTab({
                   })}
                 </tbody>
               </table>
+              </div>
             </section>
           )}
 
@@ -860,7 +862,7 @@ export function TenantAdminTab({
               )}
 
               {resendingInvite && (
-                <form onSubmit={handleResendInvitation} className="card" style={{ background: "#F8F6FA", marginBottom: "1rem" }}>
+                <form onSubmit={handleResendInvitation} className="ds-card" style={{ background: "var(--ds-surface-muted, #F8FAFC)", marginBottom: "1rem" }}>
                   <h4>Resend Invitation ({resendingInvite.maskedEmail} — {resendingInvite.domainRole})</h4>
                   <p className="card-desc">Resending cancels the previous single-use link and issues a fresh signed link bound to this email.</p>
                   <div style={{ display: "grid", gridTemplateColumns: "1.6fr 0.7fr 1.6fr auto auto", gap: "0.5rem", alignItems: "end" }}>
@@ -883,10 +885,11 @@ export function TenantAdminTab({
               )}
 
               <StateView state={invitations.length === 0 ? { kind: "empty", reason: "No OIDC invitations created for this tenant yet." } : { kind: "ok" }}>
-                <table className="data-table">
-                  <thead>
-                    <tr><th>Masked Email</th><th>Role</th><th>Status</th><th>Delivery</th><th>Expires</th><th>Action</th></tr>
-                  </thead>
+                <div className="ds-table-wrap">
+                  <table className="ds-table">
+                    <thead>
+                      <tr><th>Masked Email</th><th>Role</th><th>Status</th><th>Delivery</th><th>Expires</th><th>Action</th></tr>
+                    </thead>
                   <tbody>
                     {invitations.map((inv) => (
                       <tr key={inv.id}>
@@ -959,6 +962,7 @@ export function TenantAdminTab({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </StateView>
             </section>
           )}
@@ -984,7 +988,7 @@ export function TenantAdminTab({
               )}
 
               {editingOrg && (
-                <form onSubmit={handleSaveOrgEdit} className="card" style={{ background: "#F8F6FA", marginBottom: "1rem" }}>
+                <form onSubmit={handleSaveOrgEdit} className="ds-card" style={{ background: "var(--ds-surface-muted, #F8FAFC)", marginBottom: "1rem" }}>
                   <h4>Edit Unit (v{editingOrg.version})</h4>
                   <div style={{ display: "grid", gridTemplateColumns: "1.5fr 1.2fr 1.5fr auto auto", gap: "0.5rem", alignItems: "end" }}>
                     <div>
@@ -1008,8 +1012,9 @@ export function TenantAdminTab({
                 </form>
               )}
 
-              <table className="data-table">
-                <thead><tr><th>Unit / Team Name</th><th>Parent Unit</th><th>ID</th><th>Action</th></tr></thead>
+              <div className="ds-table-wrap">
+                <table className="ds-table">
+                  <thead><tr><th>Unit / Team Name</th><th>Parent Unit</th><th>ID</th><th>Action</th></tr></thead>
                 <tbody>
                   {organizations.map((o: any) => {
                     const parent = organizations.find((p) => p.id === o.parent_id);
@@ -1037,6 +1042,7 @@ export function TenantAdminTab({
                   })}
                 </tbody>
               </table>
+              </div>
             </section>
           )}
 
@@ -1082,8 +1088,9 @@ export function TenantAdminTab({
                 </button>
               </div>
 
-              <table className="data-table">
-                <thead><tr><th>Source</th><th>State</th><th>Last Sync</th><th>Actions</th></tr></thead>
+              <div className="ds-table-wrap">
+                <table className="ds-table">
+                  <thead><tr><th>Source</th><th>State</th><th>Last Sync</th><th>Actions</th></tr></thead>
                 <tbody>
                   {connections.map((c) => (
                     <tr key={c.id}>
@@ -1105,6 +1112,7 @@ export function TenantAdminTab({
                   ))}
                 </tbody>
               </table>
+              </div>
             </section>
           )}
 
@@ -1117,7 +1125,7 @@ export function TenantAdminTab({
                 onChanged={(p) => onSectorProfileChange?.(p)}
               />
               {sectorProfile && (
-                <div className="card" style={{ background: "#F8F6FA" }}>
+                <div className="ds-card" style={{ background: "var(--ds-surface-muted, #F8FAFC)" }}>
                   <h4>Active Pack Vocabulary ({sectorProfile.displayName})</h4>
                   <ul>
                     <li><strong>Work Item:</strong> {sectorProfile.vocabulary.workItem} ({sectorProfile.vocabulary.workItems})</li>

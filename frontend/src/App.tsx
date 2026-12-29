@@ -1018,6 +1018,7 @@ export default function App() {
             userSubject={authenticatedSubject || (devTokenEnabled ? currentTenant?.subject : null)}
             currentRole={activeRole}
             onOpenAccount={() => handleNavigatePath("/app/account")}
+            onSignOut={() => void handleSignOut()}
             onOpenDemo={() => handleToggleDemo(true)}
           />
 
@@ -1032,6 +1033,7 @@ export default function App() {
               loading={loading}
               onOpenDemo={devTokenEnabled ? () => handleToggleDemo(true) : undefined}
               onOpenSuperAdmin={devTokenEnabled ? () => void handleSuperAdminSignIn("superadmin@zoikoabate.dev") : undefined}
+              onOpenHelp={allowedNav?.includes("HELP_DOCS") ? () => setActiveTab("help") : undefined}
               devTokenEnabled={devTokenEnabled}
               authenticatedSubject={authenticatedSubject}
               onSignOut={() => void handleSignOut()}

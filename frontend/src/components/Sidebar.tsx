@@ -20,6 +20,7 @@ import {
   HelpCircleIcon,
   LayersIcon,
   LayoutDashboardIcon,
+  LogOutIcon,
   MenuIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
@@ -68,6 +69,7 @@ export interface SidebarProps {
   userSubject?: string | null;
   currentRole?: string | null;
   onOpenAccount?: () => void;
+  onSignOut?: () => void;
   onOpenDemo: () => void;
 }
 
@@ -111,6 +113,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   userSubject,
   currentRole,
   onOpenAccount,
+  onSignOut,
   onOpenDemo
 }) => {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
@@ -453,6 +456,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
               )}
             </div>
+          )}
+          {onSignOut && !isCompactRail && (
+            <button
+              type="button"
+              className="sidebar-collapse-btn"
+              onClick={onSignOut}
+              aria-label="Sign out"
+              title="Sign out"
+              style={{ marginLeft: "auto", flexShrink: 0 }}
+            >
+              <LogOutIcon size={15} />
+            </button>
           )}
         </div>
       </aside>

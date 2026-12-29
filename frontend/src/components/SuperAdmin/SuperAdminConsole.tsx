@@ -840,14 +840,14 @@ export function SuperAdminConsole({
       <header className="app-header">
         <div className="header-top">
           <div className="brand-group">
-            <div className="brand-logo" style={{ background: "#2B1B38" }}>
+            <div className="brand-logo" style={{ background: "var(--ds-aubergine-900, #111C30)" }}>
               <span className="logo-symbol">Ω</span>
             </div>
             <div>
               <div className="brand-title">ZOIKO ABATE — SUPER ADMIN</div>
               <div className="brand-subtitle">Platform Governance, Lifecycle &amp; Operations Shell</div>
             </div>
-            <div className="mission-pill" style={{ background: "#2B1B38", color: "#FFFFFF" }}>
+            <div className="mission-pill" style={{ background: "var(--ds-aubergine-900, #111C30)", color: "#FFFFFF" }}>
               <span>{me?.banner || "Platform admin: no tenant business data is shown here."}</span>
             </div>
           </div>
@@ -929,9 +929,9 @@ export function SuperAdminConsole({
         <div
           role="note"
           style={{
-            background: "#F5F2F8",
-            border: "1px solid #2B1B38",
-            borderLeft: "5px solid #2B1B38",
+            background: "var(--ds-aubergine-50, #EFF6FF)",
+            border: "1px solid var(--ds-info-border, #BFDBFE)",
+            borderLeft: "5px solid var(--ds-coral-600, #2563EB)",
             padding: "0.65rem 1rem",
             borderRadius: 6,
             marginBottom: "1rem",
@@ -980,14 +980,14 @@ export function SuperAdminConsole({
           )}
 
           {section === "tenants" && (
-            <section className="card">
+            <section className="ds-card">
               <h1>Tenant Management</h1>
               <p className="muted">
                 Only launched packs (<code>LEGAL</code>) and neutral core (<code>GENERIC</code>) may be enabled. Preview packs are disabled pending policy review.
               </p>
 
               {canAction("admin.tenant.create") && (
-                <form onSubmit={handleCreateTenant} style={{ display: "grid", gap: "0.75rem", marginBottom: "1.5rem", padding: "1rem", background: "#F8F6FA", borderRadius: 6 }}>
+                <form onSubmit={handleCreateTenant} style={{ display: "grid", gap: "0.75rem", marginBottom: "1.5rem", padding: "1rem", background: "var(--ds-ivory-100, #F6F8FB)", border: "1px solid var(--ds-ivory-200, #E2E8F0)", borderRadius: 6 }}>
                   <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1.2fr", gap: "0.75rem", alignItems: "end" }}>
                     <div>
                       <label htmlFor="admin-new-tenant-name" className="context-label">New Tenant Name</label>
@@ -1043,7 +1043,7 @@ export function SuperAdminConsole({
               )}
 
               {inviteModalTenant && (
-                <form onSubmit={handleSendBootstrapInvite} className="card" style={{ background: "#F8F6FA", marginBottom: "1rem" }}>
+                <form onSubmit={handleSendBootstrapInvite} className="ds-card" style={{ background: "var(--ds-surface-muted, #F8FAFC)", marginBottom: "1rem" }}>
                   <h2>Invite / Re-invite First Tenant Admin: {inviteModalTenant.name}</h2>
                   <p className="muted" style={{ marginTop: 0 }}>Issuing a new link cancels any previous pending bootstrap invite for this tenant.</p>
                   <div style={{ display: "grid", gridTemplateColumns: "1.6fr 0.7fr 1.6fr auto auto", gap: "0.5rem", alignItems: "end" }}>
@@ -1066,7 +1066,7 @@ export function SuperAdminConsole({
               )}
 
               {editingTenant && (
-                <form onSubmit={handleSaveEditTenant} className="card" style={{ background: "#F8F6FA", marginBottom: "1rem" }}>
+                <form onSubmit={handleSaveEditTenant} className="ds-card" style={{ background: "var(--ds-surface-muted, #F8FAFC)", marginBottom: "1rem" }}>
                   <h2>Edit Tenant: {editingTenant.name} (v{editingTenant.version})</h2>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1.5fr auto auto", gap: "0.5rem", alignItems: "end" }}>
                     <div>
@@ -1105,7 +1105,7 @@ export function SuperAdminConsole({
               </div>
 
               <StateView state={filteredTenants.length === 0 ? { kind: "empty", reason: "No tenants match your filter." } : { kind: "ok" }}>
-                <table className="data-table">
+                <table className="ds-table">
                   <thead>
                     <tr><th>Tenant Name</th><th>Region</th><th>State / Version</th><th>Sector Pack</th><th>Actions</th></tr>
                   </thead>
@@ -1191,7 +1191,7 @@ export function SuperAdminConsole({
                 <h2>Demo Requests Intake Queue ({demoRequests.length})</h2>
                 <p className="muted">Sales-led demo intake submissions. Review and pre-fill tenant provisioning without self-serve tenant selection.</p>
                 <StateView state={demoRequests.length === 0 ? { kind: "empty", reason: "No demo requests submitted yet." } : { kind: "ok" }}>
-                  <table className="data-table">
+                  <table className="ds-table">
                     <thead>
                       <tr><th>Organization</th><th>Contact</th><th>Region</th><th>Area of Interest</th><th>Status</th><th>Actions</th></tr>
                     </thead>
@@ -1243,7 +1243,7 @@ export function SuperAdminConsole({
           )}
 
           {section === "platform_users" && (
-            <section className="card">
+            <section className="ds-card">
               <h1>Platform Staff Accounts</h1>
               <p className="muted">Named individual accounts only (no shared credentials). Adding, promoting, or disabling a Super Admin requires step-up auth and four-eyes approval.</p>
 
@@ -1277,7 +1277,7 @@ export function SuperAdminConsole({
                 </label>
               </div>
 
-              <table className="data-table">
+              <table className="ds-table">
                 <thead>
                   <tr><th>Subject</th><th>Display Name</th><th>Role</th><th>Status</th><th>MFA / Break-Glass</th><th>Actions</th></tr>
                 </thead>
@@ -1358,14 +1358,14 @@ export function SuperAdminConsole({
           )}
 
           {section === "approvals" && (
-            <section className="card">
+            <section className="ds-card">
               <h1>Four-Eyes Approval Queue</h1>
               <p className="muted">
                 Destructive platform actions require a second, distinct Super Admin to approve. Self-approval is refused (403) and replayed approvals are refused (409).
               </p>
 
               <StateView state={approvals.length === 0 ? { kind: "empty", reason: "No four-eyes approval requests recorded yet." } : { kind: "ok" }}>
-                <table className="data-table">
+                <table className="ds-table">
                   <thead>
                     <tr><th>Action</th><th>Target</th><th>Requested By</th><th>Reason</th><th>Status</th><th>Decision</th></tr>
                   </thead>
@@ -1415,7 +1415,7 @@ export function SuperAdminConsole({
           )}
 
           {section === "users" && (
-            <section className="card">
+            <section className="ds-card">
               <h1>Users, Principals &amp; Role Memberships</h1>
               <div className="callout-info" style={{ marginBottom: "1rem" }}>
                 <strong>DPO Privacy Protection &amp; Role Separation:</strong> Tenant principals are shown strictly as pseudonymous IDs and masked identifiers, and every view is logged to <code>platform_audit_event</code>. Platform Super Admin can only bootstrap an initial <code>EMPLOYER_ADMIN</code> (never workflow approval roles or self-assignments).
@@ -1453,7 +1453,7 @@ export function SuperAdminConsole({
                 <button type="submit" className="btn btn-primary" disabled={busy}>Bootstrap Tenant Admin</button>
               </form>
 
-              <table className="data-table">
+              <table className="ds-table">
                 <thead>
                   <tr><th>Pseudonymous ID</th><th>Masked Subject</th><th>Kind</th><th>Role</th><th>Status</th><th>Valid From</th><th>Action</th></tr>
                 </thead>
@@ -1537,7 +1537,7 @@ export function SuperAdminConsole({
           )}
 
           {section === "operations" && (
-            <section className="card">
+            <section className="ds-card">
               <h1>Platform Operations, Kill Switches &amp; Diagnostics</h1>
               <p className="muted">Operational metadata only — zero tenant payloads. Kill switch changes require step-up auth and four-eyes approval.</p>
 
@@ -1569,7 +1569,7 @@ export function SuperAdminConsole({
                 <button type="submit" className="btn btn-primary" disabled={busy}>Request Kill Switch</button>
               </form>
 
-              <table className="data-table" style={{ marginBottom: "1.5rem" }}>
+              <table className="ds-table" style={{ marginBottom: "1.5rem" }}>
                 <thead><tr><th>Scope</th><th>State</th><th>Changed By</th><th>Reason</th></tr></thead>
                 <tbody>
                   {killSwitches.map((k) => (
@@ -1591,7 +1591,7 @@ export function SuperAdminConsole({
               )}
 
               {opsJobs && opsJobs.items.filter((j) => j.state === "DEAD_LETTER").length > 0 && (
-                <table className="data-table" style={{ marginBottom: "1.25rem" }}>
+                <table className="ds-table" style={{ marginBottom: "1.25rem" }}>
                   <thead><tr><th>Dead-Letter ID</th><th>Type</th><th>Attempts</th><th>Safe Error Ref</th><th>Action</th></tr></thead>
                   <tbody>
                     {opsJobs.items
@@ -1650,11 +1650,11 @@ export function SuperAdminConsole({
                 </button>
               </div>
               {lookupRecord && (
-                <pre tabIndex={0} aria-label="Request lookup JSON" style={{ background: "#F5F2F8", padding: "0.75rem", borderRadius: 6, overflowX: "auto" }}>
+                <pre tabIndex={0} aria-label="Request lookup JSON" style={{ background: "var(--ds-ivory-100, #F6F8FB)", border: "1px solid var(--ds-ivory-200, #E2E8F0)", padding: "0.75rem", borderRadius: 6, overflowX: "auto" }}>
                   {JSON.stringify(lookupRecord, null, 2)}
                 </pre>
               )}
-              <table className="data-table">
+              <table className="ds-table">
                 <thead><tr><th>Time</th><th>Request ID</th><th>Error Name</th><th>Fingerprint</th></tr></thead>
                 <tbody>
                   {opsErrors.slice(0, 10).map((e, i) => (

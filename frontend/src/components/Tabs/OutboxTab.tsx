@@ -47,7 +47,7 @@ export function OutboxTab({ currentTenant, onRefresh, token }: OutboxTabProps) {
         title="Transactional Outbox"
         description="Inspect atomic event delivery guarantees and trigger a sandbox worker drain pass."
       />
-      <div className="card">
+      <div className="ds-card">
         <div className="card-header">
           <div>
             <h3>Transactional Outbox & Worker Pipeline</h3>
@@ -113,7 +113,7 @@ export function OutboxTab({ currentTenant, onRefresh, token }: OutboxTabProps) {
         )}
       </div>
 
-      <div className="card">
+      <div className="ds-card">
         <div className="card-header">
           <h3>Event Envelope Specification</h3>
           <span className="badge badge-dark">CANONICAL CONTRACT</span>
