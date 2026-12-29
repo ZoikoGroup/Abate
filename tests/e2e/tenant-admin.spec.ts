@@ -100,7 +100,7 @@ test.describe("Tenant Admin Workspace E2E & Accessibility", () => {
     // test already disconnected (which has no Suspend button).
     const newConnPrefix = ((await registeredMsg.textContent()) ?? "").match(/\(([0-9a-f]{8})\.\.\.\)/i)?.[1];
     expect(newConnPrefix, "Registration message must include the new connection id prefix").toBeTruthy();
-    const newConnRow = page.locator("table.data-table tbody tr", { hasText: newConnPrefix! });
+    const newConnRow = page.locator("table.ds-table tbody tr", { hasText: newConnPrefix! });
     await expect(newConnRow).toHaveCount(1);
     await newConnRow.getByRole("button", { name: "Suspend" }).click();
     const suspDialog = page.getByRole("dialog");

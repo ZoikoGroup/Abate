@@ -1970,11 +1970,11 @@ summary:focus-visible,
   color: var(--ds-ink-800);
 }
 
-/* Text on coral is aubergine for contrast compliance */
+/* High-contrast blue accent badge (>= 6.7:1 with white text for WCAG 2.1 AA) */
 .ds-badge--coral {
-  background: var(--ds-coral-marker);
+  background: var(--ds-coral-700);
   color: var(--ds-on-coral);
-  border-color: var(--ds-coral-marker);
+  border-color: var(--ds-coral-700);
 }
 
 /* =============================================================
