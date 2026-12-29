@@ -42,6 +42,48 @@ export const NEXT_STAGE: Record<AiChangeStage, AiChangeStage[]> = {
 };
 
 /**
+ * assertNewReferences: Everything a request adds must exist now, at whatever stage it is added.
+ * References are never removed, so a wrong one would hold the assessment open for good.
+ * A baseline also has to end by the rollout date, and a control has to answer one of the hazards.
+ */
+async function assertNewReferences(
+  tx: Tx,
+  tenantId: string,
+  current: any,
+  payload?: Partial<AdvanceAssessmentInput>
+): Promise<void> {
+  const added = (stored: any, sent?: string[]) => (sent || []).filter((id) => !parseJsonArray(stored).includes(id));
+  const hazards = mergeRefs(current.hazard_ids, payload?.hazardIds);
+
+  for (const hid of added(current.hazard_ids, payload?.hazardIds)) {
+    const hRes = await tx.q(`SELECT id FROM hazard WHERE id = $1 AND tenant_id = $2`, [hid, tenantId]);
+    if (!hRes.rowCount) throw new AppError("NOT_FOUND", `Hazard '${hid}' not found.`);
+  }
+
+  for (const cid of added(current.control_ids, payload?.controlIds)) {
+    const iRes = await tx.q(`SELECT id, hazard_id FROM intervention WHERE id = $1 AND tenant_id = $2`, [cid, tenantId]);
+    if (!iRes.rowCount) throw new AppError("NOT_FOUND", `Intervention '${cid}' not found.`);
+    if (!hazards.includes(iRes.rows[0].hazard_id)) {
+      throw new AppError("CONFLICT", `Intervention '${cid}' does not answer a hazard of this assessment.`);
+    }
+  }
+
+  const baselines = added(current.baseline_release_ids, payload?.baselineReleaseIds);
+  if (!baselines.length) return;
+  const profile = await getAiChangeProfile(tx, tenantId, current.profile_id, current.profile_version);
+  const rolloutStart = Date.parse(`${profile.rolloutDate}T00:00:00Z`);
+  for (const rid of baselines) {
+    const rRes = await tx.q(`SELECT id, status FROM privacy_release WHERE id = $1 AND tenant_id = $2`, [rid, tenantId]);
+    if (!rRes.rowCount) throw new AppError("NOT_FOUND", `Baseline release '${rid}' not found.`);
+    const aRes = await tx.q(`SELECT period_end FROM released_artifact WHERE release_id = $1 AND tenant_id = $2`, [rid, tenantId]);
+    // period_end is exclusive: a window ending on the rollout date stops as the rollout begins
+    if (!aRes.rowCount || !(new Date(aRes.rows[0].period_end).getTime() <= rolloutStart)) {
+      throw new AppError("CONFLICT", `Baseline release '${rid}' must cover a period that ends by the rollout date ${profile.rolloutDate}.`);
+    }
+  }
+}
+
+/**
  * assertStageGuards: Verifies evidentiary prerequisites for stage transitions.
  * Does not mutate assurance state; performs read-only checks.
  */
@@ -273,7 +315,8 @@ export async function advanceAssessment(
     );
   }
 
-  // Evaluate stage guards
+  // Evaluate new references, then stage guards
+  await assertNewReferences(tx, actor.tenantId, current, payload);
   await assertStageGuards(tx, actor.tenantId, current, to, payload);
 
   // Merge updated lists
@@ -347,8 +390,9 @@ export async function getAssessment(
     const cRes = await tx.q(`SELECT state FROM intervention WHERE id = $1 AND tenant_id = $2`, [cid, tenantId]);
     if (cRes.rowCount && cRes.rowCount > 0) {
       const state = cRes.rows[0].state;
-      if (state === "PROPOSED" || state === "APPROVAL_REQUIRED" || state === "APPROVED") pendingControlsCount++;
-      if (state === "CLOSED" || state === "VERIFYING") verifiedControlsCount++;
+      // Only a closed control has a concluded verification; anything else live is still owed
+      if (state === "CLOSED") verifiedControlsCount++;
+      else if (state !== "CANCELLED" && state !== "SUPERSEDED") pendingControlsCount++;
     }
   }
 

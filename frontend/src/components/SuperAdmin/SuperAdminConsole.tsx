@@ -717,7 +717,7 @@ export function SuperAdminConsole({
     void act("Feature flag governance action", async (tok) => {
       const res = await setAdminFeatureFlag(
         {
-          tenantId: flagTenantId || null,
+          tenantId: flagTenantId,
           flag: flagName,
           enabled: flagEnabled,
           reason: flagReason.trim()
@@ -728,7 +728,7 @@ export function SuperAdminConsole({
       if (res.status === "PENDING_APPROVAL" && res.approvalRequest) {
         return `Four-eyes approval request ${res.approvalRequest.id.slice(0, 8)}... created to enable ${flagName}.`;
       }
-      return `Set ${flagName} = ${String(flagEnabled)} (${flagTenantId ? "tenant" : "global"}).`;
+      return `Set ${flagName} = ${String(flagEnabled)} for the tenant.`;
     });
   };
 

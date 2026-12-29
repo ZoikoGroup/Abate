@@ -61,7 +61,7 @@ export const EvaluateOutcomeInput = z.object({
   outcomeConfidence: z.enum(["HIGH", "MEDIUM", "LOW", "INSUFFICIENT_DATA"]).default("MEDIUM"),
   permittedClaims: z.array(z.string()).min(1),
   evidenceRefs: z.array(z.string()).default([]),
-  releaseId: z.string().min(1)
+  releaseId: z.string().uuid()
 }).strict();
 export type EvaluateOutcomeInput = z.infer<typeof EvaluateOutcomeInput>;
 

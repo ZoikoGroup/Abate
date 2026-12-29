@@ -64,6 +64,7 @@
     "test-retention": "tsx tools/test-phase5-retention.ts",
     "test-ai": "tsx tools/test-phase6-ai.ts",
     "test-planes": "tsx tools/test-phase7-planes.ts",
+    "test-plane-integrity": "tsx tools/test-plane-integrity.ts",
     "verify-pg": "tsx tools/verify-pg-clean.ts",
     "verify-pg-smoke": "tsx tools/verify-pg-seeded-smoke.ts",
     "verify-evidence": "tsx tools/verify-evidence.ts --self-test",

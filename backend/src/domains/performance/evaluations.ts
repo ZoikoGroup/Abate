@@ -20,7 +20,14 @@ const PROHIBITED_CLAIM_PATTERNS = [
   /employee\s+resilience/i,
   /safe to close/i,
   /eliminates risk/i,
-  /individual productivity/i
+  /individual productivity/i,
+  // Verdicts on a control or a hazard belong to Plane A verification, in either voice
+  /\bprov(?:e[sdn]?|ing)\b[^.;]*\b(?:control|intervention|measure|mitigation|change|rollout)s?\b[^.;]*\bwork(?:s|ed)?\b/i,
+  /\b(?:control|intervention|mitigation)s?\s+(?:has\s+|have\s+)?worked\b/i,
+  /\b(?:control|intervention|mitigation)s?\b[^.;]*\b(?:is|are|was|were|has been|have been|proved|proven)\s+(?:(?:shown to be|demonstrably|fully|highly)\s+)?(?:effective|successful)\b/i,
+  /\b(?:hazard|risk)s?\b[^.;]*\b(?:is|are|was|were|has been|have been)\s+(?:now\s+|fully\s+)?(?:controlled|eliminated|removed|resolved|closed|mitigated)\b/i,
+  /\b(?:controlled|eliminate[sd]|remove[sd]|resolve[sd]|mitigate[sd])\s+(?:the\s+|this\s+|all\s+)?(?:[\w-]+\s+){0,2}(?:hazard|risk)s?\b/i,
+  /\bno\s+(?:further\s+|more\s+)?(?:action|mitigation|control)s?\b[^.;]*\b(?:needed|required|necessary)\b/i
 ];
 
 /**

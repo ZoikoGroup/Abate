@@ -2,6 +2,7 @@
 // backend/src/contracts/aichange.ts
 // Phase 7: AI Work-Design Risk assessment contracts (Domain S14 / Package B7)
 import { z } from "zod";
+import { calendarDate } from "./control";
 
 export const AutomationModeEnum = z.enum(["ASSIST", "AUTOMATE_WITH_REVIEW", "AUTONOMOUS_BOUNDED"]);
 export type AutomationMode = z.infer<typeof AutomationModeEnum>;
@@ -27,7 +28,7 @@ export const CreateAiChangeProfileInput = z.object({
   humanOverride: z.string().min(1),
   monitoringChanges: z.string().min(1),
   throughputAssumptions: z.string().min(1),
-  rolloutDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  rolloutDate: calendarDate,
   trainingSupport: z.string().min(1)
 }).strict();
 export type CreateAiChangeProfileInput = z.infer<typeof CreateAiChangeProfileInput>;
@@ -57,9 +58,9 @@ export type CreateAssessmentInput = z.infer<typeof CreateAssessmentInput>;
 export const AdvanceAssessmentInput = z.object({
   to: AiChangeStageEnum,
   version: z.number().int().positive().optional(),
-  hazardIds: z.array(z.string()).optional(),
-  controlIds: z.array(z.string()).optional(),
-  baselineReleaseIds: z.array(z.string()).optional(),
+  hazardIds: z.array(z.string().uuid()).optional(),
+  controlIds: z.array(z.string().uuid()).optional(),
+  baselineReleaseIds: z.array(z.string().uuid()).optional(),
   verificationRefs: z.array(z.string()).optional()
 }).strict();
 export type AdvanceAssessmentInput = z.infer<typeof AdvanceAssessmentInput>;

@@ -41,6 +41,13 @@ const SuggestHazardsInput = z.object({
   baselineReleaseId: z.string().trim().uuid()
 }).strict();
 
+/** Record ids are uuids; anything else names nothing. */
+function recordId(value: unknown): string {
+  const parsed = z.string().uuid().safeParse(value);
+  if (!parsed.success) throw new AppError("NOT_FOUND");
+  return parsed.data;
+}
+
 export function registerPlanesRoutes(app: Express): void {
   // -------------------------------------------------------------
 
@@ -275,7 +282,7 @@ export function registerPlanesRoutes(app: Express): void {
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
       authorize(actor, "outcomes.read", { tenantId: who.tenantId }, who.purpose);
       const out = await withPerformance(who.tenantId, async (tx) => {
-        return await getOutcomeEvaluation(tx, who.tenantId, String(req.params.id));
+        return await getOutcomeEvaluation(tx, who.tenantId, recordId(req.params.id));
       });
       res.status(200).json(out);
     } catch (err) {
@@ -289,7 +296,7 @@ export function registerPlanesRoutes(app: Express): void {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
       authorize(actor, "outcomes.read", { tenantId: who.tenantId }, who.purpose);
-      const release = await getRelease(actor, String(req.params.id), "B");
+      const release = await getRelease(actor, recordId(req.params.id), "B");
       res.status(200).json(release);
     } catch (err) {
       toErrorResponse(err, res);
@@ -364,7 +371,7 @@ export function registerPlanesRoutes(app: Express): void {
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
       authorize(actor, "ai_change.read", { tenantId: who.tenantId }, who.purpose);
       const out = await withPerformance(who.tenantId, async (tx) => {
-        return await getAssessment(tx, who.tenantId, String(req.params.id));
+        return await getAssessment(tx, who.tenantId, recordId(req.params.id));
       });
       res.status(200).json(out);
     } catch (err) {
@@ -383,7 +390,7 @@ export function registerPlanesRoutes(app: Express): void {
         throw new AppError("VALIDATION", "Header 'If-Match' (or body.version) is required for stage advance.");
       }
       const input = AdvanceAssessmentInput.parse(req.body);
-      const assessmentId = String(req.params.id);
+      const assessmentId = recordId(req.params.id);
       const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key") || `auto:${crypto.randomUUID()}`;
       const cmdRes = await runCommand({
         tenantId: who.tenantId,
@@ -430,7 +437,7 @@ export function registerPlanesRoutes(app: Express): void {
       const who = await authenticate(getHeader(req, "authorization"));
       const actor = await resolveActor(who.tenantId, who.subject, new Date(), who.role);
       authorize(actor, "ai_change.manage", { tenantId: who.tenantId }, who.purpose);
-      const assessmentId = String(req.params.id);
+      const assessmentId = recordId(req.params.id);
       // Creating an ai_run spends tenant AI quota, so this is a state-changing command like the rest:
       // an Idempotency-Key is required and the run is audited in the same transaction as the run itself.
       const idempotencyKey = getHeader(req, "idempotency-key") || getHeader(req, "x-idempotency-key");

@@ -79,7 +79,7 @@ export function SuperAdminGovernanceSection({
         <div>
           <label htmlFor="ff-tenant" className="context-label">Tenant Scope</label>
           <select id="ff-tenant" className="select-control" style={{ width: "100%" }} value={flagTenantId} onChange={(e) => onChangeFlagTenantId(e.target.value)}>
-            <option value="">Global (All Tenants)</option>
+            <option value="" disabled>Select a tenant</option>
             {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </div>
@@ -102,7 +102,7 @@ export function SuperAdminGovernanceSection({
           <label htmlFor="ff-reason" className="context-label">Mandatory Reason</label>
           <input id="ff-reason" className="select-control" style={{ width: "100%" }} value={flagReason} onChange={(e) => onChangeFlagReason(e.target.value)} minLength={5} required />
         </div>
-        <button type="submit" className="btn btn-primary" disabled={busy}>Submit Flag</button>
+        <button type="submit" className="btn btn-primary" disabled={busy || !flagTenantId}>Submit Flag</button>
       </form>
 
       <table className="data-table">

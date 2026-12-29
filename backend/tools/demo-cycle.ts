@@ -377,7 +377,8 @@ async function runDemoCycle() {
       humanOverride: "Associates can dismiss or rewrite any model draft",
       monitoringChanges: "Weekly review of edit distance and time-budget changes",
       throughputAssumptions: "Target 20% reduction in document drafting turnaround",
-      rolloutDate: "2026-06-01",
+      // Later than the baseline, which is measured up to today
+      rolloutDate: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
       trainingSupport: "Mandatory 4-hour prompt calibration and ethical boundaries workshop"
     });
   });
