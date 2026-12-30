@@ -28,7 +28,7 @@ export function OperationsSupportLookupPanel({
   onVerify
 }: OperationsSupportLookupPanelProps) {
   return (
-    <div className="card">
+    <div className="ds-card">
       <div className="card-header">
         <div>
           <h3>Support Console: Requests, Safe Error Log &amp; Receipt Verification</h3>
@@ -57,8 +57,8 @@ export function OperationsSupportLookupPanel({
       {requestRecord && <pre className="code-block">{JSON.stringify(requestRecord, null, 2)}</pre>}
 
       {errors.length > 0 && (
-        <div className="table-responsive">
-          <table className="data-table">
+        <div className="ds-table-wrap">
+          <table className="ds-table">
             <thead>
               <tr>
                 <th scope="col">At</th>

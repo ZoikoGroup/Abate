@@ -112,7 +112,14 @@ test.describe("Enterprise 20-Step Demo Journey & AI-Disabled Workflow", () => {
     await nav.getByRole("button", { name: "Outcomes", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Work-Design Outcomes & Governed AI Change/i })).toBeVisible();
 
-    // Step 19: Review administration (Users & Roles, Policy & Sector, Data Lifecycle)
+    // Step 19: Review administration (Users & Roles requires EMPLOYER_ADMIN; RISK_OWNER is role-gated)
+    await expect(nav.getByRole("button", { name: "Users & Roles", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Demo tools" }).click();
+    const tokPromise = page.waitForResponse((r) => r.url().includes("/api/v2/auth/token") && r.request().method() === "POST");
+    await page.getByLabel(/Effective Domain Role:/i).selectOption("EMPLOYER_ADMIN");
+    expect((await tokPromise).status()).toBe(200);
+    await page.getByRole("button", { name: "Close demo tools" }).click();
+
     await nav.getByRole("button", { name: "Users & Roles", exact: true }).click();
     await expect(page.getByRole("heading", { name: /Tenant Admin Console/i })).toBeVisible();
 

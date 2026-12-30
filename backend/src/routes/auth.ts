@@ -1140,7 +1140,6 @@ export function registerAuthRoutes(app: Express): void {
 
       if (
         allowedActions.includes("tenant.users.manage") ||
-        allowedActions.includes("tenant.users.read") ||
         effectiveRoles.has("EMPLOYER_ADMIN")
       ) {
         allowedNav.push("TENANT_ADMIN");

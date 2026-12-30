@@ -33,7 +33,7 @@ export function HazardWorkspaceCard({
   onDraftAccepted
 }: HazardWorkspaceCardProps) {
   return (
-    <div className="card">
+    <div className="ds-card">
       <div className="card-header">
         <div>
           <h3>Hazard Workspace</h3>

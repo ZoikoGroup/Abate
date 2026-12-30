@@ -128,50 +128,54 @@ export function TenantAdminUsagePanel({ usage, formatDate }: TenantAdminUsagePan
           </div>
 
           <h4>Connector Freshness</h4>
-          <table className="data-table" style={{ marginBottom: "1rem" }}>
-            <thead>
-              <tr>
-                <th scope="col">Source</th>
-                <th scope="col">State</th>
-                <th scope="col">Health</th>
-                <th scope="col">Last Sync</th>
-              </tr>
-            </thead>
-            <tbody>
-              {usage.connections.map((c) => (
-                <tr key={c.id}>
-                  <td>{c.source}</td>
-                  <td>{c.state}</td>
-                  <td><Badge tone={c.health === "FRESH" ? "success" : "neutral"}>{c.health}</Badge></td>
-                  <td>{formatDate(c.lastSuccessAt)}</td>
+          <div className="ds-table-wrap" style={{ marginBottom: "1rem" }}>
+            <table className="ds-table">
+              <thead>
+                <tr>
+                  <th scope="col">Source</th>
+                  <th scope="col">State</th>
+                  <th scope="col">Health</th>
+                  <th scope="col">Last Sync</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {usage.connections.map((c) => (
+                  <tr key={c.id}>
+                    <td>{c.source}</td>
+                    <td>{c.state}</td>
+                    <td><Badge tone={c.health === "FRESH" ? "success" : "neutral"}>{c.health}</Badge></td>
+                    <td>{formatDate(c.lastSuccessAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
 
           <h4>Platform Entitlement Overrides</h4>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th scope="col">Feature Key</th>
-                <th scope="col">Enabled</th>
-                <th scope="col">Notes</th>
-              </tr>
-            </thead>
-            <tbody>
-              {usage.platformEntitlements.length === 0 ? (
-                <tr><td colSpan={3} className="muted">Using standard tenant tier entitlements.</td></tr>
-              ) : (
-                usage.platformEntitlements.map((e) => (
-                  <tr key={e.featureKey}>
-                    <td><code>{e.featureKey}</code></td>
-                    <td>{e.enabled ? "ENABLED" : "OFF"}</td>
-                    <td>{e.notes || "—"}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+          <div className="ds-table-wrap">
+            <table className="ds-table">
+              <thead>
+                <tr>
+                  <th scope="col">Feature Key</th>
+                  <th scope="col">Enabled</th>
+                  <th scope="col">Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {usage.platformEntitlements.length === 0 ? (
+                  <tr><td colSpan={3} className="muted">Using standard tenant tier entitlements.</td></tr>
+                ) : (
+                  usage.platformEntitlements.map((e) => (
+                    <tr key={e.featureKey}>
+                      <td><code>{e.featureKey}</code></td>
+                      <td>{e.enabled ? "ENABLED" : "OFF"}</td>
+                      <td>{e.notes || "—"}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </>
       ) : (
         <StateView state={{ kind: "empty", reason: "Usage summary unavailable." }} />

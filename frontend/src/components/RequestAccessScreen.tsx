@@ -161,7 +161,7 @@ export function RequestAccessScreen({ onBackToSignIn }: RequestAccessScreenProps
 
   return (
     <main className="main-content" style={{ maxWidth: 740, margin: "2rem auto" }}>
-      <section className="card" aria-labelledby="request-access-heading">
+      <section className="ds-card" aria-labelledby="request-access-heading">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem", flexWrap: "wrap", marginBottom: "1rem" }}>
           <div>
             <span className="badge badge-aubergine">APPROVAL-BASED PILOT ACCESS</span>

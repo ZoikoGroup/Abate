@@ -56,7 +56,7 @@ export function DemoRequestScreen({ onBackToSignIn }: DemoRequestScreenProps) {
 
   return (
     <main className="main-content" style={{ maxWidth: 680, margin: "2rem auto" }}>
-      <section className="card" aria-labelledby="demo-request-heading">
+      <section className="ds-card" aria-labelledby="demo-request-heading">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem", flexWrap: "wrap", marginBottom: "1rem" }}>
           <div>
             <span className="badge badge-aubergine">SALES-LED PILOT ONBOARDING</span>

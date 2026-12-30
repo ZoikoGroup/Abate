@@ -286,7 +286,15 @@ export default function App() {
     } else if (nextRoute.kind === "access_denied") {
       setAuthView("access_denied");
       setExplicitLoginScreen(false);
-    } else if (nextRoute.kind === "app_workspace" || nextRoute.kind === "workspace_root") {
+    } else if (nextRoute.kind === "admin_login") {
+      setAuthView("workspace");
+      setExplicitLoginScreen(true);
+    } else if (
+      nextRoute.kind === "app_workspace" ||
+      nextRoute.kind === "admin_workspace" ||
+      nextRoute.kind === "ops_workspace" ||
+      nextRoute.kind === "workspace_root"
+    ) {
       setAuthView("workspace");
       setExplicitLoginScreen(false);
       if (nextRoute.tab) setActiveTabState(nextRoute.tab);
@@ -960,7 +968,7 @@ export default function App() {
         />
       ) : oidcConfigError && !token ? (
         <main id="content" className="main-content" style={{ maxWidth: "680px", margin: "2rem auto" }}>
-          <section className="card" role="alert" aria-live="assertive" data-testid="oidc-config-error">
+          <section className="ds-card" role="alert" aria-live="assertive" data-testid="oidc-config-error">
             <h1 style={{ marginTop: 0 }}>Could not load authentication configuration</h1>
             <p style={{ marginBottom: "1rem" }}>{oidcConfigError}</p>
             <p className="text-sm text-muted" style={{ marginBottom: "1.25rem" }}>
@@ -976,8 +984,32 @@ export default function App() {
             </button>
           </section>
         </main>
-      ) : explicitLoginScreen || (!devTokenEnabled && requiresOidcLogin) ? (
+      ) : resolvedRoute.kind === "admin_workspace" &&
+        allowedNav !== null &&
+        !allowedNav.includes("TENANT_ADMIN") ? (
+        <AccessDeniedScreen
+          reason="Your active role does not have Tenant Administrator privileges for /admin/* routes. Return to sign in or switch to your authorized workspace."
+          onReturnToSignIn={() => handleNavigatePath("/admin/login")}
+        />
+      ) : resolvedRoute.kind === "ops_workspace" &&
+        allowedNav !== null &&
+        !allowedNav.includes("OPS") ? (
+        <AccessDeniedScreen
+          reason="Your active session does not have Operations privileges for /ops/* routes."
+          onReturnToSignIn={() => handleNavigatePath("/admin/login")}
+        />
+      ) : explicitLoginScreen ||
+        resolvedRoute.kind === "admin_login" ||
+        ((resolvedRoute.kind === "admin_workspace" || resolvedRoute.kind === "ops_workspace") && !token) ||
+        (!devTokenEnabled && requiresOidcLogin) ? (
         <LoginScreen
+          portalKind={
+            resolvedRoute.kind === "admin_login" ||
+            resolvedRoute.kind === "admin_workspace" ||
+            resolvedRoute.kind === "ops_workspace"
+              ? "admin"
+              : "workspace"
+          }
           devTokenEnabled={devTokenEnabled}
           oidcConfig={oidcConfig}
           health={health}

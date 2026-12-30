@@ -22,7 +22,7 @@ export function TenantAdminAccountPanel({
 }: TenantAdminAccountPanelProps) {
   return (
     <div style={{ display: "grid", gap: "1rem" }}>
-      <section className="card" aria-labelledby="tenant-tz-heading">
+      <section className="ds-card" aria-labelledby="tenant-tz-heading">
         <h3 id="tenant-tz-heading" style={{ marginTop: 0 }}>Tenant Display Time Zone (en-GB)</h3>
         <p className="card-desc">
           Timestamps across the workspace are displayed in <code>en-GB</code> format with the active zone name.

@@ -55,7 +55,7 @@ export function SectorPackSelector({ token, sectorProfile, onChanged }: SectorPa
   };
 
   return (
-    <div className="card" style={{ marginBottom: "1.5rem" }}>
+    <div className="ds-card" style={{ marginBottom: "1.5rem" }}>
       <div className="card-header">
         <div>
           <h3>Sector Pack</h3>

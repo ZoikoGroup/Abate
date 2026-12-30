@@ -13,6 +13,7 @@ import {
   downloadSignedExportBundle
 } from "../../api/client";
 import { StateView } from "../StateView";
+import { CorrectionBanner } from "../CorrectionBanner";
 import { Badge, PageHeader } from "../ui";
 import { formatTenantDate } from "../../utils/datetime";
 
@@ -399,16 +400,23 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
     }
   };
 
-  const handleIssueLivePackage = async () => {
+  const handleIssueLivePackage = async (supersedesPkg?: any) => {
     if (!token) return;
     setLoadingLive(true);
     setParseError(null);
     setActionNotice(null);
     try {
+      const payload: Record<string, unknown> = {};
+      if (supersedesPkg?.id) {
+        payload.supersedesId = supersedesPkg.id;
+        if (supersedesPkg.scope?.hazardId) {
+          payload.hazardId = supersedesPkg.scope.hazardId;
+        }
+      }
       const pkg = await api<any>("/api/v2/evidence-packages", {
         method: "POST",
         token,
-        body: JSON.stringify({})
+        body: JSON.stringify(payload)
       });
       const pkgId = String(pkg?.id || pkg?.manifest?.packageId || "");
       let serverVerifiedItems = 0;
@@ -429,12 +437,38 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
       setBundleJson(formatted);
       await runVerification(
         formatted,
-        `Issued & verified live backend evidence package${pkg?.manifest?.packageId ? ` (${pkg.manifest.packageId})` : ""}.`,
+        supersedesPkg?.id
+          ? `Issued & verified superseding evidence package (${pkgId.slice(0, 8)}…) superseding ${String(supersedesPkg.id).slice(0, 8)}….`
+          : `Issued & verified live backend evidence package${pkg?.manifest?.packageId ? ` (${pkg.manifest.packageId})` : ""}.`,
         serverVerifiedItems
       );
       await handleLoadServerPackages();
     } catch (err: unknown) {
       setParseError(fmtVerifierErr(err, "Failed to issue live evidence package"));
+    } finally {
+      setLoadingLive(false);
+    }
+  };
+
+  const handleLoadAndVerifyPackage = async (pkgId: string) => {
+    if (!token) return;
+    setLoadingLive(true);
+    setParseError(null);
+    try {
+      const pkg = await api<any>(`/api/v2/evidence-packages/${pkgId}`, { token });
+      const sv = await verifyEvidencePackageServer(pkgId, token);
+      const svValid = Boolean((sv as any)?.valid ?? (sv as any)?.verified);
+      const svCount = Number((sv as any)?.itemsVerified ?? (sv as any)?.verifiedItems ?? (Array.isArray(pkg?.items) ? pkg.items.length : 1));
+      setServerVerifyResult((prev) => ({ ...prev, [pkgId]: { ...sv, valid: svValid, itemsVerified: svCount } }));
+      const formatted = JSON.stringify(pkg, null, 2);
+      setBundleJson(formatted);
+      await runVerification(
+        formatted,
+        `Loaded & verified evidence package ${pkgId.slice(0, 8)}… (${pkg?.state || "ISSUED"}).`,
+        svValid ? svCount : 0
+      );
+    } catch (err: unknown) {
+      setParseError(fmtVerifierErr(err, "Failed to load evidence package"));
     } finally {
       setLoadingLive(false);
     }
@@ -545,6 +579,20 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
 
         {loadingLive && <StateView state={{ kind: "loading" }} />}
 
+        {(() => {
+          const supersededPkg = packages.find((p: any) => p.state === "SUPERSEDED" && p.superseded_by_id);
+          if (!supersededPkg) return null;
+          return (
+            <CorrectionBanner
+              revisionNumber={packages.filter((p: any) => p.state === "SUPERSEDED").length}
+              supersededAt={supersededPkg.cutoff || supersededPkg.issued_at || "1970-01-01T00:00:00.000Z"}
+              reason={`Evidence package ${String(supersededPkg.id).slice(0, 8)}… was superseded by a newer verified export.`}
+              supersededById={String(supersededPkg.superseded_by_id)}
+              onViewUpdated={(newId) => void handleLoadAndVerifyPackage(newId)}
+            />
+          );
+        })()}
+
         {packages.length > 0 && (
           <div style={{ marginBottom: "1rem" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.4rem" }}>
@@ -605,6 +653,16 @@ export function AuditVerifierTab({ currentTenant, token }: AuditVerifierTabProps
                             >
                               ⬇ Download Signed
                             </button>
+                            {(p.state === "ISSUED" || !p.state) && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={loadingLive}
+                                onClick={() => void handleIssueLivePackage(p)}
+                              >
+                                Issue Superseding
+                              </button>
+                            )}
                             {sv && (
                               <span className={`badge ${sv.valid ? "badge-success" : "badge-coral"}`}>
                                 {sv.valid ? "SERVER VERIFIED" : "SERVER MISMATCH"}

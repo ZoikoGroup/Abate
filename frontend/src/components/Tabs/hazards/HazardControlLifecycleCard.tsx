@@ -39,7 +39,7 @@ export function HazardControlLifecycleCard({
   onMaterialEdit
 }: HazardControlLifecycleCardProps) {
   return (
-    <div className="card">
+    <div className="ds-card">
       <div className="card-header">
         <div>
           <h3>Control Intervention &amp; Version-Bound Approval</h3>

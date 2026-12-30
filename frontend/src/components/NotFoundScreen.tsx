@@ -10,7 +10,7 @@ export interface NotFoundScreenProps {
 export const NotFoundScreen: React.FC<NotFoundScreenProps> = ({ path, onNavigate }) => {
   return (
     <main id="content" className="app-main" style={{ maxWidth: "680px", margin: "2.5rem auto", padding: "0 1rem" }}>
-      <section className="card" role="region" aria-labelledby="not-found-heading">
+      <section className="ds-card" role="region" aria-labelledby="not-found-heading">
         <p className="monospace-badge" style={{ display: "inline-block", marginBottom: "0.75rem" }}>
           HTTP 404 &middot; NOT FOUND
         </p>

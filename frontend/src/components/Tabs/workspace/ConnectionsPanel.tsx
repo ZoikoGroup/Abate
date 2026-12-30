@@ -113,8 +113,8 @@ export function ConnectionsPanel({
         actions={<Badge tone="neutral">{connections.length} Connections</Badge>}
       >
         <StateView state={viewState}>
-          <div className="table-responsive">
-            <table className="data-table">
+          <div className="ds-table-wrap">
+            <table className="ds-table">
               <thead>
                 <tr>
                   <th scope="col">Source</th>

@@ -13,7 +13,7 @@ export function SuperAdminOverviewPanel({
   pendingApprovalCount
 }: SuperAdminOverviewPanelProps) {
   return (
-    <section className="card">
+    <section className="ds-card">
       <h1>Platform Overview</h1>
       <div className="ds-kpi-grid" style={{ marginBottom: "1.25rem" }}>
         <div className="ds-kpi-card">
@@ -58,7 +58,8 @@ export function SuperAdminOverviewPanel({
       {overview.alerts.length === 0 ? (
         <StateView state={{ kind: "empty", reason: "No active operational alerts." }} />
       ) : (
-        <table className="data-table">
+        <div className="ds-table-wrap">
+        <table className="ds-table">
           <thead>
             <tr>
               <th scope="col">Rule</th>
@@ -82,6 +83,7 @@ export function SuperAdminOverviewPanel({
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </section>
   );

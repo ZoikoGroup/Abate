@@ -34,6 +34,14 @@ test.describe("WCAG 2.1 AA Accessibility Gates", () => {
       await page.waitForLoadState("domcontentloaded");
       await expect(page.getByRole("navigation", { name: "Abate Workspaces" })).toBeVisible({ timeout: 15_000 });
 
+      if (tabName === "Users & Roles") {
+        await page.getByRole("button", { name: "Demo tools" }).click();
+        const tokPromise = page.waitForResponse((r) => r.url().includes("/api/v2/auth/token") && r.request().method() === "POST");
+        await page.getByLabel(/Effective Domain Role:/i).selectOption("EMPLOYER_ADMIN");
+        expect((await tokPromise).status()).toBe(200);
+        await page.getByRole("button", { name: "Close demo tools" }).click();
+      }
+
       await page.locator("nav.tabs-navigation").getByRole("button", { name: tabName, exact: true }).click();
       await page.waitForTimeout(200);
 

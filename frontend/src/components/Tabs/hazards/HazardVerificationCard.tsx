@@ -73,7 +73,7 @@ export function HazardVerificationCard({
   const evalPalette = outcomeStyle(selectedControl?.evaluation?.outcome);
 
   return (
-    <div className="card">
+    <div className="ds-card">
       <div className="card-header">
         <div>
           <h3>Verification &amp; Transfer of Risk</h3>

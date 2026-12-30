@@ -1428,8 +1428,11 @@ export interface ResolvedRoute {
   kind:
     | "workspace_root"
     | "app_workspace"
+    | "admin_workspace"
+    | "ops_workspace"
     | "public_page"
     | "login"
+    | "admin_login"
     | "accept_invite"
     | "request_demo"
     | "request_access"
@@ -1649,6 +1652,43 @@ export function resolveUrlPath(rawPathname: string): ResolvedRoute {
       noindex: true,
       title: "Guided Live Demo Console — Zoiko Abate",
       description: "Synthetic interactive walkthrough of Zoiko Abate."
+    };
+  }
+
+  // Step 2: Organization Admin & Platform Operations separate login + guarded workspaces
+  if (normalized === "/admin/login") {
+    return {
+      kind: "admin_login",
+      canonicalPath: "/admin/login",
+      noindex: true,
+      title: "Organization Admin Sign In — Zoiko Abate",
+      description: "Multi-factor authenticated sign-in for organization administrators."
+    };
+  }
+  if (normalized === "/admin" || normalized.startsWith("/admin/")) {
+    let adminTab: AppTabKey = "tenant_admin";
+    if (normalized.startsWith("/admin/connections")) adminTab = "ingestion";
+    else if (normalized.startsWith("/admin/lifecycle")) adminTab = "retention";
+    else if (normalized.startsWith("/admin/policy")) adminTab = "sector";
+    else if (normalized.startsWith("/admin/ai")) adminTab = "ai";
+    else if (normalized.startsWith("/admin/audit")) adminTab = "audit";
+    return {
+      kind: "admin_workspace",
+      canonicalPath: normalized,
+      tab: adminTab,
+      noindex: true,
+      title: "Organization Administration — Zoiko Abate",
+      description: "Tenant administration workspace."
+    };
+  }
+  if (normalized === "/ops" || normalized.startsWith("/ops/")) {
+    return {
+      kind: "ops_workspace",
+      canonicalPath: normalized,
+      tab: "operations",
+      noindex: true,
+      title: "Platform Operations — Zoiko Abate",
+      description: "Zoiko Abate platform operations console."
     };
   }
 

@@ -193,4 +193,19 @@ const notFoundHtml = renderToStaticMarkup(
 );
 assert.ok(notFoundHtml.includes("HTTP 404") && notFoundHtml.includes("/pricing"));
 
+// 9. Step 2: Organization Admin & Platform Operations separate login and guarded routes
+const adminLoginRoute = resolveUrlPath("/admin/login");
+assert.strictEqual(adminLoginRoute.kind, "admin_login");
+assert.strictEqual(adminLoginRoute.noindex, true);
+
+const adminUsersRoute = resolveUrlPath("/admin/users");
+assert.strictEqual(adminUsersRoute.kind, "admin_workspace");
+assert.strictEqual(adminUsersRoute.tab, "tenant_admin");
+assert.strictEqual(adminUsersRoute.noindex, true);
+
+const opsHealthRoute = resolveUrlPath("/ops/health");
+assert.strictEqual(opsHealthRoute.kind, "ops_workspace");
+assert.strictEqual(opsHealthRoute.tab, "operations");
+assert.strictEqual(opsHealthRoute.noindex, true);
+
 console.log("[SUCCESS] URL Path Architecture (ZAB-WEB-URL-001) & Phase 3/4 UI unit tests PASSED.");

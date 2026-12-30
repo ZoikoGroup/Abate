@@ -32,8 +32,8 @@ export function IsolationTab({
   // Identify the "other" tenant
   const foreignTenant = PRESET_TENANTS.find(t => t.id !== currentTenant.id) || PRESET_TENANTS[1];
   // Known seeded ID of foreign tenant
-  const foreignOrgId = foreignTenant.id === PRESET_TENANTS[0].id 
-    ? "00000000-0000-4000-a001-000000000001" 
+  const foreignOrgId = foreignTenant.id === PRESET_TENANTS[0].id
+    ? "00000000-0000-4000-a001-000000000001"
     : "00000000-0000-4000-b001-000000000001";
 
   const handleSimulateAttack = async () => {
@@ -148,8 +148,8 @@ export function IsolationTab({
         </p>
 
         <div className="action-row">
-          <button 
-            type="button" 
+          <button
+            type="button"
             className="btn btn-primary"
             onClick={handleSimulateAttack}
             disabled={testing || !token}
@@ -162,8 +162,8 @@ export function IsolationTab({
           <div className={`result-box ${attackResult.isolationVerified ? "result-success" : "result-danger"}`} role="alert">
             <div className="result-header">
               <span className="result-title">
-                {attackResult.isolationVerified 
-                  ? "✔ ATTACK BLOCKED & SAFE 404 RETURNED (PASS)" 
+                {attackResult.isolationVerified
+                  ? "✔ ATTACK BLOCKED & SAFE 404 RETURNED (PASS)"
                   : "✖ ISOLATION BREACH OR ERROR"}
               </span>
               <span className="badge badge-dark">HTTP {attackResult.status}</span>

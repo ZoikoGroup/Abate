@@ -43,7 +43,7 @@ export function TenantAdminLifecyclePanel({
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem", marginBottom: "1rem" }}>
-        <form className="card" onSubmit={onPlaceHold}>
+        <form className="ds-card" onSubmit={onPlaceHold}>
           <h4>Place Legal Hold</h4>
           <label htmlFor="ta-hold-ref" className="context-label">Case / Reference ID</label>
           <input
@@ -67,7 +67,7 @@ export function TenantAdminLifecyclePanel({
           <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>Place Hold</button>
         </form>
 
-        <form className="card" onSubmit={onSubmitRights}>
+        <form className="ds-card" onSubmit={onSubmitRights}>
           <h4>Submit Data Subject Rights Request</h4>
           <label htmlFor="ta-rr-psn" className="context-label">Subject Pseudonym Reference</label>
           <input
@@ -84,59 +84,63 @@ export function TenantAdminLifecyclePanel({
       </div>
 
       <h4>Active Legal Holds ({retention?.holds?.length ?? 0})</h4>
-      <table className="data-table" style={{ marginBottom: "1rem" }}>
-        <thead>
-          <tr>
-            <th scope="col">Reference</th>
-            <th scope="col">Category</th>
-            <th scope="col">Placed At</th>
-            <th scope="col">Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {(retention?.holds ?? []).map((h) => (
-            <tr key={h.id}>
-              <td><code>{h.case_ref || h.id.slice(0, 8)}</code></td>
-              <td>{h.data_category}</td>
-              <td>{formatDate(h.placed_at)}</td>
-              <td>
-                {!h.released_at && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => onRequestReleaseHold(h)}
-                  >
-                    Release Hold
-                  </button>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-
-      <h4>Rights Requests History ({rightsHistory.length})</h4>
-      <StateView state={rightsHistory.length === 0 ? { kind: "empty", reason: "No rights requests recorded for this tenant." } : { kind: "ok" }}>
-        <table className="data-table">
+      <div className="ds-table-wrap" style={{ marginBottom: "1rem" }}>
+        <table className="ds-table">
           <thead>
             <tr>
-              <th scope="col">ID</th>
-              <th scope="col">Type</th>
-              <th scope="col">Status</th>
-              <th scope="col">Created</th>
+              <th scope="col">Reference</th>
+              <th scope="col">Category</th>
+              <th scope="col">Placed At</th>
+              <th scope="col">Action</th>
             </tr>
           </thead>
           <tbody>
-            {rightsHistory.map((rr) => (
-              <tr key={String(rr.id)}>
-                <td className="monospace-badge">{String(rr.id).slice(0, 12)}...</td>
-                <td>{String(rr.request_type || "ERASURE")}</td>
-                <td>{String(rr.status || "COMPLETED")}</td>
-                <td>{formatDate(String(rr.created_at || rr.requested_at || ""))}</td>
+            {(retention?.holds ?? []).map((h) => (
+              <tr key={h.id}>
+                <td><code>{h.case_ref || h.id.slice(0, 8)}</code></td>
+                <td>{h.data_category}</td>
+                <td>{formatDate(h.placed_at)}</td>
+                <td>
+                  {!h.released_at && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onRequestReleaseHold(h)}
+                    >
+                      Release Hold
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
+      </div>
+
+      <h4>Rights Requests History ({rightsHistory.length})</h4>
+      <StateView state={rightsHistory.length === 0 ? { kind: "empty", reason: "No rights requests recorded for this tenant." } : { kind: "ok" }}>
+        <div className="ds-table-wrap">
+          <table className="ds-table">
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Type</th>
+                <th scope="col">Status</th>
+                <th scope="col">Created</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rightsHistory.map((rr) => (
+                <tr key={String(rr.id)}>
+                  <td className="monospace-badge">{String(rr.id).slice(0, 12)}...</td>
+                  <td>{String(rr.request_type || "ERASURE")}</td>
+                  <td>{String(rr.status || "COMPLETED")}</td>
+                  <td>{formatDate(String(rr.created_at || rr.requested_at || ""))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </StateView>
     </section>
   );

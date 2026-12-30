@@ -34,6 +34,17 @@ test.describe("Audit Verifier & Merkle Tree E2E", () => {
       page.getByText(/VERIFIED: Manifest Hash, Artifact SHA-256 Digests, and Merkle Root Match/i)
     ).toBeVisible();
 
+    // 3b. Issue Superseding Package and verify SUPERSEDED banner & chain
+    const supersedeBtn = page.getByRole("button", { name: /Issue Superseding/i }).first();
+    await expect(supersedeBtn).toBeVisible({ timeout: 10_000 });
+    await supersedeBtn.click();
+    await expect(page.getByText(/Issued & verified superseding evidence package/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("status", { name: "Correction notice" })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("SUPERSEDED", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(/Supersedes/i).first()).toBeVisible();
+    await page.getByRole("button", { name: /View Updated Result/i }).click();
+    await expect(page.getByText(/Loaded & verified evidence package/i)).toBeVisible({ timeout: 10_000 });
+
     // 4. Reload clean sample bundle, then simulate tampering and verify FAIL detection
     await page.getByRole("button", { name: /Load Clean Sample Bundle/i }).click();
     await expect(

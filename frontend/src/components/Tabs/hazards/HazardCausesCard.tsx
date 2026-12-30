@@ -37,7 +37,7 @@ export function HazardCausesCard({
   onProposeCause
 }: HazardCausesCardProps) {
   return (
-    <div className="card">
+    <div className="ds-card">
       <div className="card-header">
         <div>
           <h3>Organizational Causes</h3>

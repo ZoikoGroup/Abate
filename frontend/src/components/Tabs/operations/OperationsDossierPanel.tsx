@@ -44,7 +44,7 @@ export function OperationsDossierPanel({ dossier, formatDate }: OperationsDossie
   ];
 
   return (
-    <div className="card">
+    <div className="ds-card">
       <div className="card-header">
         <div>
           <h3>Release Evidence Dossier Gates (P0 = 0 Check)</h3>
@@ -86,8 +86,8 @@ export function OperationsDossierPanel({ dossier, formatDate }: OperationsDossie
           </div>
         </div>
       )}
-      <div className="table-responsive">
-        <table className="data-table">
+      <div className="ds-table-wrap">
+        <table className="ds-table">
           <thead>
             <tr>
               <th scope="col">Gate Name</th>
