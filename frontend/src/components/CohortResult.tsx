@@ -14,7 +14,7 @@ export const CohortResult: React.FC<CohortResultProps> = ({ release, onExportCsv
   switch (release.status) {
     case "UNAVAILABLE":
       return (
-        <section className="card" role="status" aria-label="Result unavailable">
+        <section className="ds-card" role="status" aria-label="Result unavailable">
           <h2>Not available</h2>
           <p>
             This result cannot be shown for this selection. Try a broader organizational group or a longer period.
@@ -24,7 +24,7 @@ export const CohortResult: React.FC<CohortResultProps> = ({ release, onExportCsv
 
     case "STALE":
       return (
-        <section className="card" role="status" aria-label="Out of date result">
+        <section className="ds-card" role="status" aria-label="Out of date result">
           <h2>Out of date</h2>
           <p>
             A source correction or lifecycle change occurred after <strong>{release.asOf}</strong> (reason:{" "}
@@ -37,7 +37,7 @@ export const CohortResult: React.FC<CohortResultProps> = ({ release, onExportCsv
       const plane = release.plane === "B" ? "B" : "A";
       const headingId = `cohort-result-${release.releaseId}`;
       return (
-        <section className="card" aria-labelledby={headingId}>
+        <section className="ds-card" aria-labelledby={headingId}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
             <h2 id={headingId} style={{ margin: 0 }}>
               {release.metricName}

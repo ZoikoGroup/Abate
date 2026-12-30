@@ -189,7 +189,7 @@ export function PublicSitePage({ page, onNavigate }: PublicSitePageProps) {
           })()}
         </nav>
 
-        <article className="card">
+        <article className="ds-card">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
             <span className="monospace-badge">{page.section}</span>
             <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>

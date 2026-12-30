@@ -84,7 +84,7 @@ export const CookieConsentModal: React.FC<CookieConsentModalProps> = ({ open, on
         zIndex: 1000
       }}
     >
-      <div className="card" style={{ maxWidth: "520px", width: "100%", margin: 0 }}>
+      <div className="ds-card" style={{ maxWidth: "520px", width: "100%", margin: 0 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
           <h2 id="cookie-consent-title" style={{ margin: 0 }}>Cookie Settings</h2>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} aria-label="Close cookie settings">

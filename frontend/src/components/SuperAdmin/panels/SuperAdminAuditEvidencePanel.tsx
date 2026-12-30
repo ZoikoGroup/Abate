@@ -30,7 +30,7 @@ export function SuperAdminAuditPanel({
   onExportAudit
 }: SuperAdminAuditPanelProps) {
   return (
-    <section className="card">
+    <section className="ds-card">
       <h1>Immutable Platform Audit Log</h1>
       <form onSubmit={onSearchAudit} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "end", marginBottom: "1rem" }}>
         <div>
@@ -114,7 +114,7 @@ export interface SuperAdminEvidencePanelProps {
 
 export function SuperAdminEvidencePanel({ dossier }: SuperAdminEvidencePanelProps) {
   return (
-    <section className="card">
+    <section className="ds-card">
       <h1>Evidence &amp; Release Dossier Readiness</h1>
       <p className="muted">
         Read-only view. Only the named Release Authority running offline <code>sign-dossier</code> can ratify a release dossier; no admin button may ratify it.

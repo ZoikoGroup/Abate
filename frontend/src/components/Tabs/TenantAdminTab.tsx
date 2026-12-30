@@ -671,146 +671,146 @@ export function TenantAdminTab({
                   <thead>
                     <tr><th>Person</th><th>Can sign in?</th><th>Can approve?</th><th>Role</th><th>Actions</th></tr>
                   </thead>
-                <tbody>
-                  {users.map((u) => {
-                    const { provider } = splitSubject(u.externalSubject);
-                    return (
-                      <tr key={u.principalId}>
-                        <td title={`Record version ${u.version}`}>
-                          {/* The full login ID stays visible: the Assign Role form needs it exactly as shown. */}
-                          <code>{u.externalSubject}</code>
-                          <br />
-                          <small style={{ color: "var(--muted-text)" }}>
-                            {u.kind === "WORKLOAD" ? "Service account (a system, not a person)" : provider ? `Signs in with ${provider}` : "Person"}
-                          </small>
-                        </td>
-                        <td>
-                          <span className={`badge ${u.active ? "badge-success" : "badge-dark"}`}>{u.active ? "Yes" : "No"}</span>
-                          {!u.active && u.deactivatedAt && (
-                            <><br /><small style={{ color: "var(--muted-text)" }} title={fmt(u.deactivatedAt)}>Deactivated {fmtDay(u.deactivatedAt)}</small></>
-                          )}
-                        </td>
-                        <td>
-                          <span className={`badge ${u.hasApprovalAuthorityNow ? "badge-aubergine" : "badge-dark"}`}>
-                            {u.hasApprovalAuthorityNow ? "Yes" : "No"}
-                          </span>
-                          {u.hasApprovalAuthorityNow && (
-                            <><br /><small style={{ color: "var(--muted-text)" }}>as {u.activeApproverRoles.map(roleLabel).join(", ")}</small></>
-                          )}
-                        </td>
-                        <td>
-                          {u.memberships.length === 0 && <small style={{ color: "var(--muted-text)" }}>No role</small>}
-                          {u.memberships.map((m) => {
-                            const upcoming = !m.activeNow && new Date(m.validFrom).getTime() > Date.now();
-                            return (
-                              <div key={m.membershipId} style={{ marginBottom: "0.4rem", opacity: m.activeNow ? 1 : 0.65 }}>
-                                <div style={{ display: "flex", gap: "0.4rem", alignItems: "center", flexWrap: "wrap" }}>
-                                  <strong title={`${m.domainRole}: ${ROLE_INFO[m.domainRole]?.duty ?? ""}`}>{roleLabel(m.domainRole)}</strong>
-                                  {!m.activeNow && <span className="badge badge-dark">{upcoming ? "Not started" : "Ended"}</span>}
+                  <tbody>
+                    {users.map((u) => {
+                      const { provider } = splitSubject(u.externalSubject);
+                      return (
+                        <tr key={u.principalId}>
+                          <td title={`Record version ${u.version}`}>
+                            {/* The full login ID stays visible: the Assign Role form needs it exactly as shown. */}
+                            <code>{u.externalSubject}</code>
+                            <br />
+                            <small style={{ color: "var(--muted-text)" }}>
+                              {u.kind === "WORKLOAD" ? "Service account (a system, not a person)" : provider ? `Signs in with ${provider}` : "Person"}
+                            </small>
+                          </td>
+                          <td>
+                            <span className={`badge ${u.active ? "badge-success" : "badge-dark"}`}>{u.active ? "Yes" : "No"}</span>
+                            {!u.active && u.deactivatedAt && (
+                              <><br /><small style={{ color: "var(--muted-text)" }} title={fmt(u.deactivatedAt)}>Deactivated {fmtDay(u.deactivatedAt)}</small></>
+                            )}
+                          </td>
+                          <td>
+                            <span className={`badge ${u.hasApprovalAuthorityNow ? "badge-aubergine" : "badge-dark"}`}>
+                              {u.hasApprovalAuthorityNow ? "Yes" : "No"}
+                            </span>
+                            {u.hasApprovalAuthorityNow && (
+                              <><br /><small style={{ color: "var(--muted-text)" }}>as {u.activeApproverRoles.map(roleLabel).join(", ")}</small></>
+                            )}
+                          </td>
+                          <td>
+                            {u.memberships.length === 0 && <small style={{ color: "var(--muted-text)" }}>No role</small>}
+                            {u.memberships.map((m) => {
+                              const upcoming = !m.activeNow && new Date(m.validFrom).getTime() > Date.now();
+                              return (
+                                <div key={m.membershipId} style={{ marginBottom: "0.4rem", opacity: m.activeNow ? 1 : 0.65 }}>
+                                  <div style={{ display: "flex", gap: "0.4rem", alignItems: "center", flexWrap: "wrap" }}>
+                                    <strong title={`${m.domainRole}: ${ROLE_INFO[m.domainRole]?.duty ?? ""}`}>{roleLabel(m.domainRole)}</strong>
+                                    {!m.activeNow && <span className="badge badge-dark">{upcoming ? "Not started" : "Ended"}</span>}
+                                  </div>
+                                  <small style={{ color: "var(--muted-text)" }} title={`${fmt(m.validFrom)} → ${m.validTo ? fmt(m.validTo) : "no end date"}`}>
+                                    {m.validTo ? `${fmtDay(m.validFrom)} – ${fmtDay(m.validTo)}` : `Since ${fmtDay(m.validFrom)}`}
+                                  </small>
+                                  {canManageUsers && m.activeNow && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      style={{ marginLeft: "0.5rem" }}
+                                      onClick={() =>
+                                        setConfirmDialog({
+                                          title: `End Role Membership (${m.domainRole})`,
+                                          impactText: `Ends ${m.domainRole} for ${u.externalSubject} immediately and rechecks remaining control/hazard approver authority.`,
+                                          confirmLabel: "End Membership",
+                                          destructive: true,
+                                          onConfirm: async (reason) => {
+                                            setConfirmDialog(null);
+                                            if (!token) return;
+                                            await runAction("Membership ended", async () => {
+                                              const res = await endTenantAdminMembership(m.membershipId, { reason }, newKey(), token, m.version);
+                                              await reload();
+                                              return `Ended ${res.endedRole} (remaining approval authority: ${res.retainsApprovalAuthorityAfterEnd ? "YES" : "NO"}).`;
+                                            });
+                                          }
+                                        })
+                                      }
+                                      disabled={busy}
+                                    >
+                                      End Role
+                                    </button>
+                                  )}
                                 </div>
-                                <small style={{ color: "var(--muted-text)" }} title={`${fmt(m.validFrom)} → ${m.validTo ? fmt(m.validTo) : "no end date"}`}>
-                                  {m.validTo ? `${fmtDay(m.validFrom)} – ${fmtDay(m.validTo)}` : `Since ${fmtDay(m.validFrom)}`}
-                                </small>
-                                {canManageUsers && m.activeNow && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-secondary btn-sm"
-                                    style={{ marginLeft: "0.5rem" }}
-                                    onClick={() =>
-                                      setConfirmDialog({
-                                        title: `End Role Membership (${m.domainRole})`,
-                                        impactText: `Ends ${m.domainRole} for ${u.externalSubject} immediately and rechecks remaining control/hazard approver authority.`,
-                                        confirmLabel: "End Membership",
-                                        destructive: true,
-                                        onConfirm: async (reason) => {
-                                          setConfirmDialog(null);
-                                          if (!token) return;
-                                          await runAction("Membership ended", async () => {
-                                            const res = await endTenantAdminMembership(m.membershipId, { reason }, newKey(), token, m.version);
-                                            await reload();
-                                            return `Ended ${res.endedRole} (remaining approval authority: ${res.retainsApprovalAuthorityAfterEnd ? "YES" : "NO"}).`;
-                                          });
-                                        }
-                                      })
-                                    }
-                                    disabled={busy}
-                                  >
-                                    End Role
-                                  </button>
-                                )}
+                              );
+                            })}
+                          </td>
+                          <td>
+                            {!canManageUsers && <small style={{ color: "var(--muted-text)" }}>Employer Admin only</small>}
+                            {canManageUsers && (
+                              <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() =>
+                                    setConfirmDialog({
+                                      title: `Force Sign Out: ${u.externalSubject}`,
+                                      impactText: "Immediately revokes all active server sessions and refresh tokens for this user in this tenant.",
+                                      confirmLabel: "Force Sign Out",
+                                      destructive: true,
+                                      onConfirm: async (reason) => {
+                                        setConfirmDialog(null);
+                                        if (!token) return;
+                                        await runAction("User sessions revoked", async () => {
+                                          const res = await revokeTenantUserSessions(u.principalId, reason, newKey(), token);
+                                          await reload();
+                                          return `Revoked ${res.revokedSessions} active session(s) for ${u.externalSubject}.`;
+                                        });
+                                      }
+                                    })
+                                  }
+                                  disabled={busy}
+                                >
+                                  Force Sign Out
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() =>
+                                    setConfirmDialog({
+                                      title: u.active ? `Deactivate User: ${u.externalSubject}` : `Reactivate User: ${u.externalSubject}`,
+                                      impactText: u.active
+                                        ? "Deactivating immediately revokes active sessions and blocks future sign-ins while retaining immutable audit attribution."
+                                        : "Reactivating restores sign-in access for active memberships.",
+                                      confirmLabel: u.active ? "Deactivate User" : "Reactivate User",
+                                      destructive: u.active,
+                                      onConfirm: async (reason) => {
+                                        setConfirmDialog(null);
+                                        if (!token) return;
+                                        await runAction(u.active ? "User deactivated" : "User reactivated", async () => {
+                                          const res = await setTenantAdminUserStatus(
+                                            u.principalId,
+                                            u.active ? "deactivate" : "reactivate",
+                                            reason,
+                                            newKey(),
+                                            token,
+                                            u.version
+                                          );
+                                          await reload();
+                                          return `User ${u.externalSubject} is now ${res.active ? "ACTIVE" : "DEACTIVATED"} (v${res.version}).`;
+                                        });
+                                      }
+                                    })
+                                  }
+                                  disabled={busy}
+                                >
+                                  {u.active ? "Deactivate" : "Reactivate"}
+                                </button>
                               </div>
-                            );
-                          })}
-                        </td>
-                        <td>
-                          {!canManageUsers && <small style={{ color: "var(--muted-text)" }}>Employer Admin only</small>}
-                          {canManageUsers && (
-                            <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                onClick={() =>
-                                  setConfirmDialog({
-                                    title: `Force Sign Out: ${u.externalSubject}`,
-                                    impactText: "Immediately revokes all active server sessions and refresh tokens for this user in this tenant.",
-                                    confirmLabel: "Force Sign Out",
-                                    destructive: true,
-                                    onConfirm: async (reason) => {
-                                      setConfirmDialog(null);
-                                      if (!token) return;
-                                      await runAction("User sessions revoked", async () => {
-                                        const res = await revokeTenantUserSessions(u.principalId, reason, newKey(), token);
-                                        await reload();
-                                        return `Revoked ${res.revokedSessions} active session(s) for ${u.externalSubject}.`;
-                                      });
-                                    }
-                                  })
-                                }
-                                disabled={busy}
-                              >
-                                Force Sign Out
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                onClick={() =>
-                                  setConfirmDialog({
-                                    title: u.active ? `Deactivate User: ${u.externalSubject}` : `Reactivate User: ${u.externalSubject}`,
-                                    impactText: u.active
-                                      ? "Deactivating immediately revokes active sessions and blocks future sign-ins while retaining immutable audit attribution."
-                                      : "Reactivating restores sign-in access for active memberships.",
-                                    confirmLabel: u.active ? "Deactivate User" : "Reactivate User",
-                                    destructive: u.active,
-                                    onConfirm: async (reason) => {
-                                      setConfirmDialog(null);
-                                      if (!token) return;
-                                      await runAction(u.active ? "User deactivated" : "User reactivated", async () => {
-                                        const res = await setTenantAdminUserStatus(
-                                          u.principalId,
-                                          u.active ? "deactivate" : "reactivate",
-                                          reason,
-                                          newKey(),
-                                          token,
-                                          u.version
-                                        );
-                                        await reload();
-                                        return `User ${u.externalSubject} is now ${res.active ? "ACTIVE" : "DEACTIVATED"} (v${res.version}).`;
-                                      });
-                                    }
-                                  })
-                                }
-                                disabled={busy}
-                              >
-                                {u.active ? "Deactivate" : "Reactivate"}
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             </section>
           )}
@@ -890,78 +890,78 @@ export function TenantAdminTab({
                     <thead>
                       <tr><th>Masked Email</th><th>Role</th><th>Status</th><th>Delivery</th><th>Expires</th><th>Action</th></tr>
                     </thead>
-                  <tbody>
-                    {invitations.map((inv) => (
-                      <tr key={inv.id}>
-                        <td className="monospace-badge">{inv.maskedEmail}</td>
-                        <td><code>{inv.domainRole}</code></td>
-                        <td><span className={`badge ${inv.status === "PENDING" ? "badge-warning" : inv.status === "ACCEPTED" ? "badge-success" : "badge-dark"}`}>{inv.status}</span></td>
-                        <td>
-                          <span
-                            className={`badge ${inv.deliveryStatus === "DELIVERED" || inv.deliveryStatus === "SENT"
-                              ? "badge-success"
-                              : inv.deliveryStatus === "BOUNCED" || inv.deliveryStatus === "FAILED"
-                                ? "badge-coral"
-                                : "badge-dark"
-                              }`}
-                          >
-                            {inv.deliveryStatus || "PENDING"}
-                          </span>
-                          {inv.bounceReason && (
-                            <div className="text-xs text-muted" style={{ marginTop: "0.2rem" }}>
-                              {inv.bounceReason}
-                            </div>
-                          )}
-                        </td>
-                        <td>{fmt(inv.expiresAt)}</td>
-                        <td>
-                          <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
-                            {canManageInvites && inv.status === "PENDING" && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  onClick={() => {
-                                    setResendingInvite(inv);
-                                    setResendEmail("");
-                                    setResendHours("48");
-                                  }}
-                                  disabled={busy}
-                                >
-                                  Resend
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  onClick={() =>
-                                    setConfirmDialog({
-                                      title: `Revoke Invitation (${inv.maskedEmail})`,
-                                      impactText: "Revoking invalidates this pending OIDC invitation immediately.",
-                                      confirmLabel: "Revoke Invitation",
-                                      destructive: true,
-                                      onConfirm: async (reason) => {
-                                        setConfirmDialog(null);
-                                        if (!token) return;
-                                        await runAction("Invitation revoked", async () => {
-                                          await revokeTenantInvitation(inv.id, reason, newKey(), token, inv.version);
-                                          await reload();
-                                          return `Revoked OIDC invitation for ${inv.maskedEmail}.`;
-                                        });
-                                      }
-                                    })
-                                  }
-                                  disabled={busy}
-                                >
-                                  Revoke
-                                </button>
-                              </>
+                    <tbody>
+                      {invitations.map((inv) => (
+                        <tr key={inv.id}>
+                          <td className="monospace-badge">{inv.maskedEmail}</td>
+                          <td><code>{inv.domainRole}</code></td>
+                          <td><span className={`badge ${inv.status === "PENDING" ? "badge-warning" : inv.status === "ACCEPTED" ? "badge-success" : "badge-dark"}`}>{inv.status}</span></td>
+                          <td>
+                            <span
+                              className={`badge ${inv.deliveryStatus === "DELIVERED" || inv.deliveryStatus === "SENT"
+                                ? "badge-success"
+                                : inv.deliveryStatus === "BOUNCED" || inv.deliveryStatus === "FAILED"
+                                  ? "badge-coral"
+                                  : "badge-dark"
+                                }`}
+                            >
+                              {inv.deliveryStatus || "PENDING"}
+                            </span>
+                            {inv.bounceReason && (
+                              <div className="text-xs text-muted" style={{ marginTop: "0.2rem" }}>
+                                {inv.bounceReason}
+                              </div>
                             )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                          </td>
+                          <td>{fmt(inv.expiresAt)}</td>
+                          <td>
+                            <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                              {canManageInvites && inv.status === "PENDING" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => {
+                                      setResendingInvite(inv);
+                                      setResendEmail("");
+                                      setResendHours("48");
+                                    }}
+                                    disabled={busy}
+                                  >
+                                    Resend
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() =>
+                                      setConfirmDialog({
+                                        title: `Revoke Invitation (${inv.maskedEmail})`,
+                                        impactText: "Revoking invalidates this pending OIDC invitation immediately.",
+                                        confirmLabel: "Revoke Invitation",
+                                        destructive: true,
+                                        onConfirm: async (reason) => {
+                                          setConfirmDialog(null);
+                                          if (!token) return;
+                                          await runAction("Invitation revoked", async () => {
+                                            await revokeTenantInvitation(inv.id, reason, newKey(), token, inv.version);
+                                            await reload();
+                                            return `Revoked OIDC invitation for ${inv.maskedEmail}.`;
+                                          });
+                                        }
+                                      })
+                                    }
+                                    disabled={busy}
+                                  >
+                                    Revoke
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </StateView>
             </section>
@@ -1015,33 +1015,33 @@ export function TenantAdminTab({
               <div className="ds-table-wrap">
                 <table className="ds-table">
                   <thead><tr><th>Unit / Team Name</th><th>Parent Unit</th><th>ID</th><th>Action</th></tr></thead>
-                <tbody>
-                  {organizations.map((o: any) => {
-                    const parent = organizations.find((p) => p.id === o.parent_id);
-                    return (
-                      <tr key={o.id}>
-                        <td><strong>{o.name}</strong></td>
-                        <td>{parent ? parent.name : "Root"}</td>
-                        <td className="monospace-badge">{o.id.slice(0, 12)}...</td>
-                        <td>
-                          {canManageOrgs && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => {
-                                setEditingOrg({ id: o.id, name: o.name, parentId: o.parent_id || "", version: Number(o.version || 1) });
-                                setEditOrgReason("Unit structure alignment");
-                              }}
-                            >
-                              Edit
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                  <tbody>
+                    {organizations.map((o: any) => {
+                      const parent = organizations.find((p) => p.id === o.parent_id);
+                      return (
+                        <tr key={o.id}>
+                          <td><strong>{o.name}</strong></td>
+                          <td>{parent ? parent.name : "Root"}</td>
+                          <td className="monospace-badge">{o.id.slice(0, 12)}...</td>
+                          <td>
+                            {canManageOrgs && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => {
+                                  setEditingOrg({ id: o.id, name: o.name, parentId: o.parent_id || "", version: Number(o.version || 1) });
+                                  setEditOrgReason("Unit structure alignment");
+                                }}
+                              >
+                                Edit
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             </section>
           )}
@@ -1091,27 +1091,27 @@ export function TenantAdminTab({
               <div className="ds-table-wrap">
                 <table className="ds-table">
                   <thead><tr><th>Source</th><th>State</th><th>Last Sync</th><th>Actions</th></tr></thead>
-                <tbody>
-                  {connections.map((c) => (
-                    <tr key={c.id}>
-                      <td><strong>{c.source}</strong><br /><small className="monospace-badge">{c.id.slice(0, 12)}...</small></td>
-                      <td><span className={`badge ${c.state === "ACTIVE" || c.state === "RESUMED" ? "badge-success" : "badge-dark"}`}>{c.state}</span></td>
-                      <td>{fmt(c.last_success_at)}</td>
-                      <td>
-                        <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
-                          {c.state !== "DISCONNECTED" && c.state !== "REVOKED" && (
-                            <>
-                              <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleConnectionTransition(c, "suspend")} disabled={busy}>Suspend</button>
-                              <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleConnectionTransition(c, "resume")} disabled={busy}>Resume</button>
-                              <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleConnectionTransition(c, "disconnect")} disabled={busy}>Disconnect Permanently</button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                  <tbody>
+                    {connections.map((c) => (
+                      <tr key={c.id}>
+                        <td><strong>{c.source}</strong><br /><small className="monospace-badge">{c.id.slice(0, 12)}...</small></td>
+                        <td><span className={`badge ${c.state === "ACTIVE" || c.state === "RESUMED" ? "badge-success" : "badge-dark"}`}>{c.state}</span></td>
+                        <td>{fmt(c.last_success_at)}</td>
+                        <td>
+                          <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                            {c.state !== "DISCONNECTED" && c.state !== "REVOKED" && (
+                              <>
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleConnectionTransition(c, "suspend")} disabled={busy}>Suspend</button>
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleConnectionTransition(c, "resume")} disabled={busy}>Resume</button>
+                                <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleConnectionTransition(c, "disconnect")} disabled={busy}>Disconnect Permanently</button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </section>
           )}

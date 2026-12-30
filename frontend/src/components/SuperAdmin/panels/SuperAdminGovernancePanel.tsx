@@ -44,10 +44,11 @@ export function SuperAdminGovernanceSection({
   onToggleFeatureFlag
 }: SuperAdminGovernanceSectionProps) {
   return (
-    <section className="card">
+    <section className="ds-card">
       <h1>Governance Packs &amp; Feature Flags</h1>
       <h2>Registered Sector &amp; Jurisdiction Packs</h2>
-      <table className="data-table" style={{ marginBottom: "1.5rem" }}>
+      <div className="ds-table-wrap" style={{ marginBottom: "1.5rem" }}>
+      <table className="ds-table">
         <thead>
           <tr>
             <th scope="col">Sector Key</th>
@@ -73,6 +74,7 @@ export function SuperAdminGovernanceSection({
           ))}
         </tbody>
       </table>
+      </div>
 
       <h2>Feature Flags (All Defaults Off · Four-Eyes Required to Enable)</h2>
       <form onSubmit={onToggleFeatureFlag} style={{ display: "grid", gridTemplateColumns: "1.5fr 1fr 1fr 2fr auto", gap: "0.75rem", alignItems: "end", marginBottom: "1rem" }}>
@@ -105,7 +107,8 @@ export function SuperAdminGovernanceSection({
         <button type="submit" className="btn btn-primary" disabled={busy || !flagTenantId}>Submit Flag</button>
       </form>
 
-      <table className="data-table">
+      <div className="ds-table-wrap">
+      <table className="ds-table">
         <thead>
           <tr>
             <th scope="col">Scope</th>
@@ -127,6 +130,7 @@ export function SuperAdminGovernanceSection({
           ))}
         </tbody>
       </table>
+      </div>
     </section>
   );
 }
@@ -173,7 +177,7 @@ export function SuperAdminEntitlementsSection({
   onRequestUpdateQuota
 }: SuperAdminEntitlementsSectionProps) {
   return (
-    <section className="card">
+    <section className="ds-card">
       <h1>Commercial Entitlements &amp; AI Quota Controls</h1>
       <p className="muted">Entitlement AND Policy dual gate. Entitlements never accept or alter privacy-floor settings.</p>
 
@@ -207,7 +211,8 @@ export function SuperAdminEntitlementsSection({
         <input id="ent-notes" className="select-control" value={entNotes} onChange={(e) => onChangeEntNotes(e.target.value)} placeholder="Commercial order reference" style={{ width: 320 }} />
       </div>
 
-      <table className="data-table" style={{ marginBottom: "1.5rem" }}>
+      <div className="ds-table-wrap" style={{ marginBottom: "1.5rem" }}>
+      <table className="ds-table">
         <thead>
           <tr>
             <th scope="col">Tenant</th>
@@ -233,9 +238,11 @@ export function SuperAdminEntitlementsSection({
           )}
         </tbody>
       </table>
+      </div>
 
       <h2>Per-Tenant AI Monthly Quota Caps (Minor Units)</h2>
-      <table className="data-table">
+      <div className="ds-table-wrap">
+      <table className="ds-table">
         <thead>
           <tr>
             <th scope="col">Tenant</th>
@@ -276,6 +283,7 @@ export function SuperAdminEntitlementsSection({
           ))}
         </tbody>
       </table>
+      </div>
     </section>
   );
 }

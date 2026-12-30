@@ -168,8 +168,8 @@ export function WorkLedgerPanel({
         {corrections.length === 0 ? (
           <StateView state={{ kind: "empty", reason: "No late source corrections recorded for this tenant." }} />
         ) : (
-          <div className="table-responsive">
-            <table className="data-table">
+          <div className="ds-table-wrap">
+            <table className="ds-table">
               <thead>
                 <tr>
                   <th scope="col">Recorded</th>

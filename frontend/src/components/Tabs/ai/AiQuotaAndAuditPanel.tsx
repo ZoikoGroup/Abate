@@ -45,8 +45,8 @@ export function AiQuotaAndAuditPanel({
             </Badge>
           }
         >
-          <div id="ai-quota" className="table-responsive">
-            <table className="data-table">
+          <div id="ai-quota" className="ds-table-wrap">
+            <table className="ds-table">
               <thead>
                 <tr>
                   <th scope="col">Use Case</th>

@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { PRESET_TENANTS, type OidcConfig, type SystemHealth } from "../api/client";
 
 interface LoginScreenProps {
+  portalKind?: "workspace" | "admin";
   devTokenEnabled: boolean;
   oidcConfig: OidcConfig | null;
   health: SystemHealth | null;
@@ -23,6 +24,7 @@ interface LoginScreenProps {
 }
 
 export function LoginScreen({
+  portalKind = "workspace",
   devTokenEnabled,
   oidcConfig,
   health,
@@ -136,10 +138,16 @@ export function LoginScreen({
         <section className="auth-card-panel" aria-labelledby="login-heading">
           <div>
             <h1 id="login-heading" style={{ color: "var(--aubergine)", margin: 0, fontSize: "1.5rem" }}>
-              {devTokenEnabled ? "Sign in to Zoiko Abate" : "Sign in with your Identity Provider"}
+              {portalKind === "admin"
+                ? "Organization Admin Sign In (MFA Required)"
+                : devTokenEnabled
+                  ? "Sign in to Zoiko Abate"
+                  : "Sign in with your Identity Provider"}
             </h1>
             <p style={{ margin: "0.3rem 0 0", color: "var(--muted-text)", fontSize: "0.92rem" }}>
-              Select your portal perimeter to establish an audited, tenant-scoped session.
+              {portalKind === "admin"
+                ? "Administrative and platform operations access requires second-factor authentication (OIDC MFA / step-up)."
+                : "Select your portal perimeter to establish an audited, tenant-scoped session."}
             </p>
           </div>
 

@@ -17,7 +17,7 @@ export function HazardEvidenceExportCard({
   onDownloadPackageJson
 }: HazardEvidenceExportCardProps) {
   return (
-    <div className="card">
+    <div className="ds-card">
       <div className="card-header">
         <div>
           <h3>Cryptographic Evidence Package</h3>

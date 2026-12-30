@@ -85,8 +85,8 @@ export function DataTable<T>({
       )}
 
       <StateView state={state}>
-        <div className="table-responsive" tabIndex={0} aria-label={caption}>
-          <table className="data-table">
+        <div className="ds-table-wrap" tabIndex={0} aria-label={caption}>
+          <table className="ds-table">
             <caption className="sr-only">{caption}</caption>
             <thead>
               <tr>

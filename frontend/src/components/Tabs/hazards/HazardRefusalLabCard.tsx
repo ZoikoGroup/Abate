@@ -12,7 +12,7 @@ export function HazardRefusalLabCard({
   onTestTransferOfRisk
 }: HazardRefusalLabCardProps) {
   return (
-    <div className="card" style={{ background: "var(--aubergine)", color: "#FFFFFF" }}>
+    <div className="ds-card" style={{ background: "var(--aubergine)", color: "#FFFFFF" }}>
       <div className="card-header" style={{ borderBottom: "1px solid rgba(255,255,255,0.15)" }}>
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.25rem" }}>
