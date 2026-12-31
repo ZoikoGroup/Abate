@@ -1,6 +1,6 @@
 {
   "schema": "abate.kill-switch-drill.v1",
-  "executedAt": "2026-12-30T10:10:17.557Z",
+  "executedAt": "2026-12-31T03:41:21.616Z",
   "operator": "ops-killswitch-drill",
   "environmentLabel": "local-workstation",
   "evidenceClassification": "UNCLASSIFIED_LOCAL_PG",

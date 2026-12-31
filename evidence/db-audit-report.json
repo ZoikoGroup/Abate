@@ -1,0 +1,121 @@
+{
+  "schema": "abate.db-audit-report.v1",
+  "executedAt": "2026-12-31T11:34:04.516Z",
+  "commitSha": "d8804c0",
+  "mode": "LIVE_POSTGRES",
+  "environment": "local-live-postgres",
+  "totalQueries": 16,
+  "violations": 0,
+  "passed": true,
+  "rolesPresent": [
+    "abate_app",
+    "abate_identity",
+    "abate_migrator",
+    "abate_ops",
+    "abate_performance",
+    "abate_platform_admin",
+    "abate_privacy",
+    "abate_protected_compute",
+    "abate_release_compiler",
+    "abate_worker"
+  ],
+  "rolesMissing": [],
+  "queries": [
+    {
+      "name": "1. Tenant tables without ENABLE + FORCE ROW LEVEL SECURITY",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "2. Dangerous role attributes on all abate_* roles (including abate_migrator)",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "3. Tables owned by runtime roles",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "4. Web role (abate_app) grants on protected tables",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "5. RLS-enabled tables with no policy",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "6. Published outbox prune DELETE grant missing on outbox_event (0089)",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "7. Published outbox prune DELETE RLS policies missing on outbox_event (0089)",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "8. abate_migrator retains read policy on tenant or connection (0091 must drop 0090 read policies)",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "9. Ops views missing security_invoker=true option (0091)",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "10. Unexpected table-level or unapproved column-level grants on tenant/connection for abate_ops or abate_worker (0091/0093/0094)",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "11. Missing required narrow column grants on tenant/connection for ops views (0091/0093/0094)",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "12. abate_platform_admin grants on prohibited tenant business, protected, or invitation tables (0094)",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "13. abate_platform_admin UPDATE/DELETE grants on append-only platform_audit_event (0094)",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "14. abate_ops retains broad admin grants revoked by 0094",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "15. abate_public_intake has non-INSERT privileges (SELECT/UPDATE/DELETE) on any table (0096)",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    },
+    {
+      "name": "16. abate_worker has unexpected table-level SELECT or unapproved column grants on auth_session/email_verification_token (0107)",
+      "rowCount": 0,
+      "passed": true,
+      "rows": []
+    }
+  ]
+}

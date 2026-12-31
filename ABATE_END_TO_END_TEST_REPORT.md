@@ -1,9 +1,9 @@
 # ABATE — End-to-End Test & Verification Report
 
-- **Execution Date:** 2026-12-29
-- **Git Branch & Commit SHA:** `Aditya` @ `4850ac0` (+ local Wave 2 & hardening)
+- **Execution Date:** 2026-12-31
+- **Git Branch & Commit SHA:** `Aditya` @ `d8804c0` (+ `/verify-email` & `/session-expired` route fixes and rebuilt release dossier)
 - **Local Runtime Environment:** Windows, Node.js `v24.15.0`, npm `11.12.1`, Chromium (Playwright `1.52.0`), `@axe-core/playwright` `4.10.2`.
-- **Database Mode Note:** Local PostgreSQL (`127.0.0.1:5432`) and Docker Desktop daemon were offline on this workstation; backend suites and Playwright E2E ran against the embedded transactional parity store (`mem-db.ts`, `ABATE_REQUIRE_PG=0`). Live PostgreSQL 16.2 RLS/grant/PITR verification runs in `.github/workflows/ci.yml` on CI.
+- **Database Mode Note:** Verified against **live PostgreSQL 16.2** (`abate-postgres` on port `5435`, `ABATE_REQUIRE_PG=1`) and live S3 gateway (`abate-objectstore` on port `9005`, `OBJECT_STORE_MODE=s3`): all 47 ordered migrations, `verify-pg --require-live` (`6/6`), `db:audit --require-live` (`16/16`, `0` violations), `test-pg-parity --require-live` (`21/21`), all 5 live-PG integrity suites (`test-governance-integrity` `13/13`, `test-control-integrity` `10/10`, `test-action-integrity` `14/14`, `test-ops-integrity` `15/15`, `test-plane-integrity` `12/12`), `test-boundaries` (`58/58`), `test-auth-lifecycle` (`8/8`), `test-registration-onboarding` (`15/15`), `test-ingest` (`9/9`), `test-privacy` (`11/11`), `test-control` (`12/12`), `test-retention` (`14/14`), `test-ai` (`20/20`), `test-planes` (`11/11`), `test-worker` (`9/9`), `test-s3-exports --require-s3` (`liveMinio=true, pgLive=true`), and `22/22` live-PG Playwright E2E + Axe tests passed.
 
 ---
 
@@ -16,9 +16,9 @@
 | Wording / overclaim lint | `npm run lint:wording` | `PASS` (0 violations / 254 files) |
 | Module-boundary lint | `npm run lint:boundaries` | `PASS` (0 violations / 232 files) |
 | Sector-neutrality lint | `npm run lint:sector-neutrality` | `PASS` (14 allowed files / 231) |
-| OpenAPI 3.1 contract drift | `npm run generate:openapi -- --check` | `PASS` (193 paths / 187 frontend calls / 0 drift) |
-| Frontend lint | `npm --prefix frontend run lint` (`oxlint`) | `PASS` (0 warnings, 0 errors / 116 files) |
-| Frontend build | `npm --prefix frontend run build` (`tsc -b && vite build`) | `PASS` (578 ms) |
+| OpenAPI 3.1 contract drift | `npm run generate:openapi -- --check` | `PASS` (199 paths / 195 frontend calls / 0 drift) |
+| Frontend lint | `npm --prefix frontend run lint` (`oxlint`) | `PASS` (0 warnings, 0 errors / 120 files) |
+| Frontend build | `npm --prefix frontend run build:app` (`tsc -b && vite build`) | `PASS` (938 ms) |
 | Playwright test typecheck | `npm --prefix tests run typecheck` | `PASS` |
 
 ---
@@ -33,13 +33,13 @@
 
 | Suite / Drill | Result | Notes |
 | :--- | :---: | :--- |
-| `test-fast` | `26 / 26 PASS` | Unit, config, RBAC, MFA, notifications, exports, hardening |
+| `test-fast` | `33 / 33 PASS` | Unit, config, RBAC, MFA, notifications, exports, hardening |
 | `test-boundaries` | `58 / 58 PASS` | Cross-tenant isolation, decoy rejection, privacy gates, Phase 4–6 labs |
 | `test-ingest` (Phase 2) | `9 / 9 PASS` | Contracts, pseudonymization, duplicate/revision/stale checks |
-| `test-privacy` (Phase 3) | `10 / 10 PASS` | `n>=10` floor, overlap/residual differencing, single read path |
+| `test-privacy` (Phase 3) | `11 / 11 PASS` | `n>=10` floor, overlap/residual differencing, single read path |
 | `test-control` (Phase 4) | `12 / 12 PASS` | `14×14` state matrix, version-bound approval, verification, export |
-| `test-retention` (Phase 5) | `13 / 13 PASS` | Effective-dated packs, holds, tombstones, late corrections |
-| `test-ai` (Phase 6) | `19 / 19 PASS` | Prompt injection, validators, budget, kill switches, SSRF guard |
+| `test-retention` (Phase 5) | `14 / 14 PASS` | Effective-dated packs, holds, tombstones, late corrections |
+| `test-ai` (Phase 6) | `20 / 20 PASS` | Prompt injection, validators, budget, kill switches, SSRF guard |
 | `test-ai-evals` | `PASS` (100%) | 0 safety failures across `explain_release`, `draft_cause`, `draft_control` |
 | `test-planes` (Phase 7) | `11 / 11 PASS` | Strict Plane A / B separation, 8-stage AI change workflow |
 | `test-worker` | `9 / 9 PASS` | Lease claims, retries, DLQ, consumer high-water monotonicity |
@@ -57,7 +57,7 @@
 | `rehearse:key-rotation` | `4 / 4 PASS` | OIDC JWKS, action grant secret, webhook HMAC |
 | `challenge` (in-house) | `7 / 7 PASS` | `P0=0, P1=0, P2=0, P3=0` (external review pending in G8) |
 | `sim-30d` | `9 / 9 PASS` | Scripted 30-day HTTP simulation |
-| `check:endpoints` | `24 / 24 PASS` | Contract & response invariant check (`docs/endpoint-checks/2026-12-22.md`) |
+| `check:endpoints` | `24 / 24 PASS` | Contract & response invariant check (`docs/endpoint-checks/2026-12-31.md`) |
 | `build-dossier` | `16 / 16 PASS` | Bound to `c81740d`, hash `798826d8...`, `READY FOR REVIEW` |
 
 ---

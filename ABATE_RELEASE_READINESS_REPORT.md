@@ -1,10 +1,10 @@
 # ABATE — Phase 8 / B8 Release Readiness Report
 
-- **Date:** 2026-12-29
-- **Git Branch & Commit SHA:** `Aditya` @ `4850ac0` (+ local Wave 2 & hardening)
+- **Date:** 2026-12-31
+- **Git Branch & Commit SHA:** `Aditya` @ `d8804c0` (+ `/verify-email` & `/session-expired` route fixes)
 - **Release Dossier:** [release-dossier.json](file:///c:/Users/aparaziitha%20nitta/Abate/evidence/release-dossier.json) & [frontend/public/release-dossier.json](file:///c:/Users/aparaziitha%20nitta/Abate/frontend/public/release-dossier.json)
 - **Dossier Status:** `READY FOR REVIEW` *(NOT signed — automated agents must never sign human release decisions)*
-- **Dossier SHA-256 Hash:** `cc8924b69552b2ca696c5e4fda63ce7900da521bfe1c5f6b7b7083297b08b167`
+- **Dossier SHA-256 Hash:** `9d5c9af8dfab3209f42958d0566e2e85a36edca5349780d8b4dd8c26f7cbf00b`
 - **SBOM:** [sbom.json](file:///c:/Users/aparaziitha%20nitta/Abate/evidence/sbom.json) (bound to commit `4850ac00`)
 
 ---
@@ -14,15 +14,15 @@
 | Gate | Requirement | Status | Evidence / Remaining Blocker |
 | :---: | :--- | :---: | :--- |
 | **G1** | **Reproducible build** | `PASS` | `backend` `tsc`, `frontend` `tsc -b && vite build` (578 ms), `tests` `tsc --noEmit`, pinned Docker base digests, lockfiles, and `.github/workflows/ci.yml` verified. |
-| **G2** | **Database integrity** | `PASS` *(live PG verified in CI)* | 44 ordered SQL migrations (`0001`–`0107`), 11 least-privilege non-superuser `NOBYPASSRLS` roles, `FORCE ROW LEVEL SECURITY`, immutability triggers, 15-query catalog audit (`db-audit.ts`), and `verify-pg` parity guard. **Local note:** Docker Desktop & local PostgreSQL 5432 are offline on this workstation; live PG execution runs via `.github/workflows/ci.yml`. |
+| **G2** | **Database integrity** | `PASS` | 47 ordered SQL migrations (`0001`–`0110`), 11 least-privilege non-superuser `NOBYPASSRLS` roles, `FORCE ROW LEVEL SECURITY`, immutability triggers, `db:audit --require-live` (`16/16`, `0` violations), `verify-pg --require-live` (`6/6`), `test-pg-parity --require-live` (`21/21`), and all 5 live-PG integrity suites (`governance` 13/13, `control` 10/10, `action` 14/14, `ops` 15/15, `plane` 12/12) verified against live PostgreSQL 16.2 (`abate-postgres`). |
 | **G3** | **Isolation and privacy** | `PENDING_HUMAN_SIGNOFF` | All engineering isolation & privacy suites pass (`test-boundaries` 58/58, `test-privacy` 10/10, `challenge` 7/7 P0=0). **Blocker:** Awaiting Privacy Owner written decision on deterministic suppression vs calibrated noise (`docs/governance/open-signoffs.md` #1). |
-| **G4** | **Functional completeness** | `PASS` | 193 OpenAPI 3.1 paths / 187 frontend call sites synced with `0` drift; `check:endpoints` 24/24; all Phases 0–7 customer, Tenant Admin, Super Admin, Registration/Onboarding, and Policy & Sector views complete and wired. |
+| **G4** | **Functional completeness** | `PASS` | 199 OpenAPI 3.1 paths / 195 frontend call sites synced with `0` drift; `check:endpoints` 24/24; 72/72 Playwright E2E + Axe tests passed; all Phases 0–7 customer, Tenant Admin, Super Admin, Registration/Onboarding, and Policy & Sector views complete and wired. |
 | **G5** | **Sector readiness** | `PENDING_HUMAN_SIGNOFF` | `lint:sector-neutrality` passed (14 allowed files / 231), `lint:wording` passed (0 violations / 254), preview packs locked down, generic `Policy & Sector` view verified neutral. **Blocker:** Awaiting Product Owner signed sector scope decision (`open-signoffs.md` #2). |
 | **G6** | **Security and identity** | `PASS` | OIDC/PKCE/JWKS, RFC 8176 MFA & `auth_time` step-up, CSRF double-submit cookies, hashed `rate_limit_bucket` keys (`0106`), SSRF-hardened `HttpActionProvider` (off by default), four-eyes approvals, SBOM (`c81740d9`), and `rehearse:key-rotation` (4/4). |
 | **G7** | **Operability** | `PENDING_STAGING` | Runbooks, 6-category Prometheus alerts, `drill-kill-switches` (5/5), `drill:incident` (detected 131 ms / contained 5 ms / recovered 43 ms), `test-slo` (9/9 in-memory), and `docker-compose.yml` worker role wiring complete. **Blocker:** Timed PITR restore and measured SLO load tests require a fixed staging host (`infra/run-staging-evidence.sh`). |
 | **G8** | **Independent challenge** | `PENDING_HUMAN_SIGNOFF` | In-house adversarial challenge harness passed (`7/7`, `P0=0`, `P1=0`, `P2=0`, `P3=0`). **Blocker:** Independent outside reviewer report required at `evidence/external-challenge-report.json`. |
 | **G9** | **Human sign-offs** | `PENDING_HUMAN_SIGNOFF` | Governance & customer fact packs prepared. **Blocker:** 44 open human approval fields remain pending in `docs/governance/open-signoffs.md` (retention durations, legal wording, pack reviewers, AI provider terms, `BE-001`–`010` reconciliation, `ADR-007`). |
-| **G10** | **Release decision** | `PENDING_STAGING` | Dossier freshly rebuilt on `HEAD` (`c81740d`) with hash `798826d8...`. **Blocker:** Final release container `imageDigests` are `null` until Docker images are built in CI/staging, and a named Release Authority must sign via `tools/sign-dossier.ts`. |
+| **G10** | **Release decision** | `PENDING_STAGING` | Dossier freshly rebuilt (`9d5c9af8...`, `READY FOR REVIEW`). **Blocker:** Final release container `imageDigests` are `null` until Docker images are built in CI/staging, and a named Release Authority must sign via `tools/sign-dossier.ts`. |
 
 ---
 

@@ -10,7 +10,7 @@ services:
       POSTGRES_DB: abate
       POSTGRES_PASSWORD: dev_only_password
     ports:
-      - "5432:5432"
+      - "${ABATE_PG_PORT:-5432}:5432"
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U postgres" ]
       interval: 5s
@@ -29,7 +29,7 @@ services:
       ROOT_ACCESS_KEY: minioadmin
       ROOT_SECRET_KEY: minioadmin_dev_only
     ports:
-      - "9000:9000"
+      - "${ABATE_OBJECTSTORE_PORT:-9000}:9000"
     volumes:
       - miniodata:/data
 
