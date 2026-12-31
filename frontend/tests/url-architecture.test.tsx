@@ -81,6 +81,12 @@ for (const pub of [
 // 4. Restricted / Auth / Confirmation / Employer App routes are strictly noindex
 for (const restricted of [
   "/login",
+  "/verify-email",
+  "/auth/verify",
+  "/forgot-password",
+  "/reset-password",
+  "/access-denied",
+  "/session-expired",
   "/auth/sso",
   "/auth/callback/okta",
   "/invite/accept",

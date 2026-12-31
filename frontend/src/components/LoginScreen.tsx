@@ -137,7 +137,7 @@ export function LoginScreen({
 
         <section className="auth-card-panel" aria-labelledby="login-heading">
           <div>
-            <h1 id="login-heading" style={{ color: "var(--aubergine)", margin: 0, fontSize: "1.5rem" }}>
+            <h1 id="login-heading" style={{ color: "var(--ds-ink-900, #0F172A)", margin: 0, fontSize: "1.5rem" }}>
               {portalKind === "admin"
                 ? "Organization Admin Sign In (MFA Required)"
                 : devTokenEnabled
@@ -267,7 +267,7 @@ export function LoginScreen({
               </form>
             ) : (
               <form onSubmit={(e) => void handleDevSuperAdminSubmit(e)} style={{ display: "grid", gap: "0.95rem" }} noValidate>
-                <div className="info-banner" style={{ background: "var(--ds-aubergine-50)", borderLeft: "3px solid var(--ds-aubergine-900)", padding: "0.75rem 1rem", borderRadius: "8px" }}>
+                <div className="info-banner" style={{ background: "var(--ds-info-bg, #EFF6FF)", borderLeft: "3px solid var(--ds-coral-600, #2563EB)", padding: "0.75rem 1rem", borderRadius: "8px", color: "var(--ds-ink-800, #1E293B)" }}>
                   <strong>Platform Administration:</strong> Platform sign-in requires a second verification step (MFA) through your identity provider. Platform roles manage tenant lifecycle and governance without accessing customer workforce records.
                 </div>
                 <div>
@@ -295,7 +295,7 @@ export function LoginScreen({
             )
           ) : (
             <div style={{ display: "grid", gap: "1rem" }}>
-              <div style={{ background: "#FAF9FC", border: "1px solid var(--card-border)", padding: "0.85rem 1rem", borderRadius: 8, fontSize: "0.88rem", color: "var(--graphite)" }}>
+              <div style={{ background: "var(--ds-ivory-100, #F6F8FB)", border: "1px solid var(--ds-ivory-200, #E2E8F0)", padding: "0.85rem 1rem", borderRadius: 8, fontSize: "0.88rem", color: "var(--ds-ink-800, #1E293B)" }}>
                 Development token issuance is disabled in this environment. Authenticate via OIDC with MFA to establish an HttpOnly, CSRF-protected session.
               </div>
 
@@ -366,6 +366,38 @@ export function LoginScreen({
                   Verify or resend email code
                 </button>
               )}
+            </div>
+          )}
+
+          {onOpenDemo && (
+            <div
+              style={{
+                padding: "0.85rem 1rem",
+                background: "var(--ds-info-bg, #EFF6FF)",
+                border: "1px solid var(--ds-info-border, #BFDBFE)",
+                borderRadius: "10px",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "0.75rem"
+              }}
+            >
+              <div>
+                <strong style={{ fontSize: "0.88rem", color: "var(--ds-ink-900, #0F172A)", display: "block" }}>
+                  Interactive Verification &amp; Demo Suite
+                </strong>
+                <span style={{ fontSize: "0.8rem", color: "var(--ds-ink-600, #475569)" }}>
+                  Open the Live Demo Console to run all 12 guided steps, 30-day simulation, and audit checks at once.
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={onOpenDemo}
+              >
+                Open Live Demo &amp; Run All
+              </button>
             </div>
           )}
 

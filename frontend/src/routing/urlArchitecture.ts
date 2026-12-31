@@ -1438,6 +1438,7 @@ export interface ResolvedRoute {
     | "request_access"
     | "select_tenant"
     | "access_denied"
+    | "session_expired"
     | "demo_console"
     | "redirect"
     | "not_found";
@@ -1697,6 +1698,7 @@ export function resolveUrlPath(rawPathname: string): ResolvedRoute {
     normalized === "/login" ||
     normalized === "/auth/sso" ||
     normalized === "/auth/verify" ||
+    normalized === "/verify-email" ||
     normalized === "/auth/confirm" ||
     normalized === "/forgot-password" ||
     normalized === "/reset-password" ||
@@ -1735,6 +1737,15 @@ export function resolveUrlPath(rawPathname: string): ResolvedRoute {
       noindex: true,
       title: "Workspace Access Unavailable — Zoiko Abate",
       description: "Access denied."
+    };
+  }
+  if (normalized === "/session-expired" || normalized === "/auth/session-expired") {
+    return {
+      kind: "session_expired",
+      canonicalPath: normalized,
+      noindex: true,
+      title: "Session Expired — Zoiko Abate",
+      description: "Your authenticated session has expired."
     };
   }
   if (normalized === "/request-demo") {

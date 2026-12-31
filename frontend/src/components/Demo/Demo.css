@@ -2,20 +2,20 @@
 /* Abate Live Demo Console Theme & Styles */
 
 :root {
-  --abate-aubergine: #2B1B38;
-  --abate-aubergine-dark: #1F1229;
-  --abate-aubergine-light: #3D294F;
-  --abate-coral: #B84230;
-  --abate-coral-hover: #A83828;
-  --abate-graphite: #2F343A;
-  --abate-sage: #4D5C58;
-  --abate-ivory: #F6F4EF;
+  --abate-aubergine: #111C30;
+  --abate-aubergine-dark: #0C1424;
+  --abate-aubergine-light: #1A2842;
+  --abate-coral: #2563EB;
+  --abate-coral-hover: #1D4ED8;
+  --abate-graphite: #1E293B;
+  --abate-sage: #475569;
+  --abate-ivory: #F6F8FB;
   --abate-emerald: #047857;
   --abate-emerald-light: #D1FAE5;
   --abate-rose: #B91C1C;
   --abate-rose-light: #FEE2E2;
-  --abate-border: rgba(43, 27, 56, 0.12);
-  --abate-border-subtle: rgba(43, 27, 56, 0.08);
+  --abate-border: #E2E8F0;
+  --abate-border-subtle: #F1F5F9;
 }
 
 .live-demo-console {
@@ -24,7 +24,7 @@
   min-height: 100vh;
   background-color: var(--abate-ivory);
   color: var(--abate-graphite);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
 
 /* Demo Topbar */
@@ -35,8 +35,8 @@
   padding: 14px 28px;
   background-color: var(--abate-aubergine);
   color: #FFFFFF;
-  border-bottom: 2px solid var(--abate-coral);
-  box-shadow: 0 4px 12px rgba(43, 27, 56, 0.15);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18);
   position: sticky;
   top: 0;
   z-index: 100;
@@ -143,7 +143,7 @@
 .btn-run-all {
   background-color: var(--abate-coral);
   color: #FFFFFF;
-  box-shadow: 0 2px 6px rgba(226, 109, 90, 0.3);
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.35);
 }
 
 .btn-run-all:hover:not(:disabled) {
@@ -181,49 +181,62 @@
   color: #FFFFFF;
 }
 
-/* Workspace Layout */
+/* Workspace Layout: Separate Deep Navy Sidebar + Clean Slate Canvas */
 .demo-workspace-layout {
   display: grid;
   /* minmax(0, 1fr): lets the column shrink instead of being stretched by long unbreakable content (e.g. JWTs) */
-  grid-template-columns: 280px minmax(0, 1fr);
-  gap: 24px;
-  padding: 24px;
-  max-width: 1600px;
-  margin: 0 auto;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+  max-width: 100%;
+  margin: 0;
   width: 100%;
+  flex: 1;
   box-sizing: border-box;
 }
 
-/* Left Stepper */
+.demo-active-panel {
+  padding: 24px 32px;
+  background-color: var(--abate-ivory);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Left Stepper — Separate Deep Navy Sidebar (fixed in viewport, independent scroll) */
 .demo-stepper-panel {
-  background-color: #FFFFFF;
-  border: 1px solid var(--abate-border);
-  border-radius: 8px;
-  padding: 16px;
-  box-shadow: 0 2px 8px rgba(43, 27, 56, 0.05);
-  height: fit-content;
+  background-color: var(--abate-aubergine);
+  color: #FFFFFF;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 20px 14px;
+  height: calc(100vh - 68px);
   position: sticky;
-  top: 90px;
+  top: 68px;
+  align-self: start;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
 }
 
 .stepper-header {
   display: flex;
   flex-direction: column;
-  padding-bottom: 12px;
+  padding: 0 6px 12px;
   margin-bottom: 12px;
-  border-bottom: 1px solid var(--abate-border-subtle);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .stepper-heading {
-  font-size: 0.85rem;
+  font-size: 0.78rem;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: var(--abate-aubergine);
+  text-transform: uppercase;
+  color: #FFFFFF;
 }
 
 .stepper-sub {
   font-size: 0.72rem;
-  color: var(--abate-sage);
+  color: #9EB0C9;
   margin-top: 2px;
 }
 
@@ -247,21 +260,21 @@
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: 8px;
   background-color: transparent;
   border: 1px solid transparent;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: all 0.16s ease;
   position: relative;
 }
 
 .step-btn:hover {
-  background-color: rgba(43, 27, 56, 0.04);
+  background-color: rgba(255, 255, 255, 0.06);
 }
 
 .step-btn.current {
-  background-color: rgba(43, 27, 56, 0.08);
-  border-color: var(--abate-aubergine);
+  background-color: rgba(37, 99, 235, 0.22);
+  border-color: #3B82F6;
 }
 
 .step-num-badge {
@@ -273,13 +286,13 @@
   justify-content: center;
   font-size: 0.75rem;
   font-weight: 700;
-  background-color: rgba(43, 27, 56, 0.1);
-  color: var(--abate-aubergine);
+  background-color: rgba(255, 255, 255, 0.12);
+  color: #FFFFFF;
   flex-shrink: 0;
 }
 
 .step-btn.current .step-num-badge {
-  background-color: var(--abate-aubergine);
+  background-color: var(--abate-coral);
   color: #FFFFFF;
 }
 
@@ -298,7 +311,7 @@
 .step-btn-title {
   font-size: 0.82rem;
   font-weight: 600;
-  color: var(--abate-graphite);
+  color: #F8FAFC;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -306,7 +319,7 @@
 
 .step-btn-badge {
   font-size: 0.68rem;
-  color: var(--abate-sage);
+  color: #9EB0C9;
   font-family: monospace;
   white-space: nowrap;
   overflow: hidden;
@@ -336,15 +349,17 @@
 .demo-active-panel {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
+  padding: 24px 32px;
+  background-color: var(--abate-ivory);
 }
 
 .demo-card {
   background-color: #FFFFFF;
   border: 1px solid var(--abate-border);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 20px;
-  box-shadow: 0 2px 8px rgba(43, 27, 56, 0.04);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .card-topline {
@@ -369,8 +384,8 @@
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 12px;
-  background-color: rgba(43, 27, 56, 0.08);
-  color: var(--abate-aubergine);
+  background-color: #EFF6FF;
+  color: #1D4ED8;
 }
 
 .what-showing-statement {
@@ -382,7 +397,7 @@
 }
 
 .presenter-script-card {
-  background-color: rgba(226, 109, 90, 0.08);
+  background-color: #F8FAFC;
   border-left: 4px solid var(--abate-coral);
   padding: 12px 16px;
   border-radius: 0 6px 6px 0;
@@ -422,23 +437,23 @@
 }
 
 .demo-run-button {
-  background-color: var(--abate-aubergine);
+  background-color: var(--abate-coral);
   color: #FFFFFF;
   border: none;
   padding: 12px 24px;
-  border-radius: 6px;
-  font-size: 0.98rem;
+  border-radius: 8px;
+  font-size: 0.95rem;
   font-weight: 700;
   cursor: pointer;
   display: flex;
   align-items: center;
   gap: 8px;
-  transition: all 0.2s ease;
-  box-shadow: 0 3px 8px rgba(43, 27, 56, 0.25);
+  transition: all 0.16s ease;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
 }
 
 .demo-run-button:hover:not(:disabled) {
-  background-color: var(--abate-aubergine-light);
+  background-color: var(--abate-coral-hover);
   transform: translateY(-1px);
 }
 
@@ -919,7 +934,7 @@
 
 .json-display,
 .curl-display {
-  background-color: #1F1229;
+  background-color: #0C1424;
   color: #F8FAFC;
   padding: 12px;
   border-radius: 6px;
@@ -1247,7 +1262,7 @@
 }
 
 .modal-security-callout strong {
-  color: #2B1B38;
+  color: #0F172A;
 }
 
 .modal-security-callout p {
@@ -1267,9 +1282,9 @@
    Responsive layout
    ============================================================= */
 
-/* Never let a child force the page wider than the viewport */
+/* Never let a child force the page wider than the viewport; clip preserves position: sticky */
 .live-demo-console {
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .demo-active-panel,
@@ -1505,8 +1520,8 @@
 
 .why-used-box {
   margin-top: 12px;
-  background-color: #F6F4EF;
-  border-left: 4px solid var(--abate-aubergine);
+  background-color: #EFF6FF;
+  border-left: 4px solid var(--abate-coral);
   padding: 10px 16px;
   border-radius: 0 6px 6px 0;
 }
@@ -1516,7 +1531,7 @@
   font-size: 0.72rem;
   font-weight: 800;
   letter-spacing: 0.08em;
-  color: var(--abate-aubergine);
+  color: var(--abate-coral);
   margin-bottom: 4px;
 }
 

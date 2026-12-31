@@ -139,6 +139,19 @@ h3 {
   background: var(--ds-ivory-100);
 }
 
+@media (min-width: 961px) {
+  .workspace-shell {
+    height: 100vh;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+
+  .workspace-main-col {
+    height: 100vh;
+    overflow-y: auto;
+  }
+}
+
 /* Deep Navy Enterprise Left Sidebar (260px expanded, 72px rail) */
 .app-sidebar {
   width: 260px;

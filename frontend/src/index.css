@@ -1211,7 +1211,7 @@ body {
 
 /* Footer */
 .app-footer {
-  background: #23152E;
+  background: #0C1424;
   color: var(--sage);
   padding: 1.25rem 2rem;
   font-size: 0.8rem;
@@ -1612,15 +1612,15 @@ pre {
   display: grid;
   grid-template-columns: minmax(280px, 0.92fr) minmax(340px, 1.18fr);
   background: var(--card-bg);
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--ds-ivory-200, #E2E8F0);
   border-radius: 12px;
   overflow: hidden;
-  box-shadow: 0 12px 32px rgba(43, 27, 56, 0.09);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.1);
 }
 
 .auth-brand-aside {
-  background: linear-gradient(160deg, #2B1B38 0%, #1E1228 100%);
-  color: var(--ivory);
+  background: linear-gradient(160deg, #111C30 0%, #0C1424 100%);
+  color: #F8FAFC;
   padding: 2.25rem 2rem;
   display: flex;
   flex-direction: column;
@@ -1654,7 +1654,7 @@ pre {
 .auth-aside-lead {
   font-size: 0.92rem;
   line-height: 1.55;
-  color: #E3DCE8;
+  color: #CBD5E1;
   margin: 0;
 }
 
@@ -1682,7 +1682,7 @@ pre {
 
 .auth-pillar-item span {
   font-size: 0.78rem;
-  color: #D6CEDE;
+  color: #CBD5E1;
   line-height: 1.4;
 }
 
@@ -1695,7 +1695,7 @@ pre {
   padding-top: 1rem;
   border-top: 1px solid rgba(255, 255, 255, 0.14);
   font-size: 0.78rem;
-  color: #D6CEDE;
+  color: #CBD5E1;
 }
 
 .auth-card-panel {

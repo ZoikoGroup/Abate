@@ -33,7 +33,10 @@ const REPO = path.resolve(BACKEND, "..");
 /** Serves the given files as they are told to look: a string replaces a file, null removes it. */
 async function withFiles<T>(files: Record<string, string | null>, during: () => Promise<T>): Promise<T> {
   const real = { exists: fs.existsSync, read: fs.readFileSync, stat: fs.statSync, readAsync: fs.promises.readFile };
-  const hit = (p: any) => Object.keys(files).find((suffix) => String(p).endsWith(suffix));
+  const hit = (p: any) => {
+    const norm = String(p).replace(/\\/g, "/");
+    return Object.keys(files).find((suffix) => norm.endsWith(suffix));
+  };
   const gone = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
   (fs as any).existsSync = (p: any) => (hit(p) ? files[hit(p)!] !== null : real.exists(p));
   (fs as any).readFileSync = (p: any, o: any) => {

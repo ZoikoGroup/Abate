@@ -146,7 +146,7 @@ function detectInitialAuthView(): { mode: AuthViewMode; inviteToken: string } {
   if (p === "/forgot-password" || p === "/reset-password") {
     return { mode: "auth_recovery", inviteToken: "" };
   }
-  if (p === "/auth/verify" || p === "/auth/confirm") {
+  if (p === "/auth/verify" || p === "/verify-email" || p === "/auth/confirm") {
     return { mode: "verify_email", inviteToken: "" };
   }
   if (p === "/request-demo" || h === "#request-demo") {
@@ -264,7 +264,7 @@ export default function App() {
       if (normP === "/forgot-password" || normP === "/reset-password") {
         setAuthView("auth_recovery");
         setExplicitLoginScreen(false);
-      } else if (normP === "/auth/verify" || normP === "/auth/confirm") {
+      } else if (normP === "/auth/verify" || normP === "/verify-email" || normP === "/auth/confirm") {
         setAuthView("verify_email");
         setExplicitLoginScreen(false);
       } else {
@@ -285,6 +285,9 @@ export default function App() {
       setExplicitLoginScreen(false);
     } else if (nextRoute.kind === "access_denied") {
       setAuthView("access_denied");
+      setExplicitLoginScreen(false);
+    } else if (nextRoute.kind === "session_expired") {
+      setAuthView("session_expired");
       setExplicitLoginScreen(false);
     } else if (nextRoute.kind === "admin_login") {
       setAuthView("workspace");
